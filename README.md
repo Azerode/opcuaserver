@@ -1,27 +1,27 @@
-# fastua — serveur OPC UA ultra-rapide
+# fastua — ultra-fast OPC UA server
 
-fastua est un serveur OPC UA écrit de zéro en Rust, conçu pour la latence la plus basse possible et une empreinte minimale. Son espace d'adresses est décrit par un répertoire de fichiers JSON, rechargé à chaud à chaque modification. Il tourne nativement sous Linux **x86_64** et **aarch64**.
+fastua is an OPC UA server written from scratch in Rust, designed for the lowest possible latency and a minimal footprint. Its address space is described by a directory of JSON files, hot-reloaded on every change. It runs natively on Linux **x86_64** and **aarch64**.
 
-- **Rapide** : un Read coûte 34 ns dans la couche de services ; un aller-retour réseau local prend 8,5 µs avec `--busy-poll` ; 1,5 à 3 fois moins de latence que le serveur open62541 sur la même machine.
-- **Complet** : namespace 0 complet de la norme 1.05, tous les services d'abonnement, événements, historique, 37 agrégats, alarmes et conditions, politiques RSA et ECC, HTTPS et JSON.
-- **Vérifié** : quatre piles clientes indépendantes en CI, dont la pile de référence de l'OPC Foundation. Profil Standard 2017 UA Server annoncé, en auto-évaluation (pas de certification CTT).
+- **Fast**: a Read costs 34 ns in the service layer; a loopback round trip takes 8.5 µs with `--busy-poll`; 1.5 to 3 times lower latency than the open62541 server on the same machine.
+- **Complete**: complete namespace 0 of the 1.05 specification, every subscription service, events, history, 37 aggregates, alarms and conditions, RSA and ECC policies, HTTPS and JSON.
+- **Verified**: four independent client stacks in CI, the OPC Foundation's reference stack among them. Standard 2017 UA Server profile announced, self-assessed (no CTT certification).
 
-📖 **Documentation complète : [docs/](docs/README.md)**
+📖 **Full documentation: [docs/](docs/README.md)**
 
-## Démarrage rapide
+## Quick start
 
 ```bash
 cargo build --release
 ./target/release/fastua --config config/machines --listen 0.0.0.0:4840
 ```
 
-Ou avec Docker :
+Or with Docker:
 
 ```bash
 docker compose up -d --build      # opc.tcp://localhost:4840
 ```
 
-Un fichier de namespace minimal (`config/machines/ma-machine.json`) :
+A minimal namespace file (`config/machines/my-machine.json`):
 
 ```json
 {
@@ -36,49 +36,49 @@ Un fichier de namespace minimal (`config/machines/ma-machine.json`) :
 }
 ```
 
-La variable apparaît sous `Objects/Machine1/Process/Level`, historisée, avec une alarme de seuil. Le fichier est pris en compte 50 ms après son enregistrement, sans redémarrage. Toutes les options : [Configuration et exploitation](docs/configuration.md).
+The variable appears under `Objects/Machine1/Process/Level`, historized, with a limit alarm. The file is picked up 50 ms after it is saved, without a restart. Every option: [Configuration and operation](docs/configuration.md).
 
-## Fonctionnalités
+## Features
 
-Chaque ligne renvoie à la page qui explique la fonctionnalité (usage et fonctionnement interne) et à la partie de la norme OPC UA (OPC 10000 / IEC 62541) qu'elle met en œuvre.
+Each row links to the page that explains the feature (usage and internals) and to the part of the OPC UA specification (OPC 10000 / IEC 62541) it implements.
 
-| Fonctionnalité | Ce que fait fastua | Documentation | Norme |
+| Feature | What fastua does | Documentation | Specification |
 |---|---|---|---|
-| Transport UA TCP | HEL/ACK/ERR, chunks dans les deux sens, requêtes en pipeline | [Transports](docs/transport.md#ua-tcp-opctcp) | [Partie 6 §7.1](https://reference.opcfoundation.org/Core/Part6/v105/docs/7.1), [§6.7](https://reference.opcfoundation.org/Core/Part6/v105/docs/6.7) |
-| HTTPS et JSON | opc.https en UA Binary et UA JSON (forme compacte), certificats clients TLS | [Transports](docs/transport.md#https) | [Partie 6 §7.4](https://reference.opcfoundation.org/Core/Part6/v105/docs/7.4), [§5.4](https://reference.opcfoundation.org/Core/Part6/v105/docs/5.4) |
-| Sécurité RSA | Basic256Sha256, Aes128_Sha256_RsaOaep, Aes256_Sha256_RsaPss en Sign et SignAndEncrypt | [Sécurité](docs/securite.md#politiques-rsa) | [Partie 6 §6.7](https://reference.opcfoundation.org/Core/Part6/v105/docs/6.7), [Partie 7](https://reference.opcfoundation.org/Core/Part7/v105/docs/) |
-| Sécurité ECC | nistP256, nistP384, curve25519 avec AES-GCM ou ChaCha20-Poly1305, SecureChannelEnhancements ; anciennes politiques ECC en option | [Sécurité](docs/securite.md#politiques-ecc) | [Partie 6 §6.8](https://reference.opcfoundation.org/Core/Part6/v105/docs/6.8) |
-| PKI | Chaîne, CRL, ApplicationUri, confiance sans redémarrage | [Sécurité](docs/securite.md#certificats) | [Partie 4 §6.1.3](https://reference.opcfoundation.org/Core/Part4/v105/docs/6.1.3), [Partie 12 annexe F](https://reference.opcfoundation.org/GDS/v105/docs/F.1) |
-| Utilisateurs | Anonyme, nom d'utilisateur et mot de passe (PBKDF2), X.509 ; droits lecture ou lecture-écriture | [Sécurité](docs/securite.md#utilisateurs) | [Partie 4 §7.41](https://reference.opcfoundation.org/Core/Part4/v105/docs/7.41) |
-| Services | GetEndpoints, FindServers, sessions, Read, Write (IndexRange), Browse, BrowseNext, TranslateBrowsePaths, RegisterNodes, Call | [Services](docs/services.md) | [Partie 4 §5](https://reference.opcfoundation.org/Core/Part4/v105/docs/5) |
-| Espace d'adresses | Namespace 0 complet (5 477 nœuds, 1.05.07) avec DataTypeDefinition, objet Server, diagnostics vivants | [Espace d'adresses](docs/espace-adresses.md) | [Partie 3](https://reference.opcfoundation.org/Core/Part3/v105/docs/), [Partie 5](https://reference.opcfoundation.org/Core/Part5/v105/docs/) |
-| Abonnements | Tous les services MonitoredItem et Subscription, deadbands absolus et en pourcentage, files, transfert ; intervalles jusqu'à 0,05 ms ; aucune allocation en régime établi | [Abonnements](docs/abonnements.md) | [Partie 4 §5.13](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.13), [§5.14](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.14), [Partie 8](https://reference.opcfoundation.org/Core/Part8/v105/docs/) |
-| Événements | EventFilter complet, audit des sessions et des écritures, événements de configuration | [Événements](docs/evenements.md) | [Partie 4 §7.22.3](https://reference.opcfoundation.org/Core/Part4/v105/docs/7.22.3), [Partie 5 §6.4](https://reference.opcfoundation.org/Core/Part5/v105/docs/6.4) |
-| Historique | HistoryRead brut, modifié, à des instants, événements ; HistoryUpdate ; persistance sur disque | [Historique](docs/historique.md) | [Partie 11](https://reference.opcfoundation.org/Core/Part11/v105/docs/) |
-| Agrégats | 37 fonctions, ReadProcessedDetails et AggregateFilter | [Agrégats](docs/agregats.md) | [Partie 13](https://reference.opcfoundation.org/Core/Part13/v105/docs/) |
-| Alarmes et conditions | Seuils exclusifs, OffNormal, dialogues ; acquittement, confirmation, sommeil, suppression, verrouillage, branches, ConditionRefresh | [Alarmes](docs/alarmes.md) | [Partie 9](https://reference.opcfoundation.org/Core/Part9/v105/docs/) |
-| Rechargement à chaud | inotify, échange atomique, valeurs conservées, configuration invalide refusée | [Configuration](docs/configuration.md#rechargement-à-chaud) | — |
+| UA TCP transport | HEL/ACK/ERR, chunks in both directions, pipelined requests | [Transports](docs/transport.md#ua-tcp-opctcp) | [Part 6 §7.1](https://reference.opcfoundation.org/Core/Part6/v105/docs/7.1), [§6.7](https://reference.opcfoundation.org/Core/Part6/v105/docs/6.7) |
+| HTTPS and JSON | opc.https with UA Binary and UA JSON (compact form), TLS client certificates | [Transports](docs/transport.md#https) | [Part 6 §7.4](https://reference.opcfoundation.org/Core/Part6/v105/docs/7.4), [§5.4](https://reference.opcfoundation.org/Core/Part6/v105/docs/5.4) |
+| RSA security | Basic256Sha256, Aes128_Sha256_RsaOaep, Aes256_Sha256_RsaPss in Sign and SignAndEncrypt | [Security](docs/security.md#rsa-policies) | [Part 6 §6.7](https://reference.opcfoundation.org/Core/Part6/v105/docs/6.7), [Part 7](https://reference.opcfoundation.org/Core/Part7/v105/docs/) |
+| ECC security | nistP256, nistP384, curve25519 with AES-GCM or ChaCha20-Poly1305, SecureChannelEnhancements; deprecated ECC policies optional | [Security](docs/security.md#ecc-policies) | [Part 6 §6.8](https://reference.opcfoundation.org/Core/Part6/v105/docs/6.8) |
+| PKI | Chain, CRL, ApplicationUri, trust without restart | [Security](docs/security.md#certificates) | [Part 4 §6.1.3](https://reference.opcfoundation.org/Core/Part4/v105/docs/6.1.3), [Part 12 Annex F](https://reference.opcfoundation.org/GDS/v105/docs/F.1) |
+| Users | Anonymous, user name and password (PBKDF2), X.509; read-only or read-write rights | [Security](docs/security.md#users) | [Part 4 §7.41](https://reference.opcfoundation.org/Core/Part4/v105/docs/7.41) |
+| Services | GetEndpoints, FindServers, sessions, Read, Write (IndexRange), Browse, BrowseNext, TranslateBrowsePaths, RegisterNodes, Call | [Services](docs/services.md) | [Part 4 §5](https://reference.opcfoundation.org/Core/Part4/v105/docs/5) |
+| Address space | Complete namespace 0 (5 477 nodes, 1.05.07) with DataTypeDefinition, Server object, live diagnostics | [Address space](docs/address-space.md) | [Part 3](https://reference.opcfoundation.org/Core/Part3/v105/docs/), [Part 5](https://reference.opcfoundation.org/Core/Part5/v105/docs/) |
+| Subscriptions | Every MonitoredItem and Subscription service, absolute and percent deadbands, queues, transfer; intervals down to 0.05 ms; no allocation in steady state | [Subscriptions](docs/subscriptions.md) | [Part 4 §5.13](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.13), [§5.14](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.14), [Part 8](https://reference.opcfoundation.org/Core/Part8/v105/docs/) |
+| Events | Complete EventFilter, session and write auditing, configuration events | [Events](docs/events.md) | [Part 4 §7.22.3](https://reference.opcfoundation.org/Core/Part4/v105/docs/7.22.3), [Part 5 §6.4](https://reference.opcfoundation.org/Core/Part5/v105/docs/6.4) |
+| History | HistoryRead raw, modified, at time, events; HistoryUpdate; persistence on disk | [History](docs/history.md) | [Part 11](https://reference.opcfoundation.org/Core/Part11/v105/docs/) |
+| Aggregates | 37 functions, ReadProcessedDetails and AggregateFilter | [Aggregates](docs/aggregates.md) | [Part 13](https://reference.opcfoundation.org/Core/Part13/v105/docs/) |
+| Alarms and conditions | Exclusive limits, OffNormal, dialogs; acknowledgement, confirmation, shelving, suppression, latching, branches, ConditionRefresh | [Alarms](docs/alarms.md) | [Part 9](https://reference.opcfoundation.org/Core/Part9/v105/docs/) |
+| Hot reload | inotify, atomic swap, values kept, invalid configuration refused | [Configuration](docs/configuration.md#hot-reload) | — |
 
 ## Documentation
 
-| Page | Contenu |
+| Page | Content |
 |---|---|
-| [Sommaire et carte de la norme](docs/README.md) | Par où commencer, quelle Partie de la norme est où |
-| [Glossaire](docs/glossaire.md) | Rappels OPC UA et vocabulaire |
-| [Architecture](docs/architecture.md) | Threads, chemin d'une requête, stockage des valeurs, organisation du code |
-| [Configuration et exploitation](docs/configuration.md) | Fichiers de namespace, options, limites, Docker, recettes |
-| [Performance](docs/performance.md) | Mesures, techniques, comparaison avec open62541, expériences écartées |
-| [Conformité et tests](docs/conformite.md) | Profil, interopérabilité, ce qui n'est pas implémenté, lancer les tests |
+| [Contents and map of the specification](docs/README.md) | Where to start, which Part of the specification is where |
+| [Glossary](docs/glossary.md) | OPC UA basics and vocabulary |
+| [Architecture](docs/architecture.md) | Threads, path of a request, value storage, code layout |
+| [Configuration and operation](docs/configuration.md) | Namespace files, options, limits, Docker, recipes |
+| [Performance](docs/performance.md) | Measurements, techniques, comparison with open62541, rejected experiments |
+| [Conformance and tests](docs/conformance.md) | Profile, interoperability, what is not implemented, running the tests |
 
 ## Tests
 
 ```bash
 cargo test
 cargo clippy --all-targets -- -D warnings
-cargo run --release --example bench          # mesures de performance
+cargo run --release --example bench          # performance measurements
 ```
 
-Les suites d'interopérabilité (pile .NET de l'OPC Foundation, node-opcua, open62541, asyncua) et la comparaison avec open62541 tournent en CI sur x86_64 et aarch64 ([`.github/workflows/rust.yml`](.github/workflows/rust.yml)). Pour les lancer en local : [Conformité et tests](docs/conformite.md#tests-et-ci).
+The interoperability suites (OPC Foundation .NET stack, node-opcua, open62541, asyncua) and the comparison with open62541 run in CI on x86_64 and aarch64 ([`.github/workflows/rust.yml`](.github/workflows/rust.yml)). To run them locally: [Conformance and tests](docs/conformance.md#tests-and-ci).
 
 ## License
 MIT License

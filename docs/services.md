@@ -1,172 +1,172 @@
 # Services
 
-## En bref
+## In short
 
-Un client OPC UA ne fait qu'envoyer des **requêtes de service** et lire les réponses. La [Partie 4](https://reference.opcfoundation.org/Core/Part4/v105/docs/5) regroupe ces services en *Service Sets*. Cette page décrit, pour chaque service que fastua implémente, ce qu'il fait et les particularités de l'implémentation. Les abonnements, l'historique et les méthodes d'alarme ont leurs propres pages.
+An OPC UA client only sends **service requests** and reads the responses. [Part 4](https://reference.opcfoundation.org/Core/Part4/v105/docs/5) groups these services into *Service Sets*. This page describes, for each service fastua implements, what it does and the specifics of the implementation. Subscriptions, history and alarm methods have their own pages.
 
-| Service Set | Services implémentés | Norme | Page |
+| Service Set | Implemented services | Specification | Page |
 |---|---|---|---|
-| Discovery | FindServers, GetEndpoints | [Partie 4 §5.5](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.5) | ici |
-| SecureChannel | OpenSecureChannel, CloseSecureChannel | [Partie 4 §5.6](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.6) | [Transports](transport.md), [Sécurité](securite.md) |
-| Session | CreateSession, ActivateSession, CloseSession, Cancel | [Partie 4 §5.7](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.7) | ici |
-| View | Browse, BrowseNext, TranslateBrowsePathsToNodeIds, RegisterNodes, UnregisterNodes | [Partie 4 §5.9](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.9) | ici |
-| Attribute | Read, Write, HistoryRead, HistoryUpdate | [Partie 4 §5.11](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.11) | ici, [Historique](historique.md) |
-| Method | Call | [Partie 4 §5.12](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.12) | ici |
-| MonitoredItem | Create, Modify, Delete, SetMonitoringMode, SetTriggering | [Partie 4 §5.13](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.13) | [Abonnements](abonnements.md) |
-| Subscription | Create, Modify, Delete, SetPublishingMode, Publish, Republish, TransferSubscriptions | [Partie 4 §5.14](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.14) | [Abonnements](abonnements.md) |
-| NodeManagement | — (non implémenté) | [Partie 4 §5.8](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.8) | — |
-| Query | — (non implémenté) | [Partie 4 §5.10](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.10) | — |
+| Discovery | FindServers, GetEndpoints | [Part 4 §5.5](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.5) | here |
+| SecureChannel | OpenSecureChannel, CloseSecureChannel | [Part 4 §5.6](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.6) | [Transports](transport.md), [Security](security.md) |
+| Session | CreateSession, ActivateSession, CloseSession, Cancel | [Part 4 §5.7](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.7) | here |
+| View | Browse, BrowseNext, TranslateBrowsePathsToNodeIds, RegisterNodes, UnregisterNodes | [Part 4 §5.9](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.9) | here |
+| Attribute | Read, Write, HistoryRead, HistoryUpdate | [Part 4 §5.11](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.11) | here, [History](history.md) |
+| Method | Call | [Part 4 §5.12](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.12) | here |
+| MonitoredItem | Create, Modify, Delete, SetMonitoringMode, SetTriggering | [Part 4 §5.13](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.13) | [Subscriptions](subscriptions.md) |
+| Subscription | Create, Modify, Delete, SetPublishingMode, Publish, Republish, TransferSubscriptions | [Part 4 §5.14](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.14) | [Subscriptions](subscriptions.md) |
+| NodeManagement | — (not implemented) | [Part 4 §5.8](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.8) | — |
+| Query | — (not implemented) | [Part 4 §5.10](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.10) | — |
 
-Un service inconnu ou non implémenté reçoit `BadServiceUnsupported`.
+An unknown or unimplemented service gets `BadServiceUnsupported`.
 
-## Règles communes
+## Common rules
 
-- **Nombre d'opérations** : une requête porte au plus 10 000 opérations (nœuds à lire, à écrire, à parcourir…) ; au-delà, `BadTooManyOperations`. Les limites sont publiées dans `OperationLimits`.
-- **Session** : tous les services sauf la découverte et la création de session exigent une session activée ; sinon `BadSessionIdInvalid` ou `BadSessionNotActivated`.
-- **Réponses** : elles sont encodées directement dans le tampon d'émission, sans structure intermédiaire ([Architecture](architecture.md#chemin-dune-requête)).
-- **Horodatage** : le `Timestamp` des réponses vient d'une horloge grossière (`CLOCK_REALTIME_COARSE`, résolution de 1 à 4 ms), lue une fois par requête : une horloge précise coûte 24 à 31 ns, plus que le reste d'un Read.
+- **Operation count**: a request carries at most 10 000 operations (nodes to read, write, browse…); beyond that, `BadTooManyOperations`. The limits are published in `OperationLimits`.
+- **Session**: every service except discovery and session creation needs an activated session; otherwise `BadSessionIdInvalid` or `BadSessionNotActivated`.
+- **Responses**: encoded straight into the send buffer, with no intermediate struct ([Architecture](architecture.md#path-of-a-request)).
+- **Timestamps**: the response `Timestamp` comes from a coarse clock (`CLOCK_REALTIME_COARSE`, 1 to 4 ms resolution), read once per request: a precise clock costs 24 to 31 ns, more than the rest of a Read.
 
 ## Discovery
 
-### GetEndpoints — [Partie 4 §5.5.4](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.5.4)
+### GetEndpoints — [Part 4 §5.5.4](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.5.4)
 
-**Fonction** : avant de se connecter, le client demande la liste des endpoints (URL, politique de sécurité, mode, jetons utilisateur acceptés, certificat du serveur) pour choisir comment se connecter.
+**Purpose**: before connecting, the client asks for the list of endpoints (URL, security policy, mode, accepted user tokens, server certificate) to choose how to connect.
 
-**fastua** : renvoie chaque endpoint de `--endpoints`, plus les endpoints HTTPS (`https-uabinary` et `https-uajson`) si `--https-listen` est actif. Le filtre `ProfileUris` du client est appliqué. Chaque endpoint liste les politiques de jetons utilisateur actives (anonyme si `--anonymous` n'est pas `off`, nom d'utilisateur si `--users`, X.509) avec la politique de sécurité qui protège le jeton. Le certificat annoncé est celui qui correspond à la politique (RSA ou certificat de la courbe ECC).
+**fastua**: returns every endpoint of `--endpoints`, plus the HTTPS endpoints (`https-uabinary` and `https-uajson`) when `--https-listen` is on. The client's `ProfileUris` filter is applied. Each endpoint lists the active user token policies (anonymous unless `--anonymous off`, user name with `--users`, X.509) with the security policy that protects the token. The advertised certificate is the one matching the policy (RSA, or the certificate of the ECC curve).
 
-### FindServers — [Partie 4 §5.5.2](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.5.2)
+### FindServers — [Part 4 §5.5.2](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.5.2)
 
-**Fonction** : liste les serveurs connus d'un serveur de découverte.
+**Purpose**: lists the servers known to a discovery server.
 
-**fastua** : n'est pas un serveur de découverte ; il se décrit lui-même (ApplicationUri, nom, type Server, URL de découverte).
+**fastua**: is not a discovery server; it describes itself (ApplicationUri, name, Server type, discovery URL).
 
 ## Session
 
-### CreateSession — [Partie 4 §5.7.2](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.7.2)
+### CreateSession — [Part 4 §5.7.2](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.7.2)
 
-**Fonction** : crée une session dans le canal sécurisé et prouve l'identité du serveur.
+**Purpose**: creates a session in the secure channel and proves the server's identity.
 
-**fastua** :
+**fastua**:
 
-- vérifie le certificat client et son ApplicationUri (le même que celui du canal) ;
-- borne le délai d'expiration demandé entre 10 s et 1 h ; au plus 100 sessions (`BadTooManySessions`) ;
-- renvoie un nonce serveur et une signature du serveur sur le certificat et le nonce du client (sur les politiques ECC, la signature est liée au canal, voir [Sécurité](securite.md#politiques-ecc)) ;
-- renvoie les endpoints du serveur, que le client doit comparer à ceux de GetEndpoints.
+- checks the client certificate and its ApplicationUri (the same as the channel's);
+- bounds the requested timeout between 10 s and 1 h; at most 100 sessions (`BadTooManySessions`);
+- returns a server nonce and a server signature over the client's certificate and nonce (on the ECC policies the signature is bound to the channel, see [Security](security.md#ecc-policies));
+- returns the server's endpoints, which the client must compare with those of GetEndpoints.
 
-### ActivateSession — [Partie 4 §5.7.3](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.7.3)
+### ActivateSession — [Part 4 §5.7.3](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.7.3)
 
-**Fonction** : authentifie l'utilisateur et rend la session utilisable. Peut être rappelé pour changer d'utilisateur ou pour reprendre la session sur un nouveau canal après une coupure.
+**Purpose**: authenticates the user and makes the session usable. Can be called again to change user or to resume the session on a new channel after a disconnection.
 
-**fastua** :
+**fastua**:
 
-- vérifie la signature du client (preuve de possession de la clé de son certificat ; inutile en HTTPS avec certificat TLS) ;
-- vérifie le jeton utilisateur (anonyme, mot de passe, X.509) et fixe les droits de la session ;
-- une session ne peut passer que sur un canal de même sécurité et de même certificat client ; elle se lie alors à la nouvelle connexion, qui pilote désormais ses abonnements ;
-- renvoie un nouveau nonce serveur (et une nouvelle clé éphémère ECC si demandée) ;
-- émet un événement d'audit `AuditActivateSessionEventType`, y compris en cas d'échec.
+- checks the client signature (proof of possession of its certificate's key; not needed over HTTPS with a TLS certificate);
+- checks the user token (anonymous, password, X.509) and sets the session's rights;
+- a session can only move to a channel with the same security and the same client certificate; it then binds to the new connection, which drives its subscriptions from then on;
+- returns a new server nonce (and a new ECC ephemeral key when asked);
+- raises an `AuditActivateSessionEventType` audit event, failures included.
 
-### CloseSession — [Partie 4 §5.7.4](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.7.4)
+### CloseSession — [Part 4 §5.7.4](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.7.4)
 
-Ferme la session. Avec `deleteSubscriptions = false`, ses abonnements restent transférables à une autre session de la même identité jusqu'à la fin de leur durée de vie ([Abonnements](abonnements.md#déplacer-un-abonnement)).
+Closes the session. With `deleteSubscriptions = false`, its subscriptions stay transferable to another session of the same identity until their lifetime ends ([Subscriptions](subscriptions.md#moving-a-subscription)).
 
-### Cancel — [Partie 4 §5.7.5](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.7.5)
+### Cancel — [Part 4 §5.7.5](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.7.5)
 
-Annule des requêtes en attente par leur `RequestHandle`. Chez fastua, seules les requêtes Publish attendent : celles qui ont ce handle sont répondues avec `BadRequestCancelledByClient`, et le nombre d'annulations est renvoyé.
+Cancels pending requests by their `RequestHandle`. In fastua only Publish requests wait: those with this handle are answered with `BadRequestCancelledByClient`, and the number of cancelled requests is returned.
 
-### Expiration
+### Expiry
 
-Une session sans requête pendant son délai d'expiration est fermée par le thread `fastua-sessions` (vérification chaque seconde), avec un événement d'audit `Session/Timeout` et le compteur `SessionTimeoutCount`.
+A session without requests for its timeout is closed by the `fastua-sessions` thread (checked every second), with a `Session/Timeout` audit event and the `SessionTimeoutCount` counter.
 
 ## View
 
-### Browse — [Partie 4 §5.9.2](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.9.2)
+### Browse — [Part 4 §5.9.2](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.9.2)
 
-**Fonction** : liste les références d'un nœud, pour parcourir l'espace d'adresses.
+**Purpose**: lists the references of a node, to walk the address space.
 
-**fastua** :
+**fastua**:
 
-- direction (avant, inverse, les deux ; sinon `BadBrowseDirectionInvalid`), type de référence avec ou sans sous-types (`BadReferenceTypeIdInvalid` pour un type inconnu), masque de classes de nœuds et masque de résultat ;
-- au plus 1 000 références par nœud et par réponse, ou moins si le client le demande ; le reste est accessible par un **point de continuation**, au plus 16 par session (`BadNoContinuationPoints` au-delà) ;
-- les vues ne sont pas supportées : une `View` non nulle donne `BadViewIdUnknown`.
+- direction (forward, inverse, both; otherwise `BadBrowseDirectionInvalid`), reference type with or without subtypes (`BadReferenceTypeIdInvalid` for an unknown type), node class mask and result mask;
+- at most 1 000 references per node and per response, or fewer if the client asks; the rest is reachable through a **continuation point**, at most 16 per session (`BadNoContinuationPoints` beyond);
+- views are not supported: a non-null `View` gives `BadViewIdUnknown`.
 
-**Fonctionnement interne** : les références sont stockées en index denses résolus à la construction du snapshot, donc un Browse ne fait qu'une recherche (celle du nœud de départ) puis parcourt un tableau. Le test « est un sous-type de » utilise la hiérarchie des types de références compilée depuis le namespace 0.
+**How it works**: references are stored as dense indexes resolved when the snapshot is built, so a Browse does a single lookup (the starting node) and then walks an array. The "is a subtype of" test uses the reference type hierarchy compiled from namespace 0.
 
-### BrowseNext — [Partie 4 §5.9.3](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.9.3)
+### BrowseNext — [Part 4 §5.9.3](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.9.3)
 
-Poursuit un Browse à partir de ses points de continuation, ou les libère (`releaseContinuationPoints`).
+Continues a Browse from its continuation points, or releases them (`releaseContinuationPoints`).
 
-### TranslateBrowsePathsToNodeIds — [Partie 4 §5.9.4](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.9.4)
+### TranslateBrowsePathsToNodeIds — [Part 4 §5.9.4](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.9.4)
 
-**Fonction** : trouve le NodeId d'un nœud à partir d'un chemin de BrowseNames (par exemple `Objects/Machine1/Process/Level`), pour éviter de coder des NodeIds en dur.
+**Purpose**: finds the NodeId of a node from a path of BrowseNames (for example `Objects/Machine1/Process/Level`), to avoid hard-coding NodeIds.
 
-**fastua** : suit chaque élément du chemin (type de référence, sous-types, sens, BrowseName qualifié) ; renvoie `BadNoMatch` si aucun nœud ne correspond.
+**fastua**: follows each element of the path (reference type, subtypes, direction, qualified BrowseName); returns `BadNoMatch` when no node matches.
 
-### RegisterNodes / UnregisterNodes — [Partie 4 §5.9.5](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.9.5)
+### RegisterNodes / UnregisterNodes — [Part 4 §5.9.5](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.9.5)
 
-**Fonction** : permet au client d'annoncer les nœuds qu'il va utiliser souvent, pour que le serveur optimise leur accès.
+**Purpose**: lets the client announce the nodes it will use often, so that the server can optimise access to them.
 
-**fastua** : chaque recherche de nœud est déjà en temps constant (table directe pour les NodeIds numériques, hachage sinon), il n'y a donc rien à préparer : RegisterNodes renvoie les mêmes NodeIds, UnregisterNodes ne fait rien.
+**fastua**: every node lookup is already constant time (direct table for numeric NodeIds, hashing otherwise), so there is nothing to prepare: RegisterNodes returns the same NodeIds and UnregisterNodes does nothing.
 
 ## Attribute
 
-### Read — [Partie 4 §5.11.2](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.11.2)
+### Read — [Part 4 §5.11.2](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.11.2)
 
-**Fonction** : lit un ou plusieurs attributs de un ou plusieurs nœuds.
+**Purpose**: reads one or more attributes of one or more nodes.
 
-**fastua** :
+**fastua**:
 
-- tous les attributs de toutes les classes de nœuds, y compris `DataTypeDefinition`, `UserAccessLevel` (calculé selon les droits de la session) et `AccessLevelEx` ;
-- `TimestampsToReturn` (source, serveur, les deux, aucun) respecté ; `maxAge` négatif ou NaN refusé (`BadMaxAgeInvalid`), sinon ignoré puisque la valeur est toujours la valeur courante ;
-- **IndexRange** ([Partie 4 annexe A.3](https://reference.opcfoundation.org/specs/OPC-10000-4/a-3)) sur les tableaux, les String et les ByteString ;
-- erreurs par opération : `BadNodeIdUnknown`, `BadAttributeIdInvalid`, `BadIndexRangeInvalid`, `BadIndexRangeNoData`…
+- every attribute of every node class, including `DataTypeDefinition`, `UserAccessLevel` (computed from the session's rights) and `AccessLevelEx`;
+- `TimestampsToReturn` (source, server, both, neither) honoured; a negative or NaN `maxAge` is refused (`BadMaxAgeInvalid`), otherwise ignored since the value is always the current one;
+- **IndexRange** ([Part 4 Annex A.3](https://reference.opcfoundation.org/specs/OPC-10000-4/a-3)) on arrays, Strings and ByteStrings;
+- per-operation errors: `BadNodeIdUnknown`, `BadAttributeIdInvalid`, `BadIndexRangeInvalid`, `BadIndexRangeNoData`…
 
-**Fonctionnement interne** : décodage du `ReadValueId` par un chemin à disposition fixe, recherche du nœud par table directe, lecture de la ValueCell par seqlock (sans attente, sans écriture partagée), encodage du DataValue directement dans la réponse. Coût mesuré côté service : 34 ns pour un Read d'une valeur, 11 ns par valeur pour un Read de 100 valeurs (x86_64). Voir [Performance](performance.md).
+**How it works**: the `ReadValueId` is decoded through a fixed-layout path, the node is found through the direct table, the ValueCell is read through its seqlock (wait-free, no shared write), and the DataValue is encoded straight into the response. Measured service cost: 34 ns for a one-value Read, 11 ns per value for a 100-value Read (x86_64). See [Performance](performance.md).
 
-### Write — [Partie 4 §5.11.4](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.11.4)
+### Write — [Part 4 §5.11.4](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.11.4)
 
-**Fonction** : écrit la valeur (ou un autre attribut) de nœuds.
+**Purpose**: writes the value (or another attribute) of nodes.
 
-**fastua** :
+**fastua**:
 
-- seul l'attribut `Value` des variables inscriptibles s'écrit ; un autre attribut renvoie `BadNotWritable` ;
-- le type de la valeur doit être celui de la variable (`BadTypeMismatch`) ;
-- un utilisateur sans droit d'écriture reçoit `BadUserAccessDenied` ; une variable non inscriptible, `BadNotWritable` ;
-- **IndexRange** sur les String et ByteString : la nouvelle valeur doit avoir exactement le nombre d'éléments sélectionnés ;
-- chaque écriture alimente l'historique et évalue l'alarme de la variable si elle en a, et émet un événement d'audit `AuditWriteUpdateEventType` avec l'ancienne et la nouvelle valeur si quelqu'un est abonné aux événements ([Événements](evenements.md#audit-des-écritures)).
+- only the `Value` attribute of writable variables can be written; another attribute returns `BadNotWritable`;
+- the value's type must be the variable's type (`BadTypeMismatch`);
+- a user without write rights gets `BadUserAccessDenied`; a non-writable variable, `BadNotWritable`;
+- **IndexRange** on Strings and ByteStrings: the new value must have exactly the number of selected elements;
+- each write feeds the variable's history and evaluates its alarm if it has them, and raises an `AuditWriteUpdateEventType` audit event with the old and new values when someone subscribes to events ([Events](events.md#write-auditing)).
 
-**Fonctionnement interne** : l'écriture se fait sous le seqlock de la cellule, puis met à jour le tampon de changement du bloc de 64 cellules (un `store` avec `release`, environ 1 ns). Coût : 8,1 ns pour une variable sans historique, 17 ns pour une variable historisée (x86_64).
+**How it works**: the write happens under the cell's seqlock, then updates the change stamp of its block of 64 cells (a `release` store, about 1 ns). Cost: 8.1 ns for a variable without history, 17 ns for a historized variable (x86_64).
 
-### HistoryRead et HistoryUpdate — [Partie 4 §5.11.3](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.11.3), [§5.11.5](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.11.5)
+### HistoryRead and HistoryUpdate — [Part 4 §5.11.3](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.11.3), [§5.11.5](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.11.5)
 
-Voir [Historique](historique.md) et [Agrégats](agregats.md).
+See [History](history.md) and [Aggregates](aggregates.md).
 
-## Method : Call — [Partie 4 §5.12.2](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.12.2)
+## Method: Call — [Part 4 §5.12.2](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.12.2)
 
-**Fonction** : appelle une méthode d'un objet, avec des arguments d'entrée et de sortie.
+**Purpose**: calls a method of an object, with input and output arguments.
 
-**fastua** implémente les méthodes suivantes ; les autres méthodes du namespace 0 sont marquées `Executable = false` et renvoient `BadMethodInvalid`, comme une méthode qui n'est pas un composant de l'objet appelé.
+**fastua** implements the methods below; the other methods of namespace 0 are marked `Executable = false` and return `BadMethodInvalid`, like a method that is not a component of the called object.
 
-| Méthode | Objet | Page |
+| Method | Object | Page |
 |---|---|---|
-| `GetMonitoredItems`, `ResendData` | Server | [Abonnements](abonnements.md#méthodes-de-lobjet-server) |
-| `ConditionRefresh`, `ConditionRefresh2` | ConditionType | [Alarmes](alarmes.md#conditionrefresh) |
-| `Enable`, `Disable`, `AddComment` | condition | [Alarmes](alarmes.md#méthodes) |
-| `Acknowledge`, `Confirm` | condition | [Alarmes](alarmes.md#méthodes) |
-| `TimedShelve`, `OneShotShelve`, `Unshelve` (et variantes 2) | ShelvingState | [Alarmes](alarmes.md#mise-en-sommeil-shelving) |
-| `Suppress`, `Unsuppress`, `RemoveFromService`, `PlaceInService`, `Silence`, `Reset` (et variantes 2) | condition | [Alarmes](alarmes.md#suppression-hors-service-silence-verrouillage) |
-| `Respond`, `Respond2` | dialogue | [Alarmes](alarmes.md#dialogues) |
+| `GetMonitoredItems`, `ResendData` | Server | [Subscriptions](subscriptions.md#server-object-methods) |
+| `ConditionRefresh`, `ConditionRefresh2` | ConditionType | [Alarms](alarms.md#conditionrefresh) |
+| `Enable`, `Disable`, `AddComment` | condition | [Alarms](alarms.md#methods) |
+| `Acknowledge`, `Confirm` | condition | [Alarms](alarms.md#methods) |
+| `TimedShelve`, `OneShotShelve`, `Unshelve` (and 2 variants) | ShelvingState | [Alarms](alarms.md#shelving) |
+| `Suppress`, `Unsuppress`, `RemoveFromService`, `PlaceInService`, `Silence`, `Reset` (and 2 variants) | condition | [Alarms](alarms.md#suppression-out-of-service-silence-latching) |
+| `Respond`, `Respond2` | dialog | [Alarms](alarms.md#dialogs) |
 
-Les arguments sont vérifiés : `BadArgumentsMissing`, `BadTooManyArguments`, ou `BadInvalidArgument` avec `BadTypeMismatch` dans le résultat de l'argument fautif.
+Arguments are checked: `BadArgumentsMissing`, `BadTooManyArguments`, or `BadInvalidArgument` with `BadTypeMismatch` in the result of the faulty argument.
 
-## Non implémenté
+## Not implemented
 
-| Service | Raison |
+| Service | Reason |
 |---|---|
-| NodeManagement (AddNodes, AddReferences, DeleteNodes, DeleteReferences) | L'espace d'adresses est piloté par les fichiers de configuration. |
-| Query (QueryFirst, QueryNext) | Rarement implémenté et non requis par le profil Standard 2017. |
-| FindServersOnNetwork, RegisterServer, RegisterServer2 | Rôle d'un serveur de découverte (LDS), pas d'un serveur applicatif. |
+| NodeManagement (AddNodes, AddReferences, DeleteNodes, DeleteReferences) | The address space is driven by the configuration files. |
+| Query (QueryFirst, QueryNext) | Rarely implemented and not required by the Standard 2017 profile. |
+| FindServersOnNetwork, RegisterServer, RegisterServer2 | The role of a discovery server (LDS), not of an application server. |
 
 ## Tests
 
-- [`tests/end_to_end.rs`](../crates/fastua/tests/end_to_end.rs) : chaque service, ses erreurs et ses limites.
-- Les quatre clients tiers de la CI ([Conformité](conformite.md)) appellent tous ces services : parcours complet, Write et Read de chaque type de base, IndexRange, RegisterNodes, TranslateBrowsePaths, Call.
+- [`tests/end_to_end.rs`](../crates/fastua/tests/end_to_end.rs): every service, its errors and its limits.
+- The four third-party clients in CI ([Conformance](conformance.md)) call all these services: full browse, Write and Read of every built-in type, IndexRange, RegisterNodes, TranslateBrowsePaths, Call.

@@ -1,35 +1,35 @@
-# Configuration et exploitation
+# Configuration and operation
 
-## En bref
+## In short
 
-fastua n'a pas de base de données ni d'interface d'administration. Son espace d'adresses est décrit par un **répertoire de fichiers JSON**, un fichier par namespace. Le serveur surveille ce répertoire : ajouter, modifier ou supprimer un fichier prend effet environ 50 ms plus tard, sans redémarrage et sans couper les clients. Le reste du comportement (endpoints, sécurité, utilisateurs, historique) se règle par des options de ligne de commande.
+fastua has no database and no admin interface. Its address space is described by a **directory of JSON files**, one file per namespace. The server watches that directory: adding, editing or removing a file takes effect about 50 ms later, without a restart and without dropping clients. The rest of the behaviour (endpoints, security, users, history) is set by command-line options.
 
-## Démarrage
+## Startup
 
 ```bash
 cargo build --release
 ./target/release/fastua --config config/machines --listen 0.0.0.0:4840
 ```
 
-Au démarrage, le serveur :
+At startup the server:
 
-1. ouvre le magasin de certificats (`--pki`) et crée un certificat auto-signé RSA 2048 s'il n'en existe pas, ainsi qu'un certificat par courbe ECC ;
-2. charge le fichier d'utilisateurs s'il est donné (`--users`) ;
-3. lit le répertoire de configuration, construit l'espace d'adresses et affiche les namespaces avec leur index ;
-4. relit l'historique persistant (`--history-dir`) avant d'écouter ;
-5. démarre la surveillance du répertoire, puis écoute sur `--listen` (et `--https-listen`).
+1. opens the certificate store (`--pki`) and creates a self-signed RSA 2048 certificate if there is none, plus one certificate per ECC curve;
+2. loads the users file if given (`--users`);
+3. reads the configuration directory, builds the address space and logs the namespaces with their index;
+4. reads back the persisted history (`--history-dir`) before listening;
+5. starts watching the directory, then listens on `--listen` (and `--https-listen`).
 
-Le journal (sur la sortie d'erreur) liste chaque endpoint proposé, chaque connexion fermée et chaque rechargement.
+The log (on standard error) lists every offered endpoint, every closed connection and every reload.
 
-Pour un binaire optimisé pour le processeur qui l'exécute :
+For a binary tuned to the CPU that runs it:
 
 ```bash
 RUSTFLAGS="-C target-cpu=native" cargo build --release
 ```
 
-## Fichiers de namespace
+## Namespace files
 
-Chaque fichier `*.json` du répertoire, cherché récursivement, décrit **un namespace** :
+Every `*.json` file in the directory, searched recursively, describes **one namespace**:
 
 ```json
 {
@@ -44,175 +44,175 @@ Chaque fichier `*.json` du répertoire, cherché récursivement, décrit **un na
           "Historizing": true, "HistoryCapacity": 50000,
           "Alarm": { "HighHigh": 190, "High": 170, "Low": 20, "Deadband": 2, "Severity": 700 } },
         { "Name": "Door", "NodeId": "s=Door", "Type": "Boolean", "Writable": true,
-          "Alarm": { "Normal": false, "Message": "Porte ouverte" } },
+          "Alarm": { "Normal": false, "Message": "Door open" } },
         { "Name": "Restart", "NodeId": "s=Restart", "Type": "Int32",
-          "Dialog": { "Prompt": "Redémarrer ?", "Options": ["Oui", "Non"], "Default": 1, "Ok": 0, "Cancel": 1 } }
+          "Dialog": { "Prompt": "Restart?", "Options": ["Yes", "No"], "Default": 1, "Ok": 0, "Cancel": 1 } }
       ] }
   ]
 }
 ```
 
-Les variables apparaissent dans l'espace d'adresses sous `Objects/<Name>/<groupe>/<item>` : un objet par fichier, un dossier par groupe, une variable par item.
+Variables appear in the address space under `Objects/<Name>/<group>/<item>`: one folder per file, one folder per group, one variable per item.
 
-### Niveau fichier
+### File level
 
-| Champ | Obligatoire | Description |
+| Field | Required | Description |
 |---|---|---|
-| `Namespace` | oui | URI du namespace. Le serveur lui attribue un index (publié dans `Server/NamespaceArray`) et le garde stable pendant toute la vie du processus, même si le fichier disparaît puis revient. |
-| `Name` | non | Nom de l'objet racine sous `Objects`. Par défaut, l'URI. |
-| `Subscriptions` (ou `Groups`) | non | Liste des groupes de variables. Le nom `Subscriptions` vient de l'ancien format du dépôt ; il ne s'agit **pas** d'abonnements OPC UA. |
+| `Namespace` | yes | Namespace URI. The server assigns it an index (published in `Server/NamespaceArray`) and keeps it stable for the life of the process, even if the file disappears and comes back. |
+| `Name` | no | Name of the root folder under `Objects`. Defaults to the URI. |
+| `Subscriptions` (or `Groups`) | no | List of variable groups. The name `Subscriptions` comes from the repository's original format; these are **not** OPC UA subscriptions. |
 
-### Niveau groupe
+### Group level
 
-| Champ | Description |
+| Field | Description |
 |---|---|
-| `Name` | Nom du dossier (FolderType) qui contient les variables. |
-| `Items` | Liste des variables. |
+| `Name` | Name of the folder (FolderType) holding the variables. |
+| `Items` | List of variables. |
 
-### Niveau variable (item)
+### Variable level (item)
 
-| Champ | Défaut | Description | Norme |
+| Field | Default | Description | Specification |
 |---|---|---|---|
-| `Name` | — | BrowseName et DisplayName de la variable. | [Partie 3 §5.6](https://reference.opcfoundation.org/Core/Part3/v105/docs/5.6) |
-| `NodeId` | — | Identifiant : `i=` (numérique), `s=` (texte), `g=` (GUID) ou `b=` (ByteString en base64). Un préfixe `ns=` est **ignoré** : c'est le serveur qui attribue l'index de namespace. | [Partie 3 §8.2](https://reference.opcfoundation.org/Core/Part3/v105/docs/8.2) |
-| `Type` | — | Boolean, SByte, Byte, Int16, UInt16, Int32, UInt32, Int64, UInt64, Float, Double, String, DateTime, Guid, ByteString. Le préfixe `System.` (ancien format) et quelques alias (`int`, `long`, `Single`, `byte[]`…) sont acceptés. | [Partie 3 §8](https://reference.opcfoundation.org/Core/Part3/v105/docs/8) |
-| `Writable` | `true` | Positionne le bit d'écriture de l'attribut `AccessLevel`. Un utilisateur sans droit d'écriture voit `UserAccessLevel` sans ce bit. | [Partie 3 §5.6](https://reference.opcfoundation.org/Core/Part3/v105/docs/5.6) |
-| `EURange` | aucun | Types numériques seulement : `{"Low": 0, "High": 100}` ou `[0, 100]`. La variable devient une **AnalogItemType** avec une propriété `EURange` (structure `Range`), ce qui autorise les deadbands en pourcentage. | [Partie 8 §5.3.2](https://reference.opcfoundation.org/Core/Part8/v105/docs/5.3.2) |
-| `Historizing` | `false` | Enregistre chaque écriture pour HistoryRead. Voir [Historique](historique.md). | [Partie 11 §5](https://reference.opcfoundation.org/Core/Part11/v105/docs/5) |
-| `HistoryCapacity` | 10 000 | Nombre de valeurs conservées (strictement positif). | — |
-| `Alarm` | aucune | Alarme de seuil ou de non-normalité. Voir ci-dessous et [Alarmes](alarmes.md). | [Partie 9 §5.8](https://reference.opcfoundation.org/Core/Part9/v105/docs/5.8) |
-| `Dialog` | aucun | Dialogue opérateur (exclusif avec `Alarm`). Voir [Alarmes](alarmes.md#dialogues). | [Partie 9 §5.6](https://reference.opcfoundation.org/Core/Part9/v105/docs/5.6) |
+| `Name` | — | BrowseName and DisplayName of the variable. | [Part 3 §5.6](https://reference.opcfoundation.org/Core/Part3/v105/docs/5.6) |
+| `NodeId` | — | Identifier: `i=` (numeric), `s=` (string), `g=` (GUID) or `b=` (base64 ByteString). An `ns=` prefix is **ignored**: the server assigns the namespace index. | [Part 3 §8.2](https://reference.opcfoundation.org/Core/Part3/v105/docs/8.2) |
+| `Type` | — | Boolean, SByte, Byte, Int16, UInt16, Int32, UInt32, Int64, UInt64, Float, Double, String, DateTime, Guid, ByteString. The `System.` prefix (original format) and a few aliases (`int`, `long`, `Single`, `byte[]`…) are accepted. | [Part 3 §8](https://reference.opcfoundation.org/Core/Part3/v105/docs/8) |
+| `Writable` | `true` | Sets the write bit of the `AccessLevel` attribute. A user without write rights sees `UserAccessLevel` without that bit. | [Part 3 §5.6](https://reference.opcfoundation.org/Core/Part3/v105/docs/5.6) |
+| `EURange` | none | Numeric types only: `{"Low": 0, "High": 100}` or `[0, 100]`. The variable becomes an **AnalogItemType** with an `EURange` property (a `Range` structure), which enables percent deadbands. | [Part 8 §5.3.2](https://reference.opcfoundation.org/Core/Part8/v105/docs/5.3.2) |
+| `Historizing` | `false` | Records every write for HistoryRead. See [History](history.md). | [Part 11 §5](https://reference.opcfoundation.org/Core/Part11/v105/docs/5) |
+| `HistoryCapacity` | 10 000 | Number of values kept (strictly positive). | — |
+| `Alarm` | none | Limit or off-normal alarm. See below and [Alarms](alarms.md). | [Part 9 §5.8](https://reference.opcfoundation.org/Core/Part9/v105/docs/5.8) |
+| `Dialog` | none | Operator dialog (exclusive with `Alarm`). See [Alarms](alarms.md#dialogs). | [Part 9 §5.6](https://reference.opcfoundation.org/Core/Part9/v105/docs/5.6) |
 
-### Champ `Alarm`
+### `Alarm` field
 
-Une alarme a **soit des seuils** (alarme de seuil exclusive, sur un type numérique), **soit une valeur normale** (alarme de non-normalité, sur un booléen ou un nombre), jamais les deux.
+An alarm has **either limits** (exclusive limit alarm, on a numeric type) **or a normal value** (off-normal alarm, on a Boolean or a number), never both.
 
-| Champ | Défaut | Description |
+| Field | Default | Description |
 |---|---|---|
-| `LowLow`, `Low`, `High`, `HighHigh` | — | Seuils, n'importe quel sous-ensemble, ordonnés `LowLow ≤ Low ≤ High ≤ HighHigh`. |
-| `Deadband` | 0 | Hystérésis : un état de seuil n'est quitté que lorsque la valeur est revenue de `Deadband` du côté normal. |
-| `Normal` | — | Valeur normale (booléen ou nombre du type de la variable). Toute autre valeur active l'alarme. |
-| `Severity` | 500 | Sévérité des événements, de 1 à 1000. |
-| `Message` | généré | Préfixe du champ `Message` des événements, complété par l'état (`Niveau: High`, `Niveau: back to normal`). Sans `Message`, le texte est construit à partir du nom de la variable (`Level High limit`, `Door off normal`). |
-| `MaxTimeShelved` | aucune limite | Durée maximale d'une mise en sommeil temporisée, en millisecondes. |
-| `Latching` | `false` | Alarme verrouillée : elle reste active jusqu'à un `Reset` explicite. |
+| `LowLow`, `Low`, `High`, `HighHigh` | — | Limits, any subset, ordered `LowLow ≤ Low ≤ High ≤ HighHigh`. |
+| `Deadband` | 0 | Hysteresis: a limit state is left only once the value is `Deadband` back on the normal side. |
+| `Normal` | — | Normal value (Boolean or number of the variable's type). Any other value activates the alarm. |
+| `Severity` | 500 | Event severity, 1 to 1000. |
+| `Message` | generated | Prefix of the events' `Message` field, followed by the state (`Tank level: High`, `Tank level: back to normal`). Without `Message`, the text is built from the variable name (`Level High limit`, `Door off normal`). |
+| `MaxTimeShelved` | no limit | Longest timed shelving, in milliseconds. |
+| `Latching` | `false` | Latching alarm: it stays active until an explicit `Reset`. |
 
-### Champ `Dialog`
+### `Dialog` field
 
-Sur une variable numérique **signée** (SByte, Int16, Int32, Int64, Float, Double). Une valeur négative signifie « question en attente ».
+On a **signed** numeric variable (SByte, Int16, Int32, Int64, Float, Double). A negative value means "question pending".
 
-| Champ | Défaut | Description |
+| Field | Default | Description |
 |---|---|---|
-| `Prompt` | — | Question posée à l'opérateur. |
-| `Options` | — | Réponses possibles (liste non vide). |
-| `Default` | 0 | Index de la réponse par défaut. |
-| `Ok`, `Cancel` | -1 (aucune) | Index des réponses « OK » et « Annuler ». |
-| `Severity` | 500 | Sévérité des événements. |
+| `Prompt` | — | Question asked to the operator. |
+| `Options` | — | Possible answers (non-empty list). |
+| `Default` | 0 | Index of the default answer. |
+| `Ok`, `Cancel` | -1 (none) | Indexes of the "OK" and "Cancel" answers. |
+| `Severity` | 500 | Event severity. |
 
-### Erreurs de configuration
+### Configuration errors
 
-Un fichier invalide (JSON incorrect, type inconnu, seuils non ordonnés, `Alarm` et `Dialog` ensemble…) fait **rejeter tout le rechargement** : la configuration précédente reste en service, le message d'erreur est journalisé et un événement `SystemEventType` de sévérité 700 portant le message est émis sur l'objet Server. Au démarrage, une configuration invalide empêche le serveur de démarrer.
+An invalid file (bad JSON, unknown type, unordered limits, `Alarm` and `Dialog` together…) **rejects the whole reload**: the previous configuration stays in service, the error is logged and a `SystemEventType` event of severity 700 carrying the message is raised on the Server object. At startup, an invalid configuration stops the server from starting.
 
-## Rechargement à chaud
+## Hot reload
 
-- Linux : inotify sur le répertoire et ses sous-répertoires ; autres systèmes : scrutation des dates de modification.
-- Après le dernier événement, le serveur attend **50 ms de calme** (les éditeurs et `cp` écrivent souvent un fichier en plusieurs fois), relit tout le répertoire et construit un nouvel espace d'adresses à part.
-- Le nouvel espace est publié par un **échange atomique de pointeur**. Les requêtes en cours terminent sur l'ancien ; aucune n'attend.
-- Une variable qui garde son NodeId et son type garde sa valeur, son historique et l'état de son alarme. Les MonitoredItems la suivent ; un nœud supprimé leur renvoie `BadNodeIdUnknown`.
-- Un événement `BaseModelChangeEventType` (sévérité 100) annonce chaque rechargement réussi, pour que les clients sachent qu'ils doivent reparcourir l'espace d'adresses (modèle de changement de la [Partie 3](https://reference.opcfoundation.org/Core/Part3/v105/docs/), BaseModelChangeEventType).
+- Linux: inotify on the directory and its subdirectories; other systems: modification time polling.
+- After the last event, the server waits for **50 ms of quiet** (editors and `cp` often write a file in several steps), re-reads the whole directory and builds a new address space on the side.
+- The new address space is published by an **atomic pointer swap**. Running requests finish on the old one; none waits.
+- A variable that keeps its NodeId and type keeps its value, history and alarm state. MonitoredItems follow it; a removed node reports `BadNodeIdUnknown` to them.
+- A `BaseModelChangeEventType` event (severity 100) announces every successful reload, so that clients know they must browse the address space again (model change events of [Part 3](https://reference.opcfoundation.org/Core/Part3/v105/docs/)).
 
-Le fonctionnement interne est décrit dans [Architecture](architecture.md#rechargement-à-chaud).
+How it works inside: [Architecture](architecture.md#hot-reload).
 
-## Options de ligne de commande
+## Command-line options
 
-`fastua --help` les liste toutes.
+`fastua --help` lists them all.
 
-### Réseau et identité
+### Network and identity
 
-| Option | Défaut | Effet |
+| Option | Default | Effect |
 |---|---|---|
-| `--config DIR` | `config/machines` | Répertoire des fichiers de namespace, surveillé. |
-| `--listen ADDR:PORT` | `0.0.0.0:4840` | Adresse d'écoute opc.tcp. |
-| `--endpoint URL` | `opc.tcp://<hostname>:<port>` | URL annoncée aux clients. Elle doit être l'adresse que les clients utilisent réellement (important derrière un NAT ou dans un conteneur). |
-| `--application-uri URI` | `urn:<hostname>:fastua` | ApplicationUri du serveur, reprise dans son certificat. |
-| `--https-listen ADDR:PORT` | désactivé | Ajoute le transport HTTPS (`opc.https`). Voir [Transports](transport.md#https). |
-| `--https-endpoint URL` | `opc.https://<hostname>:<port>` | URL HTTPS annoncée. |
-| `--https-client-certs off\|optional\|required` | `optional` | Certificats clients TLS. |
+| `--config DIR` | `config/machines` | Directory of namespace files, watched. |
+| `--listen ADDR:PORT` | `0.0.0.0:4840` | opc.tcp listen address. |
+| `--endpoint URL` | `opc.tcp://<hostname>:<port>` | URL advertised to clients. It must be the address clients actually use (important behind NAT or in a container). |
+| `--application-uri URI` | `urn:<hostname>:fastua` | ApplicationUri of the server, also in its certificate. |
+| `--https-listen ADDR:PORT` | off | Adds the HTTPS transport (`opc.https`). See [Transports](transport.md#https). |
+| `--https-endpoint URL` | `opc.https://<hostname>:<port>` | Advertised HTTPS URL. |
+| `--https-client-certs off\|optional\|required` | `optional` | TLS client certificates. |
 
-### Sécurité et utilisateurs
+### Security and users
 
-| Option | Défaut | Effet |
+| Option | Default | Effect |
 |---|---|---|
-| `--endpoints LIST` | toutes sauf les dépréciées | Endpoints proposés, séparés par des virgules. Voir la liste dans [Sécurité](securite.md#endpoints). `default` désigne la liste par défaut (`default,ecc-nistp256-encrypt` ajoute un endpoint déprécié). |
-| `--pki DIR` | `pki` | Magasin de certificats. |
-| `--users FILE` | aucun | Active la connexion par nom d'utilisateur et mot de passe. |
-| `--anonymous off\|read\|write` | `read` | Droits des utilisateurs anonymes (`off` refuse l'anonyme). |
-| `--x509-users read\|write` | `write` | Droits des utilisateurs authentifiés par certificat. |
-| `--trust-all-clients` | désactivé | Accepte tout certificat client. **Développement uniquement.** |
+| `--endpoints LIST` | all but the deprecated ones | Comma-separated endpoints to offer. See the list in [Security](security.md#endpoints). `default` stands for the default list (`default,ecc-nistp256-encrypt` adds one deprecated endpoint). |
+| `--pki DIR` | `pki` | Certificate store. |
+| `--users FILE` | none | Enables user name and password login. |
+| `--anonymous off\|read\|write` | `read` | Rights of anonymous users (`off` refuses anonymous). |
+| `--x509-users read\|write` | `write` | Rights of users authenticated by certificate. |
+| `--trust-all-clients` | off | Accepts any client certificate. **Development only.** |
 
-### Abonnements et performance
+### Subscriptions and performance
 
-| Option | Défaut | Effet |
+| Option | Default | Effect |
 |---|---|---|
-| `--min-publishing-interval MS` | 1 | Plus petit intervalle de publication accepté (au moins 0,05 ms). |
-| `--min-sampling-interval MS` | 1 | Plus petit intervalle d'échantillonnage accepté (au moins 0,05 ms). |
-| `--busy-poll US` | désactivé | Chaque connexion surveille sa socket en boucle active pendant `US` µs avant de dormir. Latence minimale, au prix de cœurs occupés. Voir [Performance](performance.md#busy-poll-adaptatif). |
-| `--busy-poll-threads N` | cœurs − 1 | Nombre maximal de connexions en boucle active simultanément. |
+| `--min-publishing-interval MS` | 1 | Fastest accepted publishing interval (at least 0.05 ms). |
+| `--min-sampling-interval MS` | 1 | Fastest accepted sampling interval (at least 0.05 ms). |
+| `--busy-poll US` | off | Each connection spins on its socket for `US` µs before sleeping. Lowest latency, at the cost of busy cores. See [Performance](performance.md#adaptive-busy-polling). |
+| `--busy-poll-threads N` | cores − 1 | Maximum number of connections spinning at once. |
 
-### Historique et diagnostics
+### History and diagnostics
 
-| Option | Défaut | Effet |
+| Option | Default | Effect |
 |---|---|---|
-| `--history-dir DIR` | désactivé | Persiste l'historique des variables historisées (écrit chaque seconde). |
-| `--event-history N` | 0 | Conserve les N derniers événements pour HistoryRead sur l'objet Server. |
-| `--session-diagnostics` | désactivé | Compte les requêtes par session et par service (`SessionDiagnosticsArray`, `EnabledFlag` à vrai). |
+| `--history-dir DIR` | off | Persists the history of historized variables (written every second). |
+| `--event-history N` | 0 | Keeps the last N events for HistoryRead on the Server object. |
+| `--session-diagnostics` | off | Counts requests per session and per service (`SessionDiagnosticsArray`, `EnabledFlag` true). |
 
-### Sous-commande
+### Subcommand
 
-`echo -n 's3cret' | fastua hash-password` affiche le hachage PBKDF2 d'un mot de passe pour le fichier d'utilisateurs ([Sécurité](securite.md#utilisateurs)).
+`echo -n 's3cret' | fastua hash-password` prints the PBKDF2 hash of a password for the users file ([Security](security.md#users)).
 
-## Limites internes
+## Internal limits
 
-Ces valeurs sont fixées dans `Limits` ([`server.rs`](../crates/fastua/src/server.rs)) et publiées dans `Server/ServerCapabilities` ([Partie 5 §6.3.2](https://reference.opcfoundation.org/Core/Part5/v105/docs/6.3.2)) :
+These values are set in `Limits` ([`server.rs`](../crates/fastua/src/server.rs)) and published in `Server/ServerCapabilities` ([Part 5 §6.3.2](https://reference.opcfoundation.org/Core/Part5/v105/docs/6.3.2)):
 
-| Limite | Valeur |
+| Limit | Value |
 |---|---|
-| Taille de chunk (envoi et réception) | 65 535 octets |
-| Taille maximale d'un message réassemblé | 16 Mio |
-| Nombre maximal de chunks par message | 4 096 |
+| Chunk size (send and receive) | 65 535 bytes |
+| Largest reassembled message | 16 MiB |
+| Largest number of chunks per message | 4 096 |
 | Sessions | 100 |
-| Opérations par requête (Read, Write, Browse…) | 10 000 |
-| Points de continuation de Browse par session | 16 |
-| Références par résultat de Browse | 1 000 |
-| Délai d'expiration de session | 10 s à 1 h |
-| Durée de vie d'un jeton de canal | 10 s à 1 h |
-| Délai entre connexion TCP et HEL | 10 s |
-| Abonnements par session | 100 |
-| MonitoredItems par abonnement | 100 000 |
-| Requêtes Publish en attente par session | 32 |
-| Messages conservés pour Republish par abonnement | 64 |
-| Taille maximale d'une file de MonitoredItem | 10 000 |
-| Notifications par Publish | 100 000 |
+| Operations per request (Read, Write, Browse…) | 10 000 |
+| Browse continuation points per session | 16 |
+| References per Browse result | 1 000 |
+| Session timeout | 10 s to 1 h |
+| Channel token lifetime | 10 s to 1 h |
+| Delay between TCP connect and HEL | 10 s |
+| Subscriptions per session | 100 |
+| MonitoredItems per subscription | 100 000 |
+| Queued Publish requests per session | 32 |
+| Messages kept for Republish per subscription | 64 |
+| Largest MonitoredItem queue | 10 000 |
+| Notifications per Publish | 100 000 |
 
 ## Docker
 
-Une commande construit l'image et démarre le serveur sur le port 4840 :
+One command builds the image and starts the server on port 4840:
 
 ```bash
 docker compose up -d --build
-docker compose logs -f          # endpoints et connexions
-docker compose down             # arrêt (le magasin de certificats est conservé)
+docker compose logs -f          # endpoints and connections
+docker compose down             # stop (the certificate store is kept)
 ```
 
-Les clients se connectent à `opc.tcp://localhost:4840`. L'image est construite en deux étapes : le binaire release (même profil LTO) sur `gcr.io/distroless/cc-debian12:nonroot`, environ 12 Mo compressés, sans shell, utilisateur non root.
+Clients connect to `opc.tcp://localhost:4840`. The image is a multi-stage build: the release binary (same LTO profile) on `gcr.io/distroless/cc-debian12:nonroot`, about 12 MB compressed, no shell, non-root user.
 
-- `config/machines` est monté en lecture seule sur `/config` : modifier, ajouter ou supprimer un fichier sur l'hôte est pris en compte sans redémarrage.
-- Le volume `fastua-data` (`/data`) conserve le certificat du serveur, les certificats clients acceptés et rejetés (`/data/pki`) et l'historique (`/data/history`, avec `--history-dir /data/history`).
-- L'endpoint annoncé doit être l'adresse utilisée par les clients, pas le nom d'hôte du conteneur. Réglez `FASTUA_HOST` (et `FASTUA_PORT` pour un autre port hôte), par exemple `FASTUA_HOST=192.168.1.20 docker compose up -d`.
-- Les autres options se placent dans la liste `command:` de `docker-compose.yml`, qui remplace les arguments par défaut de l'image.
-- `docker build --build-arg TARGET_CPU=native -t fastua .` produit un binaire optimisé pour le processeur de la machine de construction, à n'exécuter que sur celle-ci.
+- `config/machines` is mounted read-only on `/config`: editing, adding or removing a file on the host is picked up without a restart.
+- The `fastua-data` volume (`/data`) keeps the server certificate, the accepted and rejected client certificates (`/data/pki`) and the history (`/data/history`, with `--history-dir /data/history`).
+- The advertised endpoint must be the address clients use, not the container's hostname. Set `FASTUA_HOST` (and `FASTUA_PORT` for another host port), for example `FASTUA_HOST=192.168.1.20 docker compose up -d`.
+- Other options go in the `command:` list of `docker-compose.yml`, which replaces the image's default arguments.
+- `docker build --build-arg TARGET_CPU=native -t fastua .` builds a binary tuned to the build machine's CPU, to run on that machine only.
 
-Sans Compose :
+Without Compose:
 
 ```bash
 docker build -t fastua .
@@ -220,23 +220,23 @@ docker run -d -p 4840:4840 -v "$PWD/config/machines:/config:ro" -v fastua-data:/
   --config /config --pki /data/pki --endpoint opc.tcp://localhost:4840
 ```
 
-## Recettes
+## Recipes
 
-**Accepter un nouveau client sécurisé.** Au premier essai, son certificat est rejeté et copié dans `pki/rejected/certs/`. Déplacez le fichier dans `pki/trusted/certs/` : le serveur relit le répertoire à la connexion suivante, sans redémarrage ([Sécurité](securite.md#certificats)).
+**Trust a new secure client.** On its first attempt its certificate is rejected and copied into `pki/rejected/certs/`. Move the file into `pki/trusted/certs/`: the server re-reads the directory on the next connection, without a restart ([Security](security.md#certificates)).
 
-**N'autoriser que des connexions chiffrées et authentifiées.**
+**Allow only encrypted, authenticated connections.**
 
 ```bash
 fastua --endpoints aes256-encrypt,ecc-nistp256-aesgcm-encrypt --anonymous off --users users.json
 ```
 
-**Latence minimale sur une machine dédiée.**
+**Lowest latency on a dedicated machine.**
 
 ```bash
 taskset -c 2-3 fastua --busy-poll 200 --min-publishing-interval 0.1 --min-sampling-interval 0.1
 ```
 
-**Historique qui survit aux redémarrages, avec historique d'événements.**
+**History that survives restarts, with event history.**
 
 ```bash
 fastua --history-dir /var/lib/fastua/history --event-history 10000

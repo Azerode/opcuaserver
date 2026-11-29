@@ -1,58 +1,57 @@
-# Documentation de fastua
+# fastua documentation
 
-fastua est un serveur OPC UA écrit de zéro en Rust, conçu pour la latence la plus basse possible et une empreinte minimale. Cette documentation explique **ce que fait** chaque fonctionnalité (vue fonctionnelle), **comment elle est construite** (vue technique) et **quelle partie de la norme OPC UA** elle met en œuvre.
+fastua is an OPC UA server written from scratch in Rust, built for the lowest possible latency and a minimal footprint. This documentation explains **what** each feature does (functional view), **how** it is built (technical view) and **which part of the OPC UA specification** it implements.
 
-## Par où commencer
+## Where to start
 
-| Vous voulez… | Lisez |
+| You want to… | Read |
 |---|---|
-| Comprendre OPC UA et le vocabulaire utilisé ici | [Glossaire et rappels OPC UA](glossaire.md) |
-| Lancer le serveur et décrire vos variables | [Configuration et exploitation](configuration.md) |
-| Comprendre comment le serveur est construit | [Architecture](architecture.md) |
-| Sécuriser les échanges, gérer certificats et utilisateurs | [Sécurité](securite.md) |
-| Savoir ce que fastua implémente de la norme | [Conformité et tests](conformite.md) et la carte ci-dessous |
-| Connaître les chiffres de performance et leur origine | [Performance](performance.md) |
+| Understand OPC UA and the vocabulary used here | [Glossary and OPC UA primer](glossary.md) |
+| Run the server and describe your variables | [Configuration and operation](configuration.md) |
+| Understand how the server is built | [Architecture](architecture.md) |
+| Secure the traffic, manage certificates and users | [Security](security.md) |
+| Know what fastua implements of the specification | [Conformance and tests](conformance.md) and the map below |
+| See the performance numbers and where they come from | [Performance](performance.md) |
 
-## Sommaire
+## Contents
 
-1. [Glossaire et rappels OPC UA](glossaire.md)
-2. [Architecture](architecture.md) : threads, chemin d'une requête, organisation du code
-3. [Configuration et exploitation](configuration.md) : fichiers de namespace, rechargement à chaud, options, Docker
-4. [Transports et encodages](transport.md) : UA TCP, SecureChannel, HTTPS, JSON
-5. [Sécurité](securite.md) : politiques RSA et ECC, PKI, authentification des utilisateurs
-6. [Espace d'adresses](espace-adresses.md) : namespace 0, objet Server, diagnostics
-7. [Services](services.md) : Discovery, Session, View, Attribute, Method
-8. [Abonnements](abonnements.md) : Subscriptions et MonitoredItems
-9. [Événements](evenements.md) : EventFilter, audit, événements serveur
-10. [Historique](historique.md) : HistoryRead, HistoryUpdate, persistance
-11. [Agrégats](agregats.md) : les 37 fonctions de la Partie 13
-12. [Alarmes et conditions](alarmes.md) : alarmes de seuil et de non-normalité, acquittement, mise en sommeil, dialogues
-13. [Performance](performance.md) : mesures, techniques, expériences écartées
-14. [Conformité et tests](conformite.md) : profils, tests d'interopérabilité, ce qui n'est pas couvert
+1. [Glossary and OPC UA primer](glossary.md)
+2. [Architecture](architecture.md): threads, path of a request, code layout
+3. [Configuration and operation](configuration.md): namespace files, hot reload, options, Docker
+4. [Transports and encodings](transport.md): UA TCP, SecureChannel, HTTPS, JSON
+5. [Security](security.md): RSA and ECC policies, PKI, user authentication
+6. [Address space](address-space.md): namespace 0, Server object, diagnostics
+7. [Services](services.md): Discovery, Session, View, Attribute, Method
+8. [Subscriptions](subscriptions.md): Subscriptions and MonitoredItems
+9. [Events](events.md): EventFilter, auditing, server events
+10. [History](history.md): HistoryRead, HistoryUpdate, persistence
+11. [Aggregates](aggregates.md): the 37 functions of Part 13
+12. [Alarms and conditions](alarms.md): limit and off-normal alarms, acknowledgement, shelving, dialogs
+13. [Performance](performance.md): measurements, techniques, rejected experiments
+14. [Conformance and tests](conformance.md): profiles, interoperability tests, what is not covered
 
-## Carte de la norme
+## Map of the specification
 
-La norme OPC UA est publiée par l'OPC Foundation sous la référence **OPC 10000-x** (reprise par l'IEC sous **IEC 62541-x**). Chaque « Partie » couvre un sujet. Les liens de cette documentation pointent vers la version **1.05** en ligne, sur [reference.opcfoundation.org](https://reference.opcfoundation.org/), consultable gratuitement.
+The OPC UA specification is published by the OPC Foundation as **OPC 10000-x** (adopted by the IEC as **IEC 62541-x**). Each "Part" covers one topic. Links in this documentation point to version **1.05** online at [reference.opcfoundation.org](https://reference.opcfoundation.org/), free to read.
 
-| Partie | Sujet | Ce que fastua en implémente | Page |
+| Part | Topic | What fastua implements | Page |
 |---|---|---|---|
-| [Partie 1](https://reference.opcfoundation.org/Core/Part1/v105/docs/) | Vue d'ensemble et concepts | Base de tout le reste | [Glossaire](glossaire.md) |
-| [Partie 2](https://reference.opcfoundation.org/specs/OPC-10000-2/full) | Modèle de sécurité | SecureChannel, authentification applicative et utilisateur | [Sécurité](securite.md) |
-| [Partie 3](https://reference.opcfoundation.org/Core/Part3/v105/docs/) | Modèle d'espace d'adresses | Nœuds, attributs, références, types | [Espace d'adresses](espace-adresses.md) |
-| [Partie 4](https://reference.opcfoundation.org/Core/Part4/v105/docs/) | Services | Discovery, SecureChannel, Session, View, Attribute, Method, MonitoredItem, Subscription | [Services](services.md), [Abonnements](abonnements.md) |
-| [Partie 5](https://reference.opcfoundation.org/Core/Part5/v105/docs/) | Modèle d'information (namespace 0) | Les 5 477 nœuds standard, objet Server, diagnostics | [Espace d'adresses](espace-adresses.md) |
-| [Partie 6](https://reference.opcfoundation.org/Core/Part6/v105/docs/) | Correspondances (encodages, transports, sécurité) | UA Binary, UA JSON, UA TCP, UA Secure Conversation, HTTPS, ECC | [Transports](transport.md), [Sécurité](securite.md) |
-| [Partie 7](https://reference.opcfoundation.org/Core/Part7/v105/docs/) | Profils | Profil serveur « Standard 2017 UA Server » annoncé (auto-évalué) | [Conformité](conformite.md) |
-| [Partie 8](https://reference.opcfoundation.org/Core/Part8/v105/docs/) | Data Access | AnalogItemType, EURange, deadband en pourcentage | [Configuration](configuration.md), [Abonnements](abonnements.md) |
-| [Partie 9](https://reference.opcfoundation.org/Core/Part9/v105/docs/) | Alarmes et conditions | Alarmes de seuil exclusives, OffNormal, dialogues, mise en sommeil, branches | [Alarmes](alarmes.md) |
-| [Partie 11](https://reference.opcfoundation.org/Core/Part11/v105/docs/) | Accès historique | Historique des valeurs et des événements, HistoryUpdate | [Historique](historique.md) |
-| [Partie 12](https://reference.opcfoundation.org/GDS/v105/docs/) | Discovery et services globaux | Disposition du magasin de certificats (annexe F) | [Sécurité](securite.md) |
-| [Partie 13](https://reference.opcfoundation.org/Core/Part13/v105/docs/) | Agrégats | 37 fonctions d'agrégat, AggregateFilter | [Agrégats](agregats.md) |
-| Partie 14 | PubSub | Non implémenté | [Conformité](conformite.md) |
+| [Part 1](https://reference.opcfoundation.org/Core/Part1/v105/docs/) | Overview and concepts | The basis of everything else | [Glossary](glossary.md) |
+| [Part 2](https://reference.opcfoundation.org/specs/OPC-10000-2/full) | Security model | SecureChannel, application and user authentication | [Security](security.md) |
+| [Part 3](https://reference.opcfoundation.org/Core/Part3/v105/docs/) | Address space model | Nodes, attributes, references, types | [Address space](address-space.md) |
+| [Part 4](https://reference.opcfoundation.org/Core/Part4/v105/docs/) | Services | Discovery, SecureChannel, Session, View, Attribute, Method, MonitoredItem, Subscription | [Services](services.md), [Subscriptions](subscriptions.md) |
+| [Part 5](https://reference.opcfoundation.org/Core/Part5/v105/docs/) | Information model (namespace 0) | The 5 477 standard nodes, Server object, diagnostics | [Address space](address-space.md) |
+| [Part 6](https://reference.opcfoundation.org/Core/Part6/v105/docs/) | Mappings (encodings, transports, security) | UA Binary, UA JSON, UA TCP, UA Secure Conversation, HTTPS, ECC | [Transports](transport.md), [Security](security.md) |
+| [Part 7](https://reference.opcfoundation.org/Core/Part7/v105/docs/) | Profiles | "Standard 2017 UA Server" profile announced (self-assessed) | [Conformance](conformance.md) |
+| [Part 8](https://reference.opcfoundation.org/Core/Part8/v105/docs/) | Data Access | AnalogItemType, EURange, percent deadband | [Configuration](configuration.md), [Subscriptions](subscriptions.md) |
+| [Part 9](https://reference.opcfoundation.org/Core/Part9/v105/docs/) | Alarms and conditions | Exclusive limit alarms, OffNormal, dialogs, shelving, branches | [Alarms](alarms.md) |
+| [Part 11](https://reference.opcfoundation.org/Core/Part11/v105/docs/) | Historical access | Value and event history, HistoryUpdate | [History](history.md) |
+| [Part 12](https://reference.opcfoundation.org/GDS/v105/docs/) | Discovery and global services | Certificate store layout (Annex F) | [Security](security.md) |
+| [Part 13](https://reference.opcfoundation.org/Core/Part13/v105/docs/) | Aggregates | 37 aggregate functions, AggregateFilter | [Aggregates](aggregates.md) |
+| Part 14 | PubSub | Not implemented | [Conformance](conformance.md) |
 
-## Conventions de cette documentation
+## Conventions
 
-- Les noms définis par la norme (services, types, attributs, codes de statut) restent en anglais, tels qu'ils apparaissent dans la spécification et dans les clients OPC UA : `Read`, `MonitoredItem`, `BadNodeIdUnknown`…
-- Les références de section sont notées **Partie N §x.y** et renvoient à la version 1.05. Les commentaires du code citent parfois la numérotation 1.04 (par exemple Partie 4 §5.12 pour les MonitoredItems, devenus §5.13 en 1.05) : le contenu est le même.
-- Chaque page de fonctionnalité suit le même plan : **En bref** (à quoi ça sert), **Ce que dit la norme**, **Utilisation**, **Fonctionnement interne**, **Limites**, **Tests**.
-- Les fichiers source cités sont dans [`crates/fastua/src`](../crates/fastua/src).
+- Section references are written **Part N §x.y** and refer to version 1.05. Code comments sometimes quote the 1.04 numbering (for example Part 4 §5.12 for MonitoredItems, which became §5.13 in 1.05): the content is the same.
+- Every feature page follows the same outline: **In short** (what it is for), **What the specification says**, **Usage**, **How it works**, **Limits**, **Tests**.
+- Source files mentioned live in [`crates/fastua/src`](../crates/fastua/src).
