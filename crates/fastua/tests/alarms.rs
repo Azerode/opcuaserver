@@ -227,14 +227,16 @@ fn limit_alarm_acknowledge_and_refresh() {
         std::thread::sleep(Duration::from_millis(100));
         c.write(&[(temp.clone(), Variant::Double(50.0))]).unwrap();
         c.write(&[(temp.clone(), Variant::Double(5.0))]).unwrap();
+        // The reload's model change event can take one of the two slots
+        // (with polling, as on Windows, it lands at any point of the loop):
+        // the Low event then comes in the next round.
         ev = collect(&mut c, 2).into_iter().filter(|e| is_type(e, EXCLUSIVE_LIMIT_ALARM_TYPE)).collect();
-        if ev.iter().any(|e| e[2] == Variant::UInt16(900)) {
+        if ev.iter().any(|e| e[2] == Variant::UInt16(900) && text(&e[8]) == "Low") {
             break;
         }
     }
-    let last = ev.last().expect("events after reload");
-    assert_eq!(last[2], Variant::UInt16(900));
-    assert_eq!(text(&last[8]), "Low");
+    let low = ev.iter().find(|e| text(&e[8]) == "Low").expect("Low event after reload");
+    assert_eq!(low[2], Variant::UInt16(900));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
