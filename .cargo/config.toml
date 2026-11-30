@@ -1,0 +1,4 @@
+# Windows: link the C runtime statically so fastua.exe runs without the
+# Visual C++ redistributable (docs/windows-service.md).
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]

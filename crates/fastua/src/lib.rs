@@ -14,6 +14,7 @@ pub mod events;
 pub mod history;
 pub mod https;
 pub mod json;
+pub mod logging;
 pub mod net;
 pub mod ns0;
 pub mod persist;
@@ -26,11 +27,11 @@ pub mod types;
 pub mod users;
 pub mod value;
 
-/// Minimal logger: timestamped line on stderr. Never used on the hot path.
+/// Minimal logger: timestamped line on stderr, or in the log file set with
+/// [`logging::to_file`]. Never used on the hot path.
 #[macro_export]
 macro_rules! log {
-    ($($arg:tt)*) => {{
-        let d = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
-        eprintln!("[{}.{:03}] {}", d.as_secs(), d.subsec_millis(), format_args!($($arg)*));
-    }};
+    ($($arg:tt)*) => {
+        $crate::logging::line(format_args!($($arg)*))
+    };
 }

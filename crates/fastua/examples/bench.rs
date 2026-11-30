@@ -29,6 +29,10 @@ fn percentile(sorted: &[u64], p: f64) -> u64 {
     sorted[((sorted.len() as f64 - 1.0) * p) as usize]
 }
 
+#[cfg(windows)]
+use fastua::types::coarse_now_ticks as coarse_ticks;
+
+#[cfg(unix)]
 fn coarse_ticks() -> i64 {
     let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
     // SAFETY: valid pointer.

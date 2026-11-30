@@ -8,6 +8,7 @@ fastua is an OPC UA server written from scratch in Rust, built for the lowest po
 |---|---|
 | Understand OPC UA and the vocabulary used here | [Glossary and OPC UA primer](glossary.md) |
 | Run the server and describe your variables | [Configuration and operation](configuration.md) |
+| Run it on Windows, as a Windows service | [Windows and the Windows service](windows-service.md) |
 | Understand how the server is built | [Architecture](architecture.md) |
 | Secure the traffic, manage certificates and users | [Security](security.md) |
 | Know what fastua implements of the specification | [Conformance and tests](conformance.md) and the map below |
@@ -18,6 +19,7 @@ fastua is an OPC UA server written from scratch in Rust, built for the lowest po
 1. [Glossary and OPC UA primer](glossary.md)
 2. [Architecture](architecture.md): threads, path of a request, code layout
 3. [Configuration and operation](configuration.md): namespace files, hot reload, options, Docker
+   - [Windows and the Windows service](windows-service.md): build, install, logs, differences with Linux
 4. [Transports and encodings](transport.md): UA TCP, SecureChannel, HTTPS, JSON
 5. [Security](security.md): RSA and ECC policies, PKI, user authentication
 6. [Address space](address-space.md): namespace 0, Server object, diagnostics

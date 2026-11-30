@@ -35,6 +35,7 @@ pub const TRIGGER_STATUS_VALUE_TIMESTAMP: u32 = 2;
 const OVERFLOW_BITS: u32 = 0x0480;
 
 /// Monotonic clock in nanoseconds (vDSO, no syscall).
+#[cfg(unix)]
 #[inline]
 #[allow(clippy::unnecessary_cast)] // time_t / c_long are not i64 on every target
 pub fn mono_ns() -> u64 {
@@ -42,6 +43,32 @@ pub fn mono_ns() -> u64 {
     // SAFETY: valid pointer; CLOCK_MONOTONIC always exists.
     unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut t) };
     t.tv_sec as u64 * 1_000_000_000 + t.tv_nsec as u64
+}
+
+/// Monotonic clock in nanoseconds on Windows: QueryPerformanceCounter, which
+/// like CLOCK_MONOTONIC counts from boot.
+#[cfg(windows)]
+#[inline]
+pub fn mono_ns() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use windows_sys::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
+    static FREQ: AtomicU64 = AtomicU64::new(0);
+    let mut f = FREQ.load(Ordering::Relaxed);
+    if f == 0 {
+        let mut v = 0i64;
+        // SAFETY: valid pointer; never fails since Windows XP.
+        unsafe { QueryPerformanceFrequency(&mut v) };
+        f = v.max(1) as u64;
+        FREQ.store(f, Ordering::Relaxed);
+    }
+    let mut c = 0i64;
+    // SAFETY: valid pointer.
+    unsafe { QueryPerformanceCounter(&mut c) };
+    if f == 10_000_000 {
+        // The usual frequency since Windows 10: no 128-bit division.
+        return c as u64 * 100;
+    }
+    (c as u64 as u128 * 1_000_000_000 / f as u128) as u64
 }
 
 #[inline]

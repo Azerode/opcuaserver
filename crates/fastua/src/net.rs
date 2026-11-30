@@ -1,85 +1,172 @@
 //! Socket helpers for the latency-sensitive receive path.
+//!
+//! Linux (and other Unix) use `recv(MSG_DONTWAIT)` and `ppoll`; Windows has
+//! its own implementation below with the same contract, so the Unix code is
+//! untouched by the Windows port.
 
-use std::io;
-use std::net::TcpStream;
-use std::os::fd::AsRawFd;
-use std::time::Duration;
+#[cfg(unix)]
+pub use unix::*;
+#[cfg(windows)]
+pub use windows::*;
 
-/// Non-blocking receive into `buf`: `Ok(None)` when no data is waiting.
-#[inline]
-pub fn try_recv(stream: &TcpStream, buf: &mut [u8]) -> io::Result<Option<usize>> {
-    recv_flags(stream, buf, libc::MSG_DONTWAIT)
+#[cfg(unix)]
+mod unix {
+    use std::io;
+    use std::net::TcpStream;
+    use std::os::fd::AsRawFd;
+    use std::time::Duration;
+
+    /// Non-blocking receive into `buf`: `Ok(None)` when no data is waiting.
+    #[inline]
+    pub fn try_recv(stream: &TcpStream, buf: &mut [u8]) -> io::Result<Option<usize>> {
+        recv_flags(stream, buf, libc::MSG_DONTWAIT)
+    }
+
+    /// Like [`try_recv`] but leaves the data in the socket.
+    #[inline]
+    pub fn try_peek(stream: &TcpStream, buf: &mut [u8]) -> io::Result<Option<usize>> {
+        recv_flags(stream, buf, libc::MSG_DONTWAIT | libc::MSG_PEEK)
+    }
+
+    #[inline]
+    fn recv_flags(stream: &TcpStream, buf: &mut [u8], flags: libc::c_int) -> io::Result<Option<usize>> {
+        loop {
+            // SAFETY: `buf` is valid for `buf.len()` writable bytes.
+            let n = unsafe { libc::recv(stream.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len(), flags) };
+            if n >= 0 {
+                return Ok(Some(n as usize));
+            }
+            let e = io::Error::last_os_error();
+            match e.kind() {
+                io::ErrorKind::WouldBlock => return Ok(None),
+                io::ErrorKind::Interrupted => continue,
+                _ => return Err(e),
+            }
+        }
+    }
+
+    /// Asks the kernel to busy-poll the NIC queue of this socket (SO_BUSY_POLL).
+    /// Only real network devices with NAPI benefit; raising it above
+    /// `net.core.busy_read` needs CAP_NET_ADMIN, so failure is ignored.
+    pub fn set_kernel_busy_poll(stream: &TcpStream, spin: Duration) {
+        let us = spin.as_micros().min(i32::MAX as u128) as libc::c_int;
+        // SAFETY: valid fd and option pointer/length.
+        unsafe {
+            libc::setsockopt(
+                stream.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_BUSY_POLL,
+                (&us as *const libc::c_int).cast(),
+                std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+            );
+        }
+    }
+
+    /// Waits until the socket is readable or `timeout_ns` elapsed (nanosecond
+    /// precision with `ppoll`). Returns true when readable.
+    pub fn wait_readable(stream: &TcpStream, timeout_ns: u64) -> io::Result<bool> {
+        let mut fd = libc::pollfd { fd: stream.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+        let ts = libc::timespec {
+            tv_sec: (timeout_ns / 1_000_000_000) as libc::time_t,
+            tv_nsec: (timeout_ns % 1_000_000_000) as libc::c_long,
+        };
+        loop {
+            // SAFETY: one valid pollfd, valid timespec, no signal mask change.
+            let n = unsafe { libc::ppoll(&mut fd, 1, &ts, std::ptr::null()) };
+            if n >= 0 {
+                return Ok(n > 0);
+            }
+            let e = io::Error::last_os_error();
+            if e.kind() != io::ErrorKind::Interrupted {
+                return Err(e);
+            }
+        }
+    }
+
+    /// Lets timers of the calling thread fire within `ns` of their deadline
+    /// (Linux default: 50 µs). Used by connections that drive subscriptions.
+    pub fn set_timer_slack(ns: u64) {
+        #[cfg(target_os = "linux")]
+        // SAFETY: PR_SET_TIMERSLACK takes an unsigned long and affects only this thread.
+        unsafe {
+            libc::prctl(libc::PR_SET_TIMERSLACK, ns as libc::c_ulong, 0, 0, 0);
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = ns;
+    }
 }
 
-/// Like [`try_recv`] but leaves the data in the socket.
-#[inline]
-pub fn try_peek(stream: &TcpStream, buf: &mut [u8]) -> io::Result<Option<usize>> {
-    recv_flags(stream, buf, libc::MSG_DONTWAIT | libc::MSG_PEEK)
-}
+#[cfg(windows)]
+mod windows {
+    use std::io;
+    use std::net::TcpStream;
+    use std::os::windows::io::AsRawSocket;
+    use std::time::Duration;
+    use windows_sys::Win32::Networking::WinSock as ws;
 
-#[inline]
-fn recv_flags(stream: &TcpStream, buf: &mut [u8], flags: libc::c_int) -> io::Result<Option<usize>> {
-    loop {
-        // SAFETY: `buf` is valid for `buf.len()` writable bytes.
-        let n = unsafe { libc::recv(stream.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len(), flags) };
+    /// Non-blocking receive into `buf`: `Ok(None)` when no data is waiting.
+    /// Winsock has no per-call MSG_DONTWAIT: a zero-timeout `WSAPoll` says
+    /// whether `recv` would block (it reports a closed peer as readable, so
+    /// end of stream still comes back as `Some(0)`).
+    #[inline]
+    pub fn try_recv(stream: &TcpStream, buf: &mut [u8]) -> io::Result<Option<usize>> {
+        recv_flags(stream, buf, 0)
+    }
+
+    /// Like [`try_recv`] but leaves the data in the socket.
+    #[inline]
+    pub fn try_peek(stream: &TcpStream, buf: &mut [u8]) -> io::Result<Option<usize>> {
+        recv_flags(stream, buf, ws::MSG_PEEK)
+    }
+
+    fn recv_flags(stream: &TcpStream, buf: &mut [u8], flags: i32) -> io::Result<Option<usize>> {
+        if !poll(stream, 0)? {
+            return Ok(None);
+        }
+        let len = buf.len().min(i32::MAX as usize) as i32;
+        // SAFETY: `buf` is valid for `len` writable bytes; the socket is
+        // readable (or closed), so this blocking-mode recv returns at once.
+        let n = unsafe { ws::recv(stream.as_raw_socket() as ws::SOCKET, buf.as_mut_ptr(), len, flags) };
         if n >= 0 {
             return Ok(Some(n as usize));
         }
         let e = io::Error::last_os_error();
         match e.kind() {
-            io::ErrorKind::WouldBlock => return Ok(None),
-            io::ErrorKind::Interrupted => continue,
-            _ => return Err(e),
+            io::ErrorKind::WouldBlock => Ok(None),
+            _ => Err(e),
         }
     }
-}
 
-/// Asks the kernel to busy-poll the NIC queue of this socket (SO_BUSY_POLL).
-/// Only real network devices with NAPI benefit; raising it above
-/// `net.core.busy_read` needs CAP_NET_ADMIN, so failure is ignored.
-pub fn set_kernel_busy_poll(stream: &TcpStream, spin: Duration) {
-    let us = spin.as_micros().min(i32::MAX as u128) as libc::c_int;
-    // SAFETY: valid fd and option pointer/length.
-    unsafe {
-        libc::setsockopt(
-            stream.as_raw_fd(),
-            libc::SOL_SOCKET,
-            libc::SO_BUSY_POLL,
-            (&us as *const libc::c_int).cast(),
-            std::mem::size_of::<libc::c_int>() as libc::socklen_t,
-        );
-    }
-}
-
-/// Waits until the socket is readable or `timeout_ns` elapsed (nanosecond
-/// precision with `ppoll`). Returns true when readable.
-pub fn wait_readable(stream: &TcpStream, timeout_ns: u64) -> io::Result<bool> {
-    let mut fd = libc::pollfd { fd: stream.as_raw_fd(), events: libc::POLLIN, revents: 0 };
-    let ts = libc::timespec {
-        tv_sec: (timeout_ns / 1_000_000_000) as libc::time_t,
-        tv_nsec: (timeout_ns % 1_000_000_000) as libc::c_long,
-    };
-    loop {
-        // SAFETY: one valid pollfd, valid timespec, no signal mask change.
-        let n = unsafe { libc::ppoll(&mut fd, 1, &ts, std::ptr::null()) };
-        if n >= 0 {
-            return Ok(n > 0);
+    /// `WSAPoll` for input on one socket, `timeout_ms` (0: just check).
+    fn poll(stream: &TcpStream, timeout_ms: i32) -> io::Result<bool> {
+        let mut fd = ws::WSAPOLLFD { fd: stream.as_raw_socket() as ws::SOCKET, events: ws::POLLRDNORM, revents: 0 };
+        // SAFETY: one valid WSAPOLLFD.
+        let n = unsafe { ws::WSAPoll(&mut fd, 1, timeout_ms) };
+        if n < 0 {
+            return Err(io::Error::last_os_error());
         }
-        let e = io::Error::last_os_error();
-        if e.kind() != io::ErrorKind::Interrupted {
-            return Err(e);
-        }
+        Ok(n > 0)
     }
-}
 
-/// Lets timers of the calling thread fire within `ns` of their deadline
-/// (Linux default: 50 µs). Used by connections that drive subscriptions.
-pub fn set_timer_slack(ns: u64) {
-    #[cfg(target_os = "linux")]
-    // SAFETY: PR_SET_TIMERSLACK takes an unsigned long and affects only this thread.
-    unsafe {
-        libc::prctl(libc::PR_SET_TIMERSLACK, ns as libc::c_ulong, 0, 0, 0);
+    /// SO_BUSY_POLL does not exist on Windows: nothing to do.
+    pub fn set_kernel_busy_poll(_stream: &TcpStream, _spin: Duration) {}
+
+    /// Waits until the socket is readable or `timeout_ns` elapsed. `WSAPoll`
+    /// counts in milliseconds: the timeout is rounded up so a deadline is
+    /// never reported early.
+    pub fn wait_readable(stream: &TcpStream, timeout_ns: u64) -> io::Result<bool> {
+        let ms = timeout_ns.div_ceil(1_000_000).min(i32::MAX as u64) as i32;
+        poll(stream, ms)
     }
-    #[cfg(not(target_os = "linux"))]
-    let _ = ns;
+
+    /// Windows has no per-thread timer slack. The closest knob is the
+    /// system timer resolution (15.6 ms by default): ask for 1 ms once, the
+    /// first time a connection drives subscription timers.
+    pub fn set_timer_slack(_ns: u64) {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        // SAFETY: plain winmm call, balanced implicitly at process exit.
+        ONCE.call_once(|| unsafe {
+            windows_sys::Win32::Media::timeBeginPeriod(1);
+        });
+    }
 }

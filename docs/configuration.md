@@ -166,10 +166,13 @@ How it works inside: [Architecture](architecture.md#hot-reload).
 | `--history-dir DIR` | off | Persists the history of historized variables (written every second). |
 | `--event-history N` | 0 | Keeps the last N events for HistoryRead on the Server object. |
 | `--session-diagnostics` | off | Counts requests per session and per service (`SessionDiagnosticsArray`, `EnabledFlag` true). |
+| `--log-file FILE` | stderr | Appends the log to FILE (parent directory created), renamed to `FILE.1` at 10 MB. The Windows service defaults to `logs\fastua.log` beside `fastua.exe`. |
 
 ### Subcommand
 
 `echo -n 's3cret' | fastua hash-password` prints the PBKDF2 hash of a password for the users file ([Security](security.md#users)).
+
+On Windows, `fastua service install|uninstall|start|stop|status [--service-name NAME] [options]` manages the Windows service ([Windows and the Windows service](windows-service.md)).
 
 ## Internal limits
 

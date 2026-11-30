@@ -124,6 +124,75 @@ jobs:
           path: target/release/fastua
           if-no-files-found: error
 
+  windows:
+    runs-on: windows-2022
+    env:
+      # RUSTFLAGS replaces .cargo/config.toml's: keep the static C runtime.
+      RUSTFLAGS: -D warnings -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: windows
+      - run: cargo clippy --all-targets --locked
+      - name: Test
+        run: cargo test --locked
+      - name: Build release
+        run: cargo build --release --locked
+      - name: The binary does not need the Visual C++ runtime
+        shell: pwsh
+        run: |
+          if (Select-String -Quiet -SimpleMatch -Pattern 'VCRUNTIME140' -Path target\release\fastua.exe) {
+            throw 'fastua.exe imports VCRUNTIME140.dll (crt-static missing)'
+          }
+      - name: Install, start, query, stop and remove the Windows service
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'fastua'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          Copy-Item target\release\fastua.exe $dir
+          Copy-Item -Recurse config (Join-Path $dir 'config')
+          $exe = Join-Path $dir 'fastua.exe'
+          function Check($what) { if ($LASTEXITCODE -ne 0) { throw "$what failed ($LASTEXITCODE)" } }
+          # A typo in the options is refused at install time.
+          & $exe service install --no-such-option
+          if ($LASTEXITCODE -eq 0) { throw 'bad option accepted' }
+          & $exe service install --listen 127.0.0.1:4840 --event-history 100; Check 'install'
+          & $exe service start; Check 'start'
+          & $exe service status; Check 'status'
+          # Hello for opc.tcp://localhost:4840 (HELF, 56 bytes): expect ACKF.
+          $url = [Text.Encoding]::ASCII.GetBytes('opc.tcp://localhost:4840')
+          $hello = [Text.Encoding]::ASCII.GetBytes('HELF') + [BitConverter]::GetBytes([uint32]56) +
+            [BitConverter]::GetBytes([uint32]0) + [BitConverter]::GetBytes([uint32]65536) +
+            [BitConverter]::GetBytes([uint32]65536) + [BitConverter]::GetBytes([uint32]0) +
+            [BitConverter]::GetBytes([uint32]0) + [BitConverter]::GetBytes([int32]$url.Length) + $url
+          $ok = $false
+          foreach ($i in 1..20) {
+            try {
+              $c = [Net.Sockets.TcpClient]::new('127.0.0.1', 4840)
+              $s = $c.GetStream(); $s.Write($hello, 0, $hello.Length)
+              $buf = New-Object byte[] 8; $n = $s.Read($buf, 0, 8); $c.Close()
+              if ([Text.Encoding]::ASCII.GetString($buf, 0, 4) -eq 'ACKF') { $ok = $true; break }
+            } catch { Start-Sleep -Seconds 1 }
+          }
+          $log = Join-Path $dir 'logs\fastua.log'
+          Get-Content $log
+          if (-not $ok) { throw 'no ACK from the service' }
+          if (-not (Select-String -Quiet -Path $log -Pattern 'listening on 127.0.0.1:4840')) { throw 'log incomplete' }
+          if (-not (Test-Path (Join-Path $dir 'pki'))) { throw 'PKI not created beside fastua.exe' }
+          & $exe service stop; Check 'stop'
+          & $exe service uninstall; Check 'uninstall'
+          if (Get-Service fastua -ErrorAction SilentlyContinue) { throw 'service still registered' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fastua-windows-x86_64
+          path: target/release/fastua.exe
+          if-no-files-found: error
+
   docker:
     runs-on: ubuntu-24.04
     steps:
