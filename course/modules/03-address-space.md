@@ -1,0 +1,172 @@
+# Module 3 — Configuration and address space
+
+An OPC UA server exposes an **address space**: a graph of nodes (objects, variables, types…) linked by typed references. fastua builds it from two sources: the standard namespace 0 of the specification (5 477 nodes compiled into the binary) and a directory of JSON files, one per namespace, that describe the user's variables. This module builds both and the structure that serves them.
+
+| | |
+|---|---|
+| **Specification** | [Part 3](https://reference.opcfoundation.org/Core/Part3/v105/docs/) (address space model), [Part 5](https://reference.opcfoundation.org/Core/Part5/v105/docs/) (namespace 0), [Part 8 §5.3.2](https://reference.opcfoundation.org/Core/Part8/v105/docs/5.3.2) (AnalogItemType) |
+| **Code** | [`config.rs`](../../crates/fastua/src/config.rs), [`address_space.rs`](../../crates/fastua/src/address_space.rs), [`ns0.rs`](../../crates/fastua/src/ns0.rs), [`tools/gen_ns0.py`](../../crates/fastua/tools/gen_ns0.py) |
+| **Documentation** | [Configuration](../../docs/configuration.md), [Address space](../../docs/address-space.md), [Architecture](../../docs/architecture.md#address-space-and-snapshots) |
+| **Exercises** | 3.1 to 3.8 · [solutions](../solutions/03-address-space.md) |
+| **Prerequisite** | Module 1 |
+
+## Learning goals
+
+- read and validate a namespace file, and say why a single bad file must not change anything;
+- explain NodeClasses, attributes and references, and the role of reference type hierarchies;
+- build an immutable snapshot where every reference is an integer index;
+- choose between a hash table and a direct table for NodeId lookups, and measure the memory cost;
+- merge a generated standard nodeset with hand-built nodes without duplicates.
+
+## 1. What the specification says
+
+### 1.1 Nodes, attributes, references
+
+Every node has a **NodeClass** ([Part 3 §5](https://reference.opcfoundation.org/Core/Part3/v105/docs/5)): Object, Variable, Method, ObjectType, VariableType, ReferenceType, DataType or View. All nodes share the attributes NodeId, NodeClass, BrowseName (a QualifiedName), DisplayName, Description…; each class adds its own (a Variable has Value, DataType, ValueRank, AccessLevel…).
+
+Nodes are linked by **references**, each with a type that is itself a node (a ReferenceType). Reference types form a tree rooted at `References` (i=31): `HierarchicalReferences` (i=33) → `HasChild` → `Aggregates` → `HasComponent` / `HasProperty`, `Organizes` (i=35), and so on. A Browse can ask for a type "and its subtypes", so the server must know this hierarchy. Every reference has a direction: forward from the source, inverse from the target; a server shows both.
+
+### 1.2 Namespaces
+
+A NodeId's namespace index refers to the server's **NamespaceArray** (`Server/NamespaceArray`, i=2255): index 0 is always `http://opcfoundation.org/UA/`, index 1 the server's own application URI. A client may cache the index of a URI, so a server should keep indexes stable.
+
+### 1.3 Namespace 0 and AnalogItemType
+
+[Part 5](https://reference.opcfoundation.org/Core/Part5/v105/docs/) defines namespace 0: the folders `Root`, `Objects`, `Types`, `Views`, the `Server` object with its status and capabilities, every standard type. The OPC Foundation publishes it as `Opc.Ua.NodeSet2.xml`.
+
+A variable with an engineering range is an **AnalogItemType** ([Part 8 §5.3.2](https://reference.opcfoundation.org/Core/Part8/v105/docs/5.3.2)) with an `EURange` property of type `Range {Low, High}`. That range is what percent deadbands are computed from (module 9).
+
+## 2. How fastua does it
+
+### 2.1 Namespace files
+
+A file of the configuration directory looks like this ([Configuration](../../docs/configuration.md)):
+
+```json
+{ "Name": "Machine1", "Namespace": "urn:example:machine1",
+  "Subscriptions": [
+    { "Name": "Process", "Items": [
+      { "Name": "Level", "NodeId": "s=Level", "Type": "Double", "EURange": [0, 200],
+        "Historizing": true, "Alarm": { "High": 170, "HighHigh": 190 } } ] } ] }
+```
+
+[`config.rs`](../../crates/fastua/src/config.rs) parses it with serde into private `Raw*` structs that mirror the JSON exactly (with aliases: `Groups` for `Subscriptions`, `{"Low","High"}` or `[low, high]` for a range), then **validates** and converts into public `NamespaceConfig` / `GroupConfig` / `ItemConfig`:
+
+- the `ns=` part of a NodeId is dropped (`with_namespace(0)`): the server assigns indexes itself;
+- the type name goes through `parse_type` (`System.Int16`, `Int16`, `short`… all mean built-in type 4);
+- an EURange must be finite, ordered and on a numeric type; `Historizing` gives a capacity (default `history::DEFAULT_CAPACITY`); `Alarm` and `Dialog` are validated by `parse_alarm` / `parse_dialog` (module 13).
+
+`load_dir` lists every `*.json` file recursively **in sorted order** (so the indexes assigned on a first start do not depend on the file system's order), parses them all and refuses a namespace URI defined twice. **Any error fails the whole load**: the previous address space stays live (module 4). A half-saved file never makes nodes disappear.
+
+### 2.2 The snapshot
+
+[`AddressSpace`](../../crates/fastua/src/address_space.rs#L172) is built once per (re)load and then only read:
+
+```rust
+pub struct AddressSpace {
+    pub nodes: Vec<Node>,                 // every node, in one vector
+    index: FxHashMap<NodeId, u32>,        // NodeId -> position in `nodes`
+    dense: Vec<Box<[u32]>>,               // per namespace: numeric id -> position (or empty)
+    pub namespaces: Vec<Arc<str>>,        // the NamespaceArray
+    …
+}
+pub struct Ref { pub type_id: u32, pub forward: bool, pub target: u32 }
+```
+
+A reference stores the **position** of its target, not its NodeId. Browsing from a node is a walk over integers: nothing is hashed after the starting node. Every reference is stored on both nodes (forward on the source, inverse on the target) by `Builder::link`.
+
+Each configured file becomes, under `Objects`: a folder for the file (`Name`), a folder per group, and a variable per item (`HasComponent`), with `HasTypeDefinition` to `BaseDataVariableType`, or `AnalogItemType` plus an `EURange` property when there is a range. Folder and property NodeIds are synthetic strings (`__folder/Machine1/Process`, `__prop/s=Level/EURange`) in the file's namespace: they cannot collide with the user's NodeIds.
+
+### 2.3 Lookup: hash or direct table
+
+`find(&NodeId)` is on the path of every Read. Hashing a numeric NodeId with FxHash is cheap, but a direct table is cheaper still: one bounds check and one load. `dense_tables` gives a namespace a table `numeric id → position` when its largest numeric id is at most 4 × its count of numeric nodes (+ 64) and below 2²⁴, i.e. at most 16 bytes per node. Namespace 0 always gets one (about 130 KB for ids up to ~33 000). Other ids (strings, Guids, sparse numerics) use the hash table.
+
+### 2.4 Namespace registry
+
+`NamespaceRegistry` lives as long as the process. `index_of(uri)` returns the existing index of a URI or appends it. A URI that disappears from the configuration keeps its index, so it comes back at the same index; this is what lets clients cache indexes safely.
+
+### 2.5 Namespace 0, generated
+
+`tools/gen_ns0.py` compiles the official `Opc.Ua.NodeSet2.xml` (tag `UA-1.05.07-2026-07-30`) into `data/ns0.bin`, a compact binary format described at the top of the script, and into `ns0_ref_types.rs`, a sorted table `(reference type, parent)`. CI regenerates both and fails if they differ from the checked-in files.
+
+At build time, `build_ns0` first creates the nodes fastua serves **live** values for (Server, ServerStatus, NamespaceArray, diagnostics…), then `merge_nodeset` adds everything else from `ns0.bin`: missing nodes are added with their static values, missing references are added, never duplicated. The test `namespace_zero_is_complete_and_consistent` checks the result against the nodeset: every node present with the right BrowseName and NodeClass, one type definition per instance, one supertype per type, every reference with its inverse, everything reachable.
+
+## 3. Exercises
+
+### Exercise 3.1
+
+**Type names** · ★☆☆ · `config.rs`
+
+Write `parse_type(name) -> Option<u8>`. Accept, case-insensitively and with an optional `System.` prefix and surrounding spaces, the names of the 15 scalar types a configuration can use (Boolean, SByte, Byte, Int16, UInt16, Int32, UInt32, Int64, UInt64, Float, Double, String, DateTime, Guid, ByteString) and the aliases `bool`, `int8`, `uint8`, `short`, `ushort`, `int`, `uint`, `long`, `ulong`, `single`, `byte[]`. Return the built-in type id of `types::builtin`.
+
+Validate: `cargo test -p fastua --lib config::tests::parses_existing_format` and `config::tests::loads_repository_configs`
+
+### Exercise 3.2
+
+**Validating a namespace file** · ★★☆ · `config.rs`
+
+Write `parse_file(path, text) -> Result<NamespaceConfig, String>`: deserialize into `RawFile`, then build the `NamespaceConfig`. Refuse an empty `Namespace`; parse each NodeId (and drop its namespace); refuse an unsupported type (message containing `unsupported type`); validate the EURange (finite, `low <= high`: message containing `EURange`; numeric type only: message containing `numeric`, tip: `value::bits_as_f64(data_type, 0)` is `None` for non-numeric types); turn `Historizing` / `HistoryCapacity` into `history` (capacity 0 is an error); `Alarm` and `Dialog` are exclusive and go through `parse_alarm` / `parse_dialog`. Every error message starts with the file path, and names the item when it concerns one. The `Name` defaults to the URI.
+
+Validate: `cargo test -p fastua --lib config::tests::parses_existing_format` and `config::tests::rejects_bad_files`
+
+### Exercise 3.3
+
+**Loading a directory** · ★☆☆ · `config.rs`
+
+Write `list_files(dir)` (every `.json` file, any case, in every subdirectory, sorted) and `load_dir(dir)` (parse every file; refuse a namespace URI defined in two files, naming both).
+
+Validate: `cargo test -p fastua --lib config::tests::loads_repository_configs` and `reload::tests::hot_reload_follows_the_directory`
+
+### Exercise 3.4
+
+**Stable namespace indexes** · ★☆☆ · `address_space.rs`
+
+Write `NamespaceRegistry::index_of(uri)`: the position of the URI if it is known, otherwise append it and return its new position. There can be at most 65 536 namespaces.
+
+Validate: `cargo test -p fastua --lib address_space::tests::namespaces_are_stable_and_values_survive`
+
+### Exercise 3.5
+
+**Direct lookup tables** · ★★☆ · `address_space.rs`
+
+Write `AddressSpace::find(id)` and `dense_tables(nodes, namespaces)`.
+
+- `dense_tables` counts, per namespace, the numeric nodes and the largest numeric id, decides which namespaces get a table (rule of §2.3), fills each table with `u32::MAX` (absent) and then with the position of every numeric node.
+- `find` uses the table of the NodeId's namespace when it has one (a non-empty table holds **every** numeric id of its namespace, so a miss there is final), and the hash index otherwise.
+
+Validate: `cargo test -p fastua --lib address_space::tests::dense_and_hash_lookups_agree` and `address_space::tests::namespace_zero_is_complete_and_consistent`
+
+### Exercise 3.6
+
+**Reference type hierarchy** · ★☆☆ · `address_space.rs`, `ns0.rs`
+
+Write `ns0::ref_type_parent(t)` (binary search in the sorted table `REF_TYPE_PARENT` of `(child, parent)` pairs) and `ref_type_matches(t, base, include_subtypes)`: true when `t == base`, when `base` is 0 (no filter), or, with `include_subtypes`, when `base` is an ancestor of `t`.
+
+Validate: `cargo test -p fastua --lib address_space::tests::subtype_matching` and `ns0::tests::decodes_the_whole_nodeset`
+
+### Exercise 3.7
+
+**Decoding the compiled nodeset** · ★★☆ · `ns0.rs`
+
+Write `ns0::node(r)`, which decodes one node of `data/ns0.bin` following the layout documented at the top of [`tools/gen_ns0.py`](../../crates/fastua/tools/gen_ns0.py). Standard variables are read-only in fastua whatever the nodeset says (`ACCESS_READ`), and standard methods are created non-executable (fastua enables the ones it implements elsewhere).
+
+Validate: `cargo test -p fastua --lib ns0::tests::decodes_the_whole_nodeset` and `address_space::tests::namespace_zero_is_complete_and_consistent`
+
+### Exercise 3.8
+
+**Merging namespace 0** · ★★★ · `address_space.rs`
+
+Write `merge_nodeset(b)`. For each nodeset node: if the builder already has it (built live by `build_ns0`), only fill in its missing Description and its DataTypeDefinition; otherwise add it. Then add the nodeset's references, taking each one from its forward side only (each appears on both nodes), skipping references whose ends are missing, and without creating:
+
+- a second reference of the same type to the same target;
+- a second `HasTypeDefinition` or `HasModellingRule` (only one is allowed, whatever the target);
+- a second hierarchical reference between the same two nodes (if `build_ns0` linked them with `HasComponent`, the nodeset's `HasProperty` must not add another parent link);
+- a second supertype (`HasSubtype` towards a node that already has one).
+
+Validate: `cargo test -p fastua --lib address_space::tests::namespace_zero_is_complete_and_consistent`
+
+## Going further
+
+- Why does `build` take the `Arc<ValueCell>` of the previous snapshot instead of copying the value? (Module 4 answers.)
+- What would break if `list_files` did not sort?
+- Measure: how much memory does the namespace 0 table take, and how many hash lookups per second does it save on a Read-heavy load?

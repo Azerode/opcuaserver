@@ -130,6 +130,35 @@ fn requests_without_session_are_rejected() {
     assert_eq!(fastua::client::service_result(body), status::BAD_SERVICE_UNSUPPORTED);
 }
 
+/// A session whose client stops talking expires after its timeout (checked
+/// by the once-a-second sweeper); one that keeps talking does not.
+#[test]
+fn idle_session_expires() {
+    let dir = temp_config("expiry", MACHINE);
+    let limits = Limits { min_session_timeout_ms: 300.0, max_session_timeout_ms: 300.0, ..Limits::default() };
+    let addr = start(&dir, limits);
+    let mut idle = Client::connect(&addr, "opc.tcp://x").unwrap();
+    idle.create_session("idle").unwrap();
+    let mut busy = Client::connect(&addr, "opc.tcp://x").unwrap();
+    busy.create_session("busy").unwrap();
+    let state = [(NodeId::ns0(ids::SERVER_SERVER_STATUS_STATE), 13)];
+    let t = Instant::now();
+    while t.elapsed() < Duration::from_millis(2500) {
+        assert_eq!(busy.read(&state).unwrap()[0].value, Some(Variant::Int32(0)), "an active session stays");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let (ty, body) = idle
+        .call(ids::READ_REQUEST, |w| {
+            w.f64(0.0);
+            w.u32(0);
+            w.i32(0);
+        })
+        .unwrap();
+    assert_eq!(ty, ids::SERVICE_FAULT);
+    assert_eq!(fastua::client::service_result(body), status::BAD_SESSION_ID_INVALID);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn large_response_is_chunked() {
     let dir = temp_config("chunks", MACHINE);
