@@ -4,7 +4,7 @@ Polling with Read costs a round trip per value. A subscription turns it around: 
 
 | | |
 |---|---|
-| **Specification** | [Part 4 §5.12](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.12) (MonitoredItem services), [§5.13](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.13) (Subscription services), Part 4 §7 (DataChangeFilter, NotificationMessage), [Part 8 §5.3.2](https://reference.opcfoundation.org/Core/Part8/v105/docs/5.3.2) (EURange for percent deadbands) |
+| **Specification** | [Part 4 §5.13](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.13) (MonitoredItem services), [§5.14](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.14) (Subscription services), Part 4 §7 (DataChangeFilter, NotificationMessage), [Part 8 §5.3.2](https://reference.opcfoundation.org/Core/Part8/v105/docs/5.3.2) (EURange for percent deadbands) |
 | **Code** | [`subscription.rs`](../../crates/fastua/src/subscription.rs), [`sub_services.rs`](../../crates/fastua/src/sub_services.rs) |
 | **Documentation** | [Subscriptions](../../docs/subscriptions.md) |
 | **Exercises** | 9.1 to 9.9 · [solutions](../solutions/09-subscriptions.md) |
