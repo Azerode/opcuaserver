@@ -71,6 +71,19 @@ Configured variables are scalars, so ranges apply to String and ByteString value
 
 ## 3. Exercises
 
+### Concepts and exercises
+
+Each concept of this module and the exercises where you write its code.
+
+| Concept | Section | Exercises |
+|---|---|---|
+| Attributes of every NodeClass | §1.1, §2.1 | 6.1 |
+| Read | §1.1, §2.1 | 6.2 |
+| Write | §1.2, §2.2 | 6.2, 6.3 |
+| NumericRange | §1.3, §2.3 | 6.4 |
+| Browse, BrowseNext and continuation points | §1.4, §2.4 | 6.5 |
+| TranslateBrowsePaths | §2.5 | 6.6 |
+
 ### Exercise 6.1
 
 **Attributes of every NodeClass** · ★★☆ · `services.rs`

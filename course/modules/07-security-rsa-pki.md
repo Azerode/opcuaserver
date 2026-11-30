@@ -148,6 +148,22 @@ SHA-1 and MD5 signatures on certificates are refused ([`verification_alg`](../..
 
 Start one with `cargo course start <id>`, read the hints in the blanked code, then check with `cargo course check <id>`.
 
+### Concepts and exercises
+
+Each concept of this module and the exercises where you write its code.
+
+| Concept | Section | Exercises |
+|---|---|---|
+| The three RSA policies, the policy object | §1.1, §2.1 | R.3, 7.5 |
+| Asymmetric protection of OpenSecureChannel | §1.2, §2.6 | 7.6 |
+| Key derivation (P_SHA256) | §1.3, §2.2 | 7.1, 7.2 |
+| HMAC with precomputed states | §2.3 | 7.3 |
+| Padding | §2.4 | 7.4, 2.6 |
+| RSA-OAEP in blocks | §2.5 | 7.5 |
+| Symmetric chunks | §1.4, §2.7 | 8.9 |
+| The whole OpenSecureChannel exchange | §1.2 | 8.8 |
+| Certificate chains and validation | §1.5, §2.8 | 7.7, 7.8 |
+
 ### Exercise 7.1
 
 **P_SHA256** · ★☆☆ · `crypto.rs`

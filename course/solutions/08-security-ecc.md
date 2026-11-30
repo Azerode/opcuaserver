@@ -287,3 +287,709 @@ How it works:
 - **Payload.** `serverNonce | secret | padding | paddingSize(UInt16)`. The nonce must be the one the server sent with its last response (CreateSession or ActivateSession): a secret captured from an earlier session or activation is useless. It is compared in constant time and is the only failure reported with its own code, `BadSecurityChecksFailed`.
 - **Padding.** `n` bytes of value `n` (low byte) followed by `n` as a UInt16. The check runs on bytes that the tag or the signature already authenticated, so it does not act as a padding oracle.
 - `ecc_user_name_login` logs in with `operator` / `s3cret` on every ECC policy and mode, and checks that a wrong password and anonymous login are refused.
+
+## Solution 8.8
+
+**Opening and renewing a secure channel** · [`Connection::open_channel_inner`](../../crates/fastua/src/channel.rs#L617)
+
+```rust
+fn open_channel_inner(&mut self, rx: &[u8]) -> Result<(), Fatal> {
+    let mut r = Reader::new(rx);
+    let channel_id = r.u32()?;
+    let policy_uri = r.str()?.unwrap_or("");
+    let sender_cert = r.bytes()?;
+    let thumbprint = r.bytes()?;
+    let asym_end = r.position();
+    let policy = Policy::from_uri(policy_uri)
+        .filter(|p| *p == Policy::None || self.server.policy_enabled(*p))
+        .ok_or(Fatal::Protocol(status::BAD_SECURITY_POLICY_REJECTED, "security policy not supported"))?;
+    if let Some(ch) = &self.channel {
+        if ch.security.policy != policy {
+            return Err(checks_failed("security policy changed on renew"));
+        }
+    }
+
+    let mut request_sig = Vec::new();
+    let (plain, client_cert) = match policy {
+        Policy::None => (rx[asym_end..].to_vec(), None),
+        Policy::Ecc(suite) => {
+            let (p, c, sig) = self.unprotect_ecc(suite, rx, asym_end, sender_cert, thumbprint)?;
+            request_sig = sig;
+            (p, Some(c))
+        }
+        _ => {
+            let (p, c) = self.unprotect_asymmetric(policy, rx, asym_end, sender_cert, thumbprint)?;
+            (p, Some(c))
+        }
+    };
+
+    let mut r = Reader::new(&plain);
+    let seq = r.u32()?;
+    let request_id = r.u32()?;
+    // A new channel restarts the client's sequence numbering.
+    if self.channel.is_none() {
+        self.last_client_seq = None;
+        self.legacy_seq = !policy.is_ecc();
+    }
+    self.check_sequence(seq)?;
+    let type_id = r.node_id()?;
+    if type_id.as_ns0() != Some(ids::OPEN_SECURE_CHANNEL_REQUEST) {
+        return Err(Fatal::Protocol(status::BAD_TCP_MESSAGE_TYPE_INVALID, "OPN without OpenSecureChannelRequest"));
+    }
+    let header = services::RequestHeader::decode(&mut r)?;
+    let _client_protocol = r.u32()?;
+    let request_type = r.u32()?;
+    let mode = Mode::from_u32(r.u32()?).ok_or(checks_failed("invalid security mode"))?;
+    let client_nonce = r.bytes()?.unwrap_or(&[]).to_vec();
+    let requested_lifetime = r.u32()?;
+
+    let mode_ok = match policy {
+        Policy::None => mode == Mode::None,
+        p => mode != Mode::None && self.server.endpoint_enabled(p, mode),
+    };
+    if !mode_ok {
+        return Err(Fatal::Protocol(status::BAD_SECURITY_POLICY_REJECTED, "security mode not supported"));
+    }
+    let mut server_nonce = vec![0u8; policy.nonce_len()];
+    if policy != Policy::None && client_nonce.len() != policy.nonce_len() {
+        return Err(Fatal::Protocol(BAD_NONCE_INVALID, "client nonce has wrong length"));
+    }
+    let mut ikm = Vec::new();
+    let keys = match policy {
+        Policy::None => None,
+        Policy::Ecc(suite) => {
+            // Ephemeral key agreement; the nonces are the public keys.
+            let kd = || checks_failed("key derivation");
+            let eph = ecc::Ephemeral::generate(suite).map_err(|_| kd())?;
+            server_nonce.copy_from_slice(&eph.public);
+            let secret = eph
+                .agree(suite, &client_nonce)
+                .map_err(|_| Fatal::Protocol(BAD_NONCE_INVALID, "bad client nonce"))?;
+            if suite.is_aead() {
+                ikm = match &self.channel {
+                    Some(ch) => ch.ikm.clone(),
+                    None => vec![0u8; suite.secret_len()],
+                };
+                Some(Keys::Ecc(
+                    EccKeys::derive(suite, &mut ikm, &secret, &client_nonce, &server_nonce).map_err(|_| kd())?,
+                ))
+            } else {
+                // No IKM chaining: each exchange derives from its secret.
+                let encrypt = mode == Mode::SignAndEncrypt;
+                let k = LegacyKeys::derive(suite, &secret, &client_nonce, &server_nonce, encrypt);
+                Some(Keys::EccCbc(k.map_err(|_| kd())?))
+            }
+        }
+        p => {
+            random_bytes(&mut server_nonce);
+            Some(Keys::Rsa(
+                ChannelKeys::derive(p, &client_nonce, &server_nonce)
+                    .map_err(|_| checks_failed("key derivation"))?,
+            ))
+        }
+    };
+
+    let limits = self.server.limits();
+    let lifetime = requested_lifetime.clamp(limits.min_token_lifetime_ms, limits.max_token_lifetime_ms);
+    let security = Security {
+        policy,
+        mode,
+        client_cert: client_cert.clone(),
+        channel_thumbprint: None,
+        https: false,
+        json: false,
+    };
+    let ch = match (request_type, self.channel.as_mut()) {
+        (0, None) => {
+            if channel_id != 0 {
+                return Err(Fatal::Protocol(status::BAD_SECURE_CHANNEL_ID_INVALID, "issue on unknown channel"));
+            }
+            self.channel = Some(Channel {
+                id: self.server.next_channel_id(),
+                token_id: 1,
+                prev_token_id: None,
+                token_created: Instant::now(),
+                lifetime_ms: lifetime,
+                security,
+                keys,
+                prev_keys: None,
+                ikm,
+            });
+            // ECC sequence numbers start at 0 with this response.
+            if policy.is_ecc() {
+                self.next_seq = 0;
+            }
+            self.channel.as_ref().unwrap()
+        }
+        (1, Some(ch)) if ch.id == channel_id && ch.security.mode == mode => {
+            ch.prev_token_id = Some(ch.token_id);
+            ch.prev_keys = ch.keys.take();
+            ch.keys = keys;
+            ch.ikm = ikm;
+            ch.token_id = ch.token_id.wrapping_add(1).max(1);
+            ch.token_created = Instant::now();
+            ch.lifetime_ms = lifetime;
+            ch
+        }
+        _ => {
+            return Err(Fatal::Protocol(status::BAD_SECURE_CHANNEL_ID_INVALID, "invalid OpenSecureChannel request"))
+        }
+    };
+    let (id, token_id) = (ch.id, ch.token_id);
+    let first = request_type == 0;
+
+    // Response body (sequence header + OpenSecureChannelResponse).
+    let seq_out = self.next_sequence();
+    let mut body = Vec::with_capacity(256);
+    {
+        let mut w = Writer::new(&mut body);
+        w.u32(seq_out);
+        w.u32(request_id);
+        w.node_id(&NodeId::ns0(ids::OPEN_SECURE_CHANNEL_RESPONSE));
+        services::write_response_header(&mut w, header.now, header.handle, status::GOOD);
+        w.u32(PROTOCOL_VERSION);
+        w.u32(id);
+        w.u32(token_id);
+        w.i64(now_ticks());
+        w.u32(lifetime);
+        w.bytes(Some(&server_nonce));
+    }
+
+    self.tx.clear();
+    let mut w = Writer::new(&mut self.tx);
+    w.raw(b"OPNF");
+    w.u32(0);
+    w.u32(id);
+    w.string(policy.uri());
+    match &client_cert {
+        None => {
+            w.bytes(None);
+            w.bytes(None);
+            w.raw(&body);
+            let len = w.len() as u32;
+            w.patch_u32(4, len);
+        }
+        Some(client) if policy.is_ecc() => {
+            let suite = policy.ecc().unwrap();
+            let own =
+                self.server.pki().ecc_own(suite.curve).ok_or(checks_failed("no certificate for the curve"))?;
+            w.bytes(Some(&own.cert_der));
+            w.bytes(Some(&client.thumbprint));
+            // No encryption: one padding byte (no padding), then the
+            // signature.
+            body.push(0);
+            let sig_len = suite.signature_len();
+            let len = (w.len() + body.len() + sig_len) as u32;
+            w.patch_u32(4, len);
+            w.raw(&body);
+            // First exchange (SecureChannelEnhancements): the signature
+            // also covers the client's request signature and becomes the
+            // ChannelThumbprint.
+            let first = first && suite.is_aead();
+            let sig = if first {
+                let mut signed = Vec::with_capacity(w.len() + request_sig.len());
+                signed.extend_from_slice(w.buf);
+                signed.extend_from_slice(&request_sig);
+                own.key.sign(&signed)
+            } else {
+                own.key.sign(w.buf)
+            };
+            let sig = sig.map_err(|_| checks_failed("signing failed"))?;
+            w.raw(&sig);
+            debug_assert_eq!(w.buf.len() as u32, len);
+            if first {
+                if let Some(ch) = self.channel.as_mut() {
+                    ch.security.channel_thumbprint = Some(sig.into());
+                }
+            }
+        }
+        Some(client) => {
+            let pki = self.server.pki();
+            w.bytes(Some(&pki.cert_der));
+            w.bytes(Some(&client.thumbprint));
+            let client_bytes = client.key_bits / 8;
+            let block_in = client_bytes - policy.oaep_overhead();
+            let sig_len = pki.key.size_bytes();
+            let extra = client_bytes > 256;
+            let (pad, _) = crypto::padding(body.len(), sig_len, block_in, extra);
+            body.extend(std::iter::repeat_n((pad & 0xFF) as u8, pad + 1));
+            if extra {
+                body.push((pad >> 8) as u8);
+            }
+            let encrypted_len = (body.len() + sig_len) / block_in * client_bytes;
+            let len = (w.len() + encrypted_len) as u32;
+            w.patch_u32(4, len);
+            let mut signed = Vec::with_capacity(w.len() + body.len());
+            signed.extend_from_slice(w.buf);
+            signed.extend_from_slice(&body);
+            let sig = policy.asym_sign(&pki.key.sign, &signed).map_err(|_| checks_failed("signing failed"))?;
+            body.extend_from_slice(&sig);
+            policy.asym_encrypt(&client.spki, &body, w.buf).map_err(|_| checks_failed("encryption failed"))?;
+            debug_assert_eq!(w.buf.len() as u32, len);
+        }
+    }
+    if self.tx.len() > self.send_buffer as usize {
+        return Err(Fatal::Protocol(status::BAD_TCP_MESSAGE_TOO_LARGE, "OPN response larger than client buffer"));
+    }
+    self.stream.write_all(&self.tx)?;
+    Ok(())
+}
+```
+
+How it works:
+
+- **Two readers.** The first `Reader` walks the asymmetric security header, which is never encrypted; `asym_end` marks where the protected part starts. The second reads the plain bytes that the unprotect function returned: for None they are a copy of `rx[asym_end..]`, otherwise the decrypted, verified part.
+- **Policy before anything else.** `Policy::from_uri` (exercise R.3) followed by `filter` turns "unknown" and "known but disabled" into the same `None`, and `ok_or` into the same error. A renewal may not change the policy: the keys and the certificate of a channel belong to one policy.
+- **`Fatal`, not `StatusCode`.** Any error here closes the connection: there is no channel yet to carry a ServiceFault. `Fatal::Protocol(code, reason)` is sent as an ERR message (module 2 §2.7); `checks_failed` is a short form for `BAD_SECURITY_CHECKS_FAILED`.
+- **Sequence numbers per channel.** A new channel resets the expected client sequence (`last_client_seq = None`: the first number is accepted as is) and chooses the wrap-around rule: the legacy rule (below 1024 after 2³² − 1024) for None and RSA, plain wrapping for ECC (Part 6 §6.7.2.4). A renewal keeps the numbering: it is the same channel.
+- **Mode and nonce checks.** The mode must agree with the policy and match an endpoint the server offers, otherwise a client could ask for Sign on a server configured for SignAndEncrypt only. The nonce length check comes before any cryptography: for RSA it is the key derivation's input, for ECC it is the client's ephemeral public key.
+- **Three key schedules.** RSA: both nonces are random, and P_SHA256 derives the keys from them (exercise 7.2). ECC: the server's nonce is its ephemeral public key, so both sides compute the same ECDH secret, then HKDF (AEAD suites, with an IKM chained across renewals, which binds each renewal to the previous keys) or the deprecated derivation (exercise 8.3). `kd` is a closure that builds the error on demand, so the error value is only created on failure.
+- **Issue and renew as one `match`.** `(request_type, self.channel.as_mut())` puts the two conditions in one pattern: Issue needs no channel, Renew needs one with the same id and mode (the guard `if …`). Renew keeps the previous token and keys, because messages already in flight were protected with them; they are dropped when the client first uses the new token (`accept`, exercise 8.9). `wrapping_add(1).max(1)` makes token ids cycle without ever producing 0.
+- **ECC sequence numbers start at 0** with the OpenSecureChannel response, a rule specific to the ECC policies; `next_sequence` takes the value before incrementing it.
+- **Body in a separate buffer.** The response body is built in `body` first, because for ECC and RSA it must be followed by padding and a signature computed over the header and the body together, and for RSA encrypted as a whole.
+- **Size known before signing.** The message size in the header is part of what is signed. For ECC it is header + body + padding byte + signature length; for RSA the plain size (body, padding, signature) is converted to the encrypted size block by block before `patch_u32(4, len)`. `debug_assert_eq!` checks the prediction in test builds.
+- **Channel binding.** On the first exchange of an AEAD suite, the server's signature covers the client's request signature too, which proves both signatures belong to the same handshake; the result is kept as `channel_thumbprint`, which the session signatures of exercises 8.10 and 8.11 include.
+- **The tests.** `renew_channel_keeps_session` renews a None channel and keeps using the session; `secure_channels_end_to_end` opens RSA channels in Sign and SignAndEncrypt; `ecc_channels_end_to_end` opens every ECC suite, renews, and reads through the channel.
+
+## Solution 8.9
+
+**Checking and decrypting a MSG chunk** · [`Connection::unprotect`](../../crates/fastua/src/channel.rs#L863)
+
+```rust
+fn unprotect(&mut self) -> Result<(u32, usize, usize), Fatal> {
+    let rx = &mut self.rx;
+    if rx.len() < 16 {
+        return Err(Fatal::Protocol(status::BAD_DECODING_ERROR, "message too short"));
+    }
+    let channel_id = u32::from_le_bytes(rx[0..4].try_into().unwrap());
+    let token_id = u32::from_le_bytes(rx[4..8].try_into().unwrap());
+    let ch =
+        self.channel.as_mut().ok_or(Fatal::Protocol(status::BAD_SECURE_CHANNEL_ID_INVALID, "no secure channel"))?;
+    if ch.id != channel_id {
+        return Err(Fatal::Protocol(status::BAD_SECURE_CHANNEL_ID_INVALID, "wrong secure channel id"));
+    }
+    let use_prev = if token_id == ch.token_id {
+        false
+    } else if Some(token_id) == ch.prev_token_id {
+        true
+    } else {
+        return Err(Fatal::Protocol(status::BAD_SECURE_CHANNEL_ID_INVALID, "unknown security token"));
+    };
+    // Part 4 §5.5.2: the token stays valid for 125% of its lifetime.
+    if !use_prev && ch.token_created.elapsed().as_millis() as u64 > ch.lifetime_ms as u64 * 5 / 4 {
+        return Err(Fatal::Protocol(status::BAD_SECURE_CHANNEL_ID_INVALID, "security token expired"));
+    }
+
+    let mut end = rx.len();
+    let encrypt = ch.security.mode == Mode::SignAndEncrypt;
+    if ch.security.mode != Mode::None {
+        let keys = if use_prev { ch.prev_keys.as_ref() } else { ch.keys.as_ref() };
+        let keys = match keys.ok_or(checks_failed("no keys"))? {
+            Keys::Rsa(k) => &k.remote,
+            Keys::Ecc(k) => {
+                // AEAD: the IV is masked with the token and the last
+                // sequence number received.
+                let prev = self.last_client_seq.unwrap_or(0);
+                end = end.checked_sub(TAG_LEN).filter(|&e| e >= 16).ok_or(checks_failed("message too short"))?;
+                let (msg, tag) = rx.split_at_mut(end);
+                let ok = if encrypt {
+                    let mut aad = [0u8; 16];
+                    aad[..8].copy_from_slice(&self.hdr);
+                    aad[8..].copy_from_slice(&msg[..8]);
+                    k.remote.open(token_id, prev, &aad, &mut msg[8..], tag)
+                } else {
+                    // Sign: the tag authenticates the whole chunk.
+                    let aad = &mut self.out;
+                    aad.clear();
+                    aad.extend_from_slice(&self.hdr);
+                    aad.extend_from_slice(msg);
+                    k.remote.open(token_id, prev, aad, &mut [], tag)
+                };
+                ok.map_err(|_| checks_failed("authentication failed"))?;
+                return self.accept(use_prev, end);
+            }
+            Keys::EccCbc(k) => {
+                // As RSA, with the policy's HMAC length.
+                let k = &k.remote;
+                if encrypt {
+                    k.decrypt(&mut rx[8..]).map_err(|_| checks_failed("decryption failed"))?;
+                }
+                end =
+                    end.checked_sub(k.sig_len()).filter(|&e| e >= 16).ok_or(checks_failed("message too short"))?;
+                if !k.verify_parts(&[&self.hdr, &rx[..end]], &rx[end..]) {
+                    return Err(checks_failed("signature invalid"));
+                }
+                if encrypt {
+                    end = 8 + strip_padding(&rx[8..end], false).ok_or(checks_failed("padding invalid"))?;
+                }
+                return self.accept(use_prev, end);
+            }
+        };
+        if encrypt {
+            keys.decrypt(&mut rx[8..]).map_err(|_| checks_failed("decryption failed"))?;
+        }
+        if end < 8 + 8 + SYM_SIGNATURE_LEN {
+            return Err(checks_failed("message too short"));
+        }
+        end -= SYM_SIGNATURE_LEN;
+        if !keys.verify_parts(&[&self.hdr, &rx[..end]], &rx[end..]) {
+            return Err(checks_failed("signature invalid"));
+        }
+        if encrypt {
+            end = 8 + strip_padding(&rx[8..end], false).ok_or(checks_failed("padding invalid"))?;
+        }
+    }
+    self.accept(use_prev, end)
+}
+```
+
+How it works:
+
+- **Fixed header fields.** The channel id and token id are at fixed offsets, so they are read with `u32::from_le_bytes` on a slice: `try_into()` turns the `&[u8]` into a `[u8; 4]`, which cannot fail after the length check, hence `unwrap`.
+- **Two valid tokens.** During a renewal both the old and the new token are accepted (`use_prev`), each with its own keys. Only the current token is checked for expiry: the previous one is retired as soon as the client uses the new one.
+- **125 %.** Part 4 §5.5.2 lets a token be used for 25 % longer than its lifetime, so that a client that renews late is not cut off; the arithmetic is done in `u64` to avoid overflow on large lifetimes.
+- **Decrypt in place.** `decrypt(&mut rx[8..])` overwrites the ciphertext with the plaintext in the receive buffer: no allocation per message. Only the 8 header bytes (channel and token id) stay outside the encryption.
+- **RSA and deprecated ECC order: decrypt, verify, strip.** These policies sign the plain text, then encrypt plain text + signature. So the signature can only be checked after decryption, and the padding only removed after the signature has proved it authentic; checking the padding first would leak information about bad ciphertexts (a padding oracle). `verify_parts` hashes the message header and the chunk as two slices, so they never have to be copied together.
+- **AEAD: one operation.** AES-GCM and ChaCha20-Poly1305 decrypt and authenticate at once; `open` fails if a single bit changed. The IV mixes the token id and the last client sequence number, so the same key never encrypts twice with the same IV. In SignAndEncrypt the additional data is the message header and the two ids (authenticated, not encrypted); in Sign everything is additional data and nothing is decrypted.
+- **`split_at_mut`.** `open` needs the message (mutable, decrypted in place) and the tag (read) at once. Two borrows of `rx` would be refused by the borrow checker; `split_at_mut` returns two non-overlapping slices, which it allows.
+- **`self.out` as scratch space.** In Sign mode the additional data is the whole chunk preceded by the header; it is assembled in the connection's output buffer, already allocated and unused at this point, instead of a new `Vec`.
+- **Ending with `accept`.** Each branch returns through `accept`, which retires the old token if the current one was used, reads the sequence header and checks the sequence number (exercise 2.4). It must run after authentication: an attacker could otherwise inject a sequence number. The local `rx` borrows `self.rx`; it is no longer used when `self.accept` is called, which is what lets the borrow checker accept that call.
+- **The tests.** Every request of `secure_channels_end_to_end` and `ecc_channels_end_to_end` goes through this function; a wrong offset, IV or padding makes the very first Read fail.
+
+## Solution 8.10
+
+**CreateSession** · [`create_session`](../../crates/fastua/src/services.rs#L451)
+
+```rust
+fn create_session(ctx: &mut Ctx, h: &RequestHeader, r: &mut Reader, w: &mut Writer) -> SResult {
+    #[allow(clippy::type_complexity)]
+    let mut parse =
+        || -> DResult<(Option<String>, String, Vec<u8>, Option<Vec<u8>>, f64, crate::server::SessionDiag)> {
+            let description = r.rest();
+            let at = r.position();
+            let app_uri = read_application_uri(r)?;
+            let description = &description[..r.position() - at];
+            let server_uri = r.str()?.map(str::to_string);
+            let endpoint_url = r.str()?.map(str::to_string);
+            let name = r.str()?.unwrap_or("").to_string();
+            let nonce = r.bytes()?.unwrap_or(&[]).to_vec();
+            let cert = r.bytes()?.filter(|c| !c.is_empty()).map(<[u8]>::to_vec);
+            let timeout = r.f64()?;
+            let max_response = r.u32()?;
+            let diag = crate::server::SessionDiag::new(description, server_uri, endpoint_url, max_response);
+            Ok((app_uri, name, nonce, cert, timeout, diag))
+        };
+    let (app_uri, name, client_nonce, client_cert, requested_timeout, diag) = parse().map_err(decode_err)?;
+    let security = ctx.security.clone();
+    let pki = ctx.server.pki();
+
+    // Part 4 §5.6.2: checks tied to the secure channel.
+    let server_signature = if security.policy == Policy::None {
+        if !security.https && !ctx.server.endpoint_enabled(Policy::None, Mode::None) {
+            return Err(status::BAD_SECURITY_POLICY_REJECTED);
+        }
+        // HTTPS with a TLS client certificate: the session's certificate
+        // is that one (Part 6 §7.4.3), with its ApplicationUri.
+        if let Some(tls_cert) = security.client_cert.as_ref().filter(|_| security.https) {
+            let leaf = client_cert.as_deref().and_then(|c| crate::pki::split_chain(c).ok()).map(|c| c[0].to_vec());
+            if leaf.as_deref() != Some(&tls_cert.der[..]) {
+                return Err(status::BAD_SECURITY_CHECKS_FAILED);
+            }
+            if app_uri.is_none() || tls_cert.application_uri != app_uri {
+                return Err(crate::pki::codes::BAD_CERTIFICATE_URI_INVALID);
+            }
+        }
+        None
+    } else {
+        let channel_cert = security.client_cert.as_ref().ok_or(status::BAD_SECURITY_CHECKS_FAILED)?;
+        if client_cert.as_deref() != Some(&channel_cert.der[..]) {
+            // The session certificate must be the channel's leaf certificate.
+            let leaf = client_cert.as_deref().and_then(|c| crate::pki::split_chain(c).ok()).map(|c| c[0].to_vec());
+            if leaf.as_deref() != Some(&channel_cert.der[..]) {
+                return Err(status::BAD_SECURITY_CHECKS_FAILED);
+            }
+        }
+        if app_uri.is_none() || channel_cert.application_uri != app_uri {
+            return Err(crate::pki::codes::BAD_CERTIFICATE_URI_INVALID);
+        }
+        if client_nonce.len() < crypto::NONCE_LEN {
+            return Err(BAD_NONCE_INVALID);
+        }
+        Some(channel_cert.clone())
+    };
+
+    let limits = ctx.server.limits();
+    let timeout = if requested_timeout.is_finite() && requested_timeout > 0.0 {
+        requested_timeout.clamp(limits.min_session_timeout_ms, limits.max_session_timeout_ms)
+    } else {
+        60_000.0
+    };
+    let mut nonce = vec![0u8; crypto::NONCE_LEN];
+    random_bytes(&mut nonce);
+    let server_signature = match server_signature {
+        None => None,
+        Some(channel_cert) => Some(match security.policy {
+            Policy::Ecc(suite) => {
+                // Channel-bound (SecureChannelEnhancements): ChannelThumbprint |
+                // clientNonce | H(server cert) | H(client cert) | serverNonce.
+                // Deprecated policies: client certificate | clientNonce.
+                let own = pki.ecc_own(suite.curve).ok_or(status::BAD_INTERNAL_ERROR)?;
+                let data = if suite.is_aead() {
+                    ecc_signature_data(&security, &client_nonce, &[&own.cert_der, &channel_cert.der], &nonce)?
+                } else {
+                    [&channel_cert.der[..], &client_nonce].concat()
+                };
+                own.key.sign(&data).map_err(|_| status::BAD_INTERNAL_ERROR)?
+            }
+            p => {
+                let mut data = channel_cert.der.clone();
+                data.extend_from_slice(&client_nonce);
+                p.asym_sign(&pki.key.sign, &data).map_err(|_| status::BAD_INTERNAL_ERROR)?
+            }
+        }),
+    };
+    let session = ctx.server.create_session(
+        name,
+        ctx.channel_id,
+        timeout,
+        security.clone(),
+        nonce.clone(),
+        client_nonce.clone(),
+        diag,
+    )?;
+    let thumbprint = client_cert.as_deref().map(|c| crate::pki::hex(&crypto::thumbprint(c)));
+    let channel = ctx.channel_id;
+    ctx.server.session_event(
+        crate::events::types::AUDIT_CREATE_SESSION_EVENT_TYPE,
+        &session,
+        "Session/CreateSession",
+        true,
+        |e| {
+            use crate::events::types::*;
+            e.with(CREATE_SECURE_CHANNEL_ID, Variant::string(&channel.to_string()))
+                .with(CLIENT_CERTIFICATE, Variant::ByteString(client_cert.as_deref().map(Into::into)))
+                .with(CLIENT_CERTIFICATE_THUMBPRINT, Variant::String(thumbprint.map(Into::into)))
+                .with(REVISED_SESSION_TIMEOUT, Variant::Double(timeout))
+        },
+    );
+
+    begin(w, ids::CREATE_SESSION_RESPONSE, h);
+    write_ecdh_key(ctx, h, &session, w)?;
+    w.node_id(&session.id);
+    w.node_id(&session.token);
+    w.f64(timeout);
+    w.bytes(Some(&nonce));
+    w.bytes(Some(pki.certificate_for(security.policy)));
+    w.raw(ctx.server.endpoints_encoded());
+    w.empty_array(); // serverSoftwareCertificates
+    match &server_signature {
+        Some(sig) => {
+            // SecureChannelEnhancements: the algorithm is left empty.
+            w.str((!security.policy.is_ecc()).then(|| security.policy.asym_signature_uri()));
+            w.bytes(Some(sig));
+        }
+        None => {
+            w.str(None);
+            w.bytes(None);
+        }
+    }
+    w.u32(limits.max_message_size);
+    crate::log!("session '{}' ({}) created, {:?}/{:?}", session.name, session.id, security.policy, security.mode);
+    *ctx.session = Some(session);
+    Ok(())
+}
+```
+
+How it works:
+
+- **Decode first, check after.** The closure `parse` reads the whole request and returns a tuple; one `map_err(decode_err)` turns any decoding error into `BAD_DECODING_ERROR`. The checks then run on complete data, and nothing is registered until every check has passed.
+- **The raw ApplicationDescription.** `r.rest()` takes the remaining bytes before reading; after `read_application_uri` has walked the description, `description[..r.position() - at]` is exactly its encoding. The diagnostics keep those bytes and encode them back later as they are, without decoding the whole structure.
+- **Binding the session to the channel.** On a secure channel the certificate of the session must be the one that opened the channel (or a chain whose leaf is that certificate), and the ApplicationUri the client claims must be the one in that certificate. Without this, a client could open a channel with one identity and create a session as another.
+- **The None case.** No signature, but still a check: the None policy must be enabled, unless the request came over HTTPS, where TLS already secures the transport. With a TLS client certificate the same binding is checked against it.
+- **Timeouts.** A NaN, infinite, zero or negative timeout is not clamped (clamping NaN gives NaN); it is replaced by 60 s. Valid values are clamped to the server's limits, and the revised value is returned to the client.
+- **The server signature.** It proves to the client that the server holds the private key of its certificate **now**, for this client: it covers the client's nonce, which the server could not know in advance. With RSA, client certificate ‖ client nonce; with an AEAD ECC suite, the channel-bound data (channel thumbprint, client nonce, hashes of both certificates, server nonce), so the signature cannot be replayed on another channel.
+- **Session id and authentication token.** `session.id` is public (it appears in diagnostics); `session.token` is the secret the client sends in every request header, which `session()` compares to find the session.
+- **The audit event** is raised after the session exists, with the fields Part 5 lists for AuditCreateSessionEventType; it costs nothing when no client subscribes to events.
+- **Writing the endpoints** reuses the array encoded at startup (`endpoints_encoded`), like GetEndpoints (exercise 5.7). For ECC the SignatureData algorithm is left null: the policy defines it.
+- **`*ctx.session = Some(session)`** makes the connection remember the new session, which ActivateSession will then find.
+- **The tests.** `session_read_write_browse` uses policy None; `secure_channels_end_to_end` checks the RSA server signature in the client; `ecc_channels_end_to_end` the channel-bound ECC signature.
+
+## Solution 8.11
+
+**ActivateSession and user tokens** · [`activate_session_inner`](../../crates/fastua/src/services.rs#L665)
+
+```rust
+fn activate_session_inner(ctx: &mut Ctx, h: &RequestHeader, r: &mut Reader, w: &mut Writer) -> SResult {
+    let s = session(ctx, h, false)?;
+    #[allow(clippy::type_complexity)]
+    let mut parse = || -> DResult<(Option<String>, Vec<u8>, NodeId, Vec<u8>, Option<String>, Vec<u8>)> {
+        let alg = r.str()?.map(str::to_string);
+        let sig = r.bytes()?.unwrap_or(&[]).to_vec();
+        let n = r.length(1)?.unwrap_or(0);
+        for _ in 0..n {
+            r.bytes()?;
+            r.bytes()?;
+        }
+        r.skip_string_array()?; // localeIds
+        let (type_id, _enc, body) = r.extension_object_raw()?;
+        let body = body.to_vec();
+        let user_alg = r.str()?.map(str::to_string);
+        let user_sig = r.bytes()?.unwrap_or(&[]).to_vec();
+        Ok((alg, sig, type_id, body, user_alg, user_sig))
+    };
+    let (client_alg, client_sig, token_type, token_body, user_alg, user_sig) = parse().map_err(decode_err)?;
+    let pki = ctx.server.pki();
+    let nonce = s.server_nonce.lock().unwrap_or_else(|e| e.into_inner()).clone();
+
+    // The session may only move to a channel with the same security and certificate.
+    let same_cert =
+        s.security.client_cert.as_ref().map(|c| &c.der) == ctx.security.client_cert.as_ref().map(|c| &c.der);
+    if s.security.policy != ctx.security.policy || s.security.mode != ctx.security.mode || !same_cert {
+        return Err(status::BAD_SECURITY_CHECKS_FAILED);
+    }
+
+    // Proof of possession of the client certificate's private key (over
+    // HTTPS, the TLS handshake proved it).
+    if let Some(cert) = ctx.security.client_cert.as_ref().filter(|_| !ctx.security.https) {
+        let ok = match ctx.security.policy {
+            // Channel-bound (deprecated policies: server certificate |
+            // serverNonce); the algorithm field is ignored.
+            Policy::Ecc(suite) => {
+                let own = &pki.ecc_own(suite.curve).ok_or(status::BAD_INTERNAL_ERROR)?.cert_der;
+                let data = if suite.is_aead() {
+                    ecc_signature_data(ctx.security, &nonce, &[own, own, &cert.der], &s.client_nonce)?
+                } else {
+                    [&own[..], &nonce].concat()
+                };
+                suite.verify(&cert.rsa_public_key, &data, &client_sig).is_ok()
+            }
+            policy => {
+                let mut data = pki.cert_der.clone();
+                data.extend_from_slice(&nonce);
+                client_alg.as_deref() == Some(policy.asym_signature_uri())
+                    && policy.asym_verify(&cert.rsa_public_key, &data, &client_sig).is_ok()
+            }
+        };
+        if !ok {
+            return Err(BAD_APPLICATION_SIGNATURE_INVALID);
+        }
+    }
+
+    let mut br = Reader::new(&token_body);
+    let config = &ctx.server.config;
+    let (access, identity): (_, Arc<str>) = match token_type.as_ns0() {
+        Some(0) | Some(ids::ANONYMOUS_IDENTITY_TOKEN_ENCODING) => {
+            (config.anonymous.ok_or(status::BAD_IDENTITY_TOKEN_REJECTED)?, Arc::from("anonymous"))
+        }
+        Some(ids::USERNAME_IDENTITY_TOKEN_ENCODING) => {
+            #[allow(clippy::type_complexity)]
+            let mut parse = || -> DResult<(Option<&str>, String, Vec<u8>, Option<String>)> {
+                let policy_id = br.str()?;
+                let user = br.str()?.unwrap_or("").to_string();
+                let password = br.bytes()?.unwrap_or(&[]).to_vec();
+                let alg = br.str()?.map(str::to_string);
+                Ok((policy_id, user, password, alg))
+            };
+            let (policy_id, user, password, alg) = parse().map_err(|_| status::BAD_IDENTITY_TOKEN_INVALID)?;
+            if policy_id != Some(USERNAME_POLICY_ID) || ctx.server.users.is_empty() {
+                return Err(status::BAD_IDENTITY_TOKEN_INVALID);
+            }
+            let password = if ctx.security.policy.is_ecc() {
+                // Always an EccEncryptedSecret (the algorithm field is empty).
+                decrypt_ecc_secret(ctx, &s, &password, &nonce)?
+            } else {
+                decrypt_secret(ctx, &password, alg.as_deref(), &nonce)?
+            };
+            match ctx.server.users.authenticate(&user, &password) {
+                Some(a) => (a, Arc::from(format!("user:{user}"))),
+                None => {
+                    crate::log!("login failed for user '{user}'");
+                    return Err(status::BAD_USER_ACCESS_DENIED);
+                }
+            }
+        }
+        Some(ids::X509_IDENTITY_TOKEN_ENCODING) => {
+            let mut parse = || -> DResult<(Option<&str>, Vec<u8>)> {
+                let policy_id = br.str()?;
+                let cert = br.bytes()?.unwrap_or(&[]).to_vec();
+                Ok((policy_id, cert))
+            };
+            let (policy_id, cert) = parse().map_err(|_| status::BAD_IDENTITY_TOKEN_INVALID)?;
+            if policy_id != Some(CERTIFICATE_POLICY_ID) {
+                return Err(status::BAD_IDENTITY_TOKEN_INVALID);
+            }
+            let info = pki.validate_user(&cert).map_err(|code| {
+                crate::log!("user certificate rejected (0x{code:08X})");
+                status::BAD_IDENTITY_TOKEN_REJECTED
+            })?;
+            let ok = match token_policy(ctx) {
+                // Channel-bound, signed with a user key on the same curve.
+                Policy::Ecc(suite) => {
+                    let own = &pki.ecc_own(suite.curve).ok_or(status::BAD_INTERNAL_ERROR)?.cert_der;
+                    let client = &ctx.security.client_cert.as_ref().ok_or(status::BAD_SECURITY_CHECKS_FAILED)?.der;
+                    let data = if suite.is_aead() {
+                        ecc_signature_data(ctx.security, &nonce, &[own, own, client, client], &s.client_nonce)?
+                    } else {
+                        [&own[..], &nonce].concat()
+                    };
+                    info.curve == Some(suite.curve) && suite.verify(&info.rsa_public_key, &data, &user_sig).is_ok()
+                }
+                policy => {
+                    let mut data = pki.cert_der.clone();
+                    data.extend_from_slice(&nonce);
+                    user_alg.as_deref() == Some(policy.asym_signature_uri())
+                        && policy.asym_verify(&info.rsa_public_key, &data, &user_sig).is_ok()
+                }
+            };
+            if !ok {
+                return Err(BAD_USER_SIGNATURE_INVALID);
+            }
+            let thumb: String = info.thumbprint.iter().map(|b| format!("{b:02x}")).collect();
+            (config.x509_users, Arc::from(format!("x509:{thumb}")))
+        }
+        _ => return Err(status::BAD_IDENTITY_TOKEN_INVALID),
+    };
+
+    // Activation may move the session to the calling channel (Part 4 §5.6.3).
+    s.channel_id.store(ctx.channel_id, Ordering::Release);
+    s.can_write.store(access.can_write(), Ordering::Release);
+    {
+        let mut history = s.diag.identities.lock().unwrap_or_else(|e| e.into_inner());
+        if history.len() < 16 && history.last() != Some(&identity) {
+            history.push(identity.clone());
+        }
+    }
+    *s.identity.lock().unwrap_or_else(|e| e.into_inner()) = identity;
+    s.activated.store(true, Ordering::Release);
+    if !s.subs.lock().unwrap_or_else(|e| e.into_inner()).is_idle() {
+        // The subscriptions follow the session to this channel.
+        ctx.conn.drive(&s);
+    }
+
+    let mut nonce = vec![0u8; crypto::NONCE_LEN];
+    random_bytes(&mut nonce);
+    *s.server_nonce.lock().unwrap_or_else(|e| e.into_inner()) = nonce.clone();
+    begin(w, ids::ACTIVATE_SESSION_RESPONSE, h);
+    write_ecdh_key(ctx, h, &s, w)?;
+    w.bytes(Some(&nonce));
+    w.empty_array(); // results
+    w.empty_array(); // diagnosticInfos
+    Ok(())
+}
+```
+
+How it works:
+
+- **`session(ctx, h, false)`** finds the session by its authentication token; `false` means "not activated yet is fine", since this service is what activates it.
+- **Skipping without allocating.** The software certificates are read as two ByteStrings each and dropped; the locales with `skip_string_array`. The token body is copied out (`to_vec`) because it is decoded later by a second reader.
+- **The nonce under its lock.** `server_nonce` changes at every activation, so it lives in a `Mutex`; the code clones it and drops the lock at the end of the statement, instead of holding the lock through the cryptography.
+- **Same security, same certificate.** A session can be activated on a new channel (after a reconnection), but only one with the same policy, mode and client certificate: otherwise an attacker on a weaker channel could take over a session created on a stronger one.
+- **The client signature** proves that the client holds the private key of the certificate it gave in CreateSession, by signing the **server's** nonce, which it could not predict. Over HTTPS the TLS handshake already proved it, hence the `filter(|_| !ctx.security.https)`.
+- **Matching on the token type.** `token_type.as_ns0()` gives `Option<u32>`, so the arms are numeric ids; `Some(0)` is an ExtensionObject with no type, which Part 4 treats as anonymous. Each arm returns the access rights and an identity string (`Arc<str>`, shared cheaply by the session and its diagnostics).
+- **Errors that do not reveal too much.** A malformed token is `BAD_IDENTITY_TOKEN_INVALID`; a wrong password is `BAD_USER_ACCESS_DENIED` whether the user exists or not, so a client cannot discover user names.
+- **Passwords.** On ECC channels the password is always an EccEncryptedSecret (exercise 8.7); otherwise `decrypt_secret` handles the RSA-encrypted secret and, on a None channel with the policy allowing it, plain text (exercise 5.6). Both check that the secret contains the current server nonce, which prevents replaying an old login.
+- **X.509 users.** The user certificate is validated against the user trust list, then the user must prove possession of its key by signing the server nonce (or the channel-bound data); for ECC the key must also be on the channel's curve, which `info.curve == Some(suite.curve)` checks.
+- **Activation with atomics.** `channel_id`, `can_write` and `activated` are atomics written with `Release`: another thread that reads `activated` with `Acquire` and sees `true` also sees the channel and rights written before it. The identity is a `Mutex<Arc<str>>`, replaced in one assignment.
+- **Subscriptions follow.** If the session already had subscriptions (a client reconnecting), the connection now serving it starts sending their notifications (`drive`).
+- **A new nonce each time.** The response carries a fresh server nonce, stored in the session: the next ActivateSession (to change user, for example) must sign that one, so a captured activation cannot be replayed.
+- **The tests.** `session_read_write_browse` activates anonymously; `secure_channels_end_to_end` checks the RSA client signature; `ecc_user_name_login` the EccEncryptedSecret path, with a wrong password rejected. The RSA user name and X.509 branches are exercised by the interop suites against other stacks.

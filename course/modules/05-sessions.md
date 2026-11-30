@@ -7,7 +7,7 @@ Every request that reaches the service layer has the same shape: a type NodeId, 
 | **Specification** | [Part 4 §5.5](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.5) (Discovery), [§5.7](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.7) (Session), [§7.41](https://reference.opcfoundation.org/Core/Part4/v105/docs/7.41) (user identity tokens), [Part 2](https://reference.opcfoundation.org/specs/OPC-10000-2/full) (security model) |
 | **Code** | [`services.rs`](../../crates/fastua/src/services.rs) (dispatch, discovery, sessions), [`server.rs`](../../crates/fastua/src/server.rs) (session table, sweeper), [`users.rs`](../../crates/fastua/src/users.rs) |
 | **Documentation** | [Services](../../docs/services.md), [Security](../../docs/security.md#users) |
-| **Exercises** | 5.1 to 5.6 · [solutions](../solutions/05-sessions.md) |
+| **Exercises** | 5.1 to 5.7 · [solutions](../solutions/05-sessions.md) |
 | **Prerequisite** | Modules 1 and 2 |
 
 ## Learning goals
@@ -83,6 +83,22 @@ On success the session moves to the calling channel, gets the identity's rights 
 
 ## 3. Exercises
 
+### Concepts and exercises
+
+Each concept of this module and the exercises where you write its code.
+
+| Concept | Section | Exercises |
+|---|---|---|
+| Request and response headers | §1.1, §2.2 | 5.1, 5.2 |
+| ServiceFault | §1.1 | 5.2 |
+| Discovery: GetEndpoints and FindServers | §1.2 | 5.7 |
+| Dispatch | §2.1 | 5.3 |
+| The session on every request, operation limits | §2.3 | 5.4 |
+| The session table and its sweeper | §1.3 | 5.5 |
+| CreateSession | §1.3, §2.4 | 8.10 |
+| ActivateSession and identity tokens | §1.3, §2.4 | 8.11 |
+| Users and password hashes | §2.5 | 5.6 |
+
 ### Exercise 5.1
 
 **The RequestHeader** · ★★☆ · `services.rs`
@@ -148,6 +164,34 @@ Write `hash_password(password)`, `Users::load(path)` and `Users::authenticate(na
 - `authenticate`: as described in §2.5; use `pbkdf2::verify`, which compares in constant time.
 
 Validate: `cargo test -p fastua --lib users::tests::hash_and_verify` and `cargo test -p fastua --test end_to_end ecc_user_name_login`
+
+### Exercise 5.7
+
+**Discovery: GetEndpoints and FindServers** · ★☆☆ · `services.rs`
+
+Write `get_endpoints` and `find_servers`, following §1.2. Both are called without a session: a client calls them first, to learn which endpoints exist and which certificate to trust.
+
+| GetEndpointsRequest | FindServersRequest |
+|---|---|
+| `endpointUrl`: String (ignored: the server has one URL) | `endpointUrl`: String (ignored) |
+| `localeIds`: array of String (ignored) | `localeIds`: array of String (ignored) |
+| `profileUris`: array of String, the transport profiles wanted (empty: all) | `serverUris`: array of String, the servers wanted (empty: all) |
+
+**Helpers that already exist:**
+
+- `Reader::skip_string_array` skips the locales without allocating; `Reader::array(4, |r| r.str())` reads the URI lists as `Vec<Option<&str>>`.
+- `begin(w, ids::GET_ENDPOINTS_RESPONSE, h)` (or `FIND_SERVERS_RESPONSE`) writes the response header.
+- `ctx.server.write_endpoints(w, select)` writes the **whole array** of EndpointDescriptions, count included, for the transports selected by `select: [bool; 3]` in this order: binary over TCP (`TRANSPORT_PROFILE_BINARY`), HTTPS binary and HTTPS JSON (`crate::https::TRANSPORT_PROFILE_HTTPS` and `TRANSPORT_PROFILE_HTTPS_JSON`).
+- `ctx.server.application_encoded()` is the array of ApplicationDescriptions, already encoded (a count of 1 and the server's description); `ctx.server.store.info().application_uri` is the server's ApplicationUri.
+
+**Steps:**
+
+1. GetEndpoints: read the three fields. A transport is selected when the list of profiles is empty or contains its URI. Write the header, then let `write_endpoints` write the array: the endpoints were encoded once at startup, so answering costs a copy.
+2. FindServers: read the three fields. If the list of server URIs is empty or contains the server's own ApplicationUri, write `application_encoded()`; otherwise an empty array (`w.empty_array()`).
+
+Neither response ends with diagnostic infos: the array is the last field.
+
+Validate: `cargo test -p fastua --test chunked_requests request_split_in_chunks_is_reassembled` (a GetEndpoints split into chunks) and `cargo test -p fastua --test https services_over_https` (the endpoints filtered by transport profile)
 
 ## Going further
 

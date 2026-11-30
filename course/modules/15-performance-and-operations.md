@@ -78,6 +78,20 @@ On Windows, `fastua service install|uninstall|start|stop` registers the server w
 
 Start an exercise with `cargo course start <id>`; it replaces the listed functions with `todo!()`.
 
+### Concepts and exercises
+
+Each concept of this module and the exercises where you write its code.
+
+| Concept | Section | Exercises |
+|---|---|---|
+| Where a round trip goes, measuring | §1.1, §2.7 | reading; the `Going further` section has measurements to make |
+| Socket helpers, non-blocking receive | §2.1 | 15.1 |
+| Receive loops and timers | §2.2 | 15.3 |
+| Spin permits | §2.3 | 15.2 |
+| Diagnostics counters | §1.2, §2.4 | 15.4, R.10 |
+| Logging | §2.5 | 15.5 |
+| Running as a service | §2.6 | reading; see the operations documentation |
+
 ### Exercise 15.1
 
 **Non-blocking receive and precise waits** · ★☆☆ · `net.rs`

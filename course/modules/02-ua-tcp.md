@@ -131,6 +131,23 @@ The requested lifetime is clamped between `Limits::min_token_lifetime_ms` (10 s)
 
 Start, check and reset each exercise with `cargo course start|check|reset <id>`. Most tests of this module are end-to-end: they start a real server on a loopback port and talk to it with fastua's test client ([`client.rs`](../../crates/fastua/src/client.rs)), which has its own, independent implementation of the protocol.
 
+### Concepts and exercises
+
+Each concept of this module and the exercises where you write its code.
+
+| Concept | Section | Exercises |
+|---|---|---|
+| Message header | §1.1 | 2.2, 2.5 |
+| Hello and Acknowledge, buffer negotiation | §1.2, §2.3 | 2.1 |
+| Secure conversation messages, chunks | §1.3 | 2.2, 2.5, 2.7 |
+| Three buffers, one `recv` per request | §2.1, §2.2 | 2.2 |
+| Sequence numbers | §2.4 | 2.3 |
+| Checking a MSG chunk (`unprotect`) | §2.4 | 2.4, 2.6, 8.9 |
+| Sending: reserve, write, patch; chunked responses | §2.5 | 2.5 |
+| Padding | §2.4 | 2.6 |
+| Reassembling a chunked request | §1.3 | 2.7 |
+| Tokens and renewal | §2.6 | 2.4, 8.8 |
+
 ### Exercise 2.1
 
 **Hello / Acknowledge** · ★★☆ · `channel.rs`

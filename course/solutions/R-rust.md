@@ -224,3 +224,137 @@ How it works:
 - **Poisoning.** `lock()` returns `Err(PoisonError)` if another thread panicked while it held the lock. `PoisonError::into_inner()` gives the guard anyway. `unwrap_or_else(|e| e.into_inner())` therefore never panics: a panic in one request (a bug) does not turn into a panic in every later request that reads this variable's history.
 - **`'_` in the return type.** The guard borrows the mutex, which lives in `self`; `'_` tells the compiler to tie the guard's lifetime to `&self`, so the `History` cannot be dropped while the guard is alive.
 - **Draining under the lock.** Values written since the last read are still in the staging area. Moving them into the store before handing the guard out means every reader sees all the values written before it took the lock, while writers, in the common case, do not wait for readers.
+
+## Solution R.9
+
+**Collections and Arc: the table of conditions** · [`Alarms::upsert`](../../crates/fastua/src/alarms.rs#L903), [`Alarms::retain`](../../crates/fastua/src/alarms.rs#L924), [`Alarms::get`](../../crates/fastua/src/alarms.rs#L929)
+
+```rust
+pub fn upsert(
+    &self,
+    id: NodeId,
+    source: NodeId,
+    source_name: &str,
+    cfg: AlarmConfig,
+    bus: &Arc<EventBus>,
+) -> (Arc<Condition>, bool) {
+    let mut map = self.lock();
+    if let Some(c) = map.get(&id) {
+        if c.type_id() == cfg.type_id() && c.source == source {
+            c.set_config(cfg);
+            return (c.clone(), false);
+        }
+    }
+    let c = Arc::new(Condition::new(id.clone(), source, source_name, cfg, bus.clone()));
+    map.insert(id, c.clone());
+    (c, true)
+}
+
+pub fn retain(&self, keep: &[NodeId]) {
+    let keep: std::collections::HashSet<&NodeId, FxBuild> = keep.iter().collect();
+    self.lock().retain(|id, _| keep.contains(id));
+}
+
+pub fn get(&self, id: &NodeId) -> Option<Arc<Condition>> {
+    self.lock().get(id).cloned()
+}
+```
+
+How it works:
+
+- **One lock for the whole upsert.** `let mut map = self.lock();` keeps the guard in a variable, so the lookup and the insert happen under the same lock. Calling `self.lock()` twice (once to look, once to insert) would let another thread change the map in between.
+- **`if let Some(c) = map.get(&id)`.** `get` borrows the key (`&id`), so `id` is still ours afterwards and can be moved into `insert`. `c` is a `&Arc<Condition>` borrowed from the map.
+- **Update in place.** `set_config` takes `&self`: the condition changes its own configuration behind its internal lock (interior mutability). This is why a reload keeps the alarm's state (active, acknowledged, comments) and everyone holding the `Arc` sees the new limits.
+- **`c.clone()` is `Arc::clone`.** It increments the reference count and returns a second pointer to the same condition; nothing is copied. The tuple `(Arc<Condition>, bool)` is owned, so it can leave the function while the guard is dropped.
+- **Replace when the kind changed.** If the type (for example limit alarm → off-normal alarm) or the source changed, the old state means nothing for the new alarm: a new `Condition` is built and `insert` replaces the old entry. The old `Arc` is dropped from the map; the condition itself is freed when the last holder lets go of it.
+- **`retain` with a set.** `keep.iter().collect()` into `HashSet<&NodeId, FxBuild>` makes each membership test O(1), so `retain` is linear in the size of the map. The set holds references, so no NodeId is cloned; it lives only during the call. `self.lock().retain(…)` takes the guard as a temporary: it is dropped at the end of the statement.
+- **`get` returns an owned `Arc`.** `Option<&Arc<Condition>>` cannot leave the function, because the reference points into the map, which is only reachable through the guard. `.cloned()` clones the `Arc` inside the `Option`. The caller can then use the condition without holding the map's lock, so an Acknowledge never blocks a reload for long.
+- **The test.** `limit_alarm_acknowledge_and_refresh` loads a configuration with a limit alarm (`upsert` with `true`), triggers it, acknowledges it through the Acknowledge method (which finds it with `get`), and asks for a ConditionRefresh.
+
+## Solution R.10
+
+**Atomics: ids and counters without a lock** · [`Server::next_channel_id`](../../crates/fastua/src/server.rs#L551), [`Server::next_subscription_id`](../../crates/fastua/src/server.rs#L690), [`count_request`](../../crates/fastua/src/services.rs#L333)
+
+```rust
+pub fn next_channel_id(&self) -> u32 {
+    loop {
+        let id = self.next_channel.fetch_add(1, Ordering::Relaxed);
+        if id != 0 {
+            return id;
+        }
+    }
+}
+
+pub fn next_subscription_id(&self) -> u32 {
+    loop {
+        let id = self.next_subscription.fetch_add(1, Ordering::Relaxed);
+        if id != 0 {
+            return id;
+        }
+    }
+}
+
+fn count_request(ctx: &Ctx, header: &RequestHeader, type_id: &NodeId, result: SResult) {
+    let Some(s) = ctx.session.as_ref().filter(|s| s.token == header.auth_token) else { return };
+    let c = &s.diag.counters;
+    let bad = result.is_err();
+    let total = crate::diagnostics::TOTAL_REQUESTS;
+    c[total].fetch_add(1, Ordering::Relaxed);
+    if bad {
+        c[total + 1].fetch_add(1, Ordering::Relaxed);
+    }
+    if result == Err(status::BAD_USER_ACCESS_DENIED) {
+        c[crate::diagnostics::UNAUTHORIZED_REQUESTS].fetch_add(1, Ordering::Relaxed);
+    }
+    if let Some(i) = type_id.as_ns0().and_then(crate::diagnostics::service_slot) {
+        c[2 * i].fetch_add(1, Ordering::Relaxed);
+        if bad {
+            c[2 * i + 1].fetch_add(1, Ordering::Relaxed);
+        }
+    }
+}
+```
+
+How it works:
+
+- **`fetch_add` returns the old value.** The counter starts at 1, so the first caller gets 1 and leaves 2. The read and the write are one indivisible operation: two threads that call it together get two different values, without a lock and without waiting.
+- **The loop skips 0.** After 2³² ids the counter wraps to 0; 0 means "no channel" or "no subscription" in OPC UA. The loop simply takes the next value; it runs a second time once every four billion ids.
+- **`Relaxed` is enough.** No other data is published through the id: the channel or subscription is built by the thread that got the id, and shared later through other synchronisation (a `Mutex`, an `Arc`). Only the uniqueness of the value matters, which every ordering guarantees.
+- **`let … else`.** `let Some(s) = … else { return };` binds `s` when the pattern matches and leaves the function otherwise. `Option::filter` keeps the session only if its token matches the request's, so a request without a session (or for another session) is not counted.
+- **An array of atomics.** `[AtomicU32; COUNTERS]` was built with `std::array::from_fn(|_| AtomicU32::new(0))`, since atomics are not `Copy`. Indexing gives a `&AtomicU32`, and `fetch_add` works through that shared reference: interior mutability, the same as R.9's `set_config`, but per counter instead of behind a lock.
+- **The layout.** For service slot `i`, `2 * i` counts the requests and `2 * i + 1` the errors, which is the order of the `ServiceCounterDataType` pairs (totalCount, errorCount) in SessionDiagnosticsDataType; the totals come after. Writing the diagnostics later is then a loop over the array.
+- **`and_then`.** `type_id.as_ns0()` gives `Option<u32>`; `and_then(service_slot)` applies a function that itself returns an `Option`, and gives `None` if either step does. A service that is not in the list (GetEndpoints or CreateSession, for example) only updates the totals.
+- **Comparing a `Result`.** `result == Err(status::BAD_USER_ACCESS_DENIED)` works because `Result<(), StatusCode>` implements `PartialEq`: it compares the variant and the code in one expression.
+- **`#[cold]` and `#[inline(never)]`.** These attributes tell the compiler that the function is rarely called (it runs only with `--session-diagnostics`), so it stays out of the hot path of `dispatch` and does not make it larger.
+- **The tests.** `session_diagnostics_arrays` enables the counters, makes requests, and reads the SessionDiagnostics array (totals, per-service counts, an unauthorized request); `data_changes_keep_alive_ack_and_republish` creates subscriptions, whose ids must be unique and non-zero, and channel ids are needed by every test.
+
+## Solution R.11
+
+**Writing a test** · [`tests::count_and_transitions_on_strings`](../../crates/fastua/src/aggregates.rs#L723)
+
+```rust
+fn count_and_transitions_on_strings() {
+    let st = |t: i64, v: &str| Sample {
+        value: Variant::string(v),
+        status: status::GOOD,
+        source_ts: t * S,
+        server_ts: t * S,
+    };
+    let values = [st(1, "on"), st(2, "on"), st(3, "off"), st(4, "on")];
+    let before = st(0, "off");
+    let w = Window { before: Some(&before), values: &values, after: None };
+    let run = |agg| compute(agg, builtin::STRING, true, &Config::default(), 0, 10 * S, false, 0, &w);
+    assert_eq!(run(2352).value, Variant::Int32(4));
+    // off -> on, on -> off, off -> on.
+    assert_eq!(run(2355).value, Variant::Int32(3));
+}
+```
+
+How it works:
+
+- **`#[test]` and `#[cfg(test)]`.** The test lives in `mod tests` of `aggregates.rs`, compiled only by `cargo test`. `use super::*` brings in the items of the file, private ones included: `Sample`, `Window`, `compute`, `Config`. That is the advantage of a unit test over an integration test, which can only use the public API.
+- **A closure as a factory.** `st` captures nothing; it only avoids repeating the five fields of `Sample` four times. The constant `S` (one second in 100 ns ticks) keeps the times readable.
+- **`Window` borrows.** `Window { before: Some(&before), values: &values, after: None }` holds references to the local array and value; they must be declared before the window and outlive it, which they do, being in the same scope. `run` is a closure that captures `w` by reference.
+- **The arguments of `compute`.** The aggregate id, the variable's data type (`builtin::STRING`), `stepped` (`true`: a string cannot be interpolated between two samples anyway), the configuration, the interval `[0, 10 s)` as `start` and `end`, `partial` (`false`: the interval is complete) and the timestamp to put on the result (`0`, not checked here).
+- **What is checked.** `Count` counts the four good values, whatever their type; `NumberOfTransitions` starts from the value before the interval (`"off"`) and counts the changes: off → on, on → off, off → on, so 3. Comparing whole `Variant`s with `assert_eq!` checks the type too: an `Int32(3)` is not a `UInt32(3)`.
+- **A test must be able to fail.** With the old code, which counted `good_values()` (the values convertible to a number), both aggregates returned 0 on strings and this test fails with `left: Int32(0), right: Int32(4)`. Breaking the code on purpose and watching the test fail is the only way to know it tests something; a test that passes on wrong code is worse than none, because it gives confidence it has not earned.

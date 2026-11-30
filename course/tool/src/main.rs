@@ -326,7 +326,9 @@ fn find_fn(src: &str, qual: &[String], name: &str) -> Result<(usize, usize), Str
         }
         let mut enclosing: Vec<&Scope> = sc.iter().filter(|s| s.start < pos && pos < s.end).collect();
         enclosing.sort_by_key(|s| s.start);
-        if enclosing.iter().any(|s| s.test) {
+        // Test code is skipped, unless the target names its test module
+        // (an exercise that asks to write a test).
+        if enclosing.iter().any(|s| s.test) && !qual.iter().any(|q| q == "tests") {
             continue;
         }
         let path: Vec<String> = enclosing.iter().map(|s| s.name.clone()).collect();

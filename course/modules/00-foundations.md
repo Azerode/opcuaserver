@@ -174,6 +174,25 @@ cargo course check 0.1
 cargo course reset 0.1   # put the original back
 ```
 
+### Concepts and exercises
+
+Each concept of this module and the exercises where you write its code.
+
+| Concept | Section | Exercises |
+|---|---|---|
+| Hexadecimal and bit masks | §2.1 | 0.1, 0.4 |
+| Integer sizes, sign and little-endian order | §2.2 | 0.2, 0.3 |
+| Floats | §2.3 | reading; practised in 1.4 and 4.1 |
+| Strings, byte strings and null | §2.4 | 0.2, 0.3 |
+| Base64 | §2.5 | 0.5 |
+| GUID text and wire forms | §2.6 | 0.4 |
+| DateTime (100 ns ticks since 1601) | §2.7 | reading; practised in 14.7 |
+| TCP as a byte stream | §3.1 | reading; practised in 2.2 |
+| Blocking, threads and polling | §3.2 | reading; practised in 15.1, 15.3 |
+| Sharing data between threads | §3.3 | R.8 to R.10, 4.3, 4.4 |
+| Cryptography concepts | §4 | reading; practised in modules 7 and 8 |
+| OPC UA overview, map of the code | §5, §6 | reading; every module builds on it |
+
 ### Exercise 0.1
 
 **Good, Uncertain or Bad: the StatusCode severity** · ★☆☆ · `types.rs`

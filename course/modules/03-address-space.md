@@ -93,6 +93,21 @@ At build time, `build_ns0` first creates the nodes fastua serves **live** values
 
 ## 3. Exercises
 
+### Concepts and exercises
+
+Each concept of this module and the exercises where you write its code.
+
+| Concept | Section | Exercises |
+|---|---|---|
+| Nodes, attributes, references | §1.1 | 3.2, 3.6 |
+| Namespaces | §1.2, §2.4 | 3.4 |
+| Namespace 0 and AnalogItemType | §1.3, §2.5 | 3.7, 3.8 |
+| Namespace files: types and validation | §2.1 | 3.1, 3.2 |
+| Loading a directory | §2.1 | 3.3 |
+| The snapshot | §2.2 | 3.3, 4.6 |
+| Lookup: hash or direct table | §2.3 | 3.5 |
+| Reference type hierarchy | §1.1 | 3.6 |
+
 ### Exercise 3.1
 
 **Type names** · ★☆☆ · `config.rs`

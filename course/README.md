@@ -2,7 +2,7 @@
 
 This course turns the fastua repository into a guided rebuild of an OPC UA server in Rust. Each module explains one part of the specification and how fastua implements it, then asks you to rewrite the functions that do it. The repository's own tests check your work, and the reference solution of every exercise is the repository's code.
 
-- **17 modules, 117 exercises**, from an introduction to Rust and a module of foundations for beginners, through the binary encoding, to alarms, aggregates and busy polling.
+- **17 modules, 126 exercises**, from an introduction to Rust and a module of foundations for beginners, through the binary encoding, to alarms, aggregates and busy polling.
 - **Statements and solutions are separate**: each module has a statement page in [`modules/`](modules/) and a solution page in [`solutions/`](solutions/), with the reference code, a detailed explanation, and links to the code.
 - **Everything is checked**: every exercise names the tests that validate it, and CI checks that the exercise list, the targets and the code links stay in line with the code.
 
@@ -51,17 +51,17 @@ Every solution page gives, for each exercise, links to the functions in the repo
 
 | # | Module | Exercises | Prerequisite | Statements | Solutions |
 |---|---|---|---|---|---|
-| R | Rust for this course | 8 | programming in another language | [statements](modules/R-rust.md) | [solutions](solutions/R-rust.md) |
+| R | Rust for this course | 11 | programming in another language | [statements](modules/R-rust.md) | [solutions](solutions/R-rust.md) |
 | 0 | Foundations: Rust, bytes, networking, cryptography, OPC UA | 5 | R (or some Rust) | [statements](modules/00-foundations.md) | [solutions](solutions/00-foundations.md) |
 | 1 | UA Binary encoding | 6 | 0 (or equivalent knowledge) | [statements](modules/01-binary-encoding.md) | [solutions](solutions/01-binary-encoding.md) |
 | 2 | UA TCP, secure channel framing and chunks | 7 | 1 | [statements](modules/02-ua-tcp.md) | [solutions](solutions/02-ua-tcp.md) |
 | 3 | Configuration and address space | 8 | 1 | [statements](modules/03-address-space.md) | [solutions](solutions/03-address-space.md) |
 | 4 | Values and hot reload | 6 | 1, 3 | [statements](modules/04-values-and-reload.md) | [solutions](solutions/04-values-and-reload.md) |
-| 5 | Service dispatch, discovery and sessions | 6 | 1, 2 | [statements](modules/05-sessions.md) | [solutions](solutions/05-sessions.md) |
+| 5 | Service dispatch, discovery and sessions | 7 | 1, 2 | [statements](modules/05-sessions.md) | [solutions](solutions/05-sessions.md) |
 | 6 | Attribute and View services | 6 | 3, 4, 5 | [statements](modules/06-attribute-and-view.md) | [solutions](solutions/06-attribute-and-view.md) |
 | 7 | Security: RSA policies and certificates | 8 | 2 | [statements](modules/07-security-rsa-pki.md) | [solutions](solutions/07-security-rsa-pki.md) |
-| 8 | Security: elliptic curve policies | 7 | 7 | [statements](modules/08-security-ecc.md) | [solutions](solutions/08-security-ecc.md) |
-| 9 | Subscriptions and monitored items | 9 | 4, 5 | [statements](modules/09-subscriptions.md) | [solutions](solutions/09-subscriptions.md) |
+| 8 | Security: elliptic curve policies | 11 | 2, 5, 7 | [statements](modules/08-security-ecc.md) | [solutions](solutions/08-security-ecc.md) |
+| 9 | Subscriptions and monitored items | 10 | 4, 5 | [statements](modules/09-subscriptions.md) | [solutions](solutions/09-subscriptions.md) |
 | 10 | Events and methods | 7 | 9 | [statements](modules/10-events-and-methods.md) | [solutions](solutions/10-events-and-methods.md) |
 | 11 | Historical data and persistence | 7 | 4, 6 | [statements](modules/11-history.md) | [solutions](solutions/11-history.md) |
 | 12 | Aggregates | 7 | 9, 11 | [statements](modules/12-aggregates.md) | [solutions](solutions/12-aggregates.md) |

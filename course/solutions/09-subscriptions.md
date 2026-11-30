@@ -526,3 +526,72 @@ How it works:
 - **Firing.** A linked item reports **what it has queued**, without being sampled again: the value it had when the trigger changed. It is marked dirty like a reporting item; `build_message` does not care about the mode. Items in Reporting mode report on their own, and Disabled ones have nothing queued.
 - **`mem::take`.** The loop needs `&mut self` (to mark other items), and the link list belongs to one of those items. Taking the list out and putting it back afterwards avoids both a clone and a borrow conflict.
 - **Results.** SetTriggering returns one code per link to add and per link to remove; `triggering_and_monitoring_mode` adds a valid and an unknown link, checks that the Sampling item reports only when the trigger does, and that disabling the trigger stops everything.
+
+## Solution 9.10
+
+**Encoding a NotificationMessage** · [`Subscription::build_message`](../../crates/fastua/src/subscription.rs#L1571)
+
+```rust
+fn build_message(&mut self, now_ticks: i64, limit: usize, w: &mut Writer) -> (u32, bool) {
+    w.u32(self.seq);
+    w.i64(now_ticks);
+    let parts_at = w.len();
+    w.i32(1);
+    let max = self.params.max_notifications;
+    let mut n = 0u32;
+    let mut parts = 0;
+    if !self.dirty.is_empty() {
+        parts += 1;
+        let at = w.begin_extension_object(ids::DATA_CHANGE_NOTIFICATION_ENCODING);
+        let count_at = w.len();
+        w.i32(0);
+        let mut done = 0;
+        let mut full = false;
+        for k in 0..self.dirty.len() {
+            let slot = self.dirty[k];
+            let Some(it) = self.items[slot as usize].as_mut() else {
+                done = k + 1;
+                continue;
+            };
+            while let Some(&e) = it.queue.front() {
+                if n >= max || w.len() >= limit {
+                    full = true;
+                    break;
+                }
+                let var = if e.tag == TAG_VAR { it.queue.front_var() } else { None };
+                it.write_entry(w, &e, var);
+                it.queue.pop_front();
+                n += 1;
+            }
+            if full {
+                break;
+            }
+            it.dirty = false;
+            done = k + 1;
+        }
+        self.dirty.drain(..done);
+        w.patch_u32(count_at, n);
+        w.i32(0); // diagnosticInfos
+        w.end_extension_object(at);
+    }
+    if !self.events.is_empty() && n < max && w.len() < limit && self.events_ready() {
+        parts += 1;
+        n += self.write_events(w, max - n, limit);
+    }
+    if parts != 1 {
+        w.patch_u32(parts_at, parts);
+    }
+    (n, self.has_notifications())
+}
+```
+
+How it works:
+
+- **Header first.** `sequenceNumber` and `publishTime` are fixed-size, so they are written directly. The number of `notificationData` parts is not known yet: `w.i32(1)` writes the common case and `parts_at` remembers where, so the count is patched only for the rare 0 or 2 parts.
+- **Placeholders and patches.** The same trick is used for the number of MonitoredItemNotifications (`count_at`) and, inside `begin_extension_object` / `end_extension_object`, for the ExtensionObject's byte length. Everything is written once, straight into the response buffer: no intermediate vector, no second pass (§2.8).
+- **Two limits.** `max_notifications` (a subscription parameter; 0, "no limit" for the client, was replaced by the server's `max_notifications_per_publish` when the subscription was created) caps the count; `limit` caps the size, so the message fits the client's `maxResponseMessageSize`. Both are checked **before** each entry, so a message never goes over by more than one notification.
+- **Walking the dirty list.** `self.dirty` holds the slots of items with queued values, in the order they became dirty. For each, the queue is drained from the front; `front_var()` returns the variable-length part (a string, an array) stored apart from the fixed-size entry (§2.5). An item fully drained stops being dirty and `done` moves past it. A missing item (deleted since) counts as done too.
+- **Stopping mid-way.** On `full`, the loop breaks before marking the current item done: it stays dirty, with its remaining entries, at the head of `dirty`. `self.dirty.drain(..done)` removes in one move only the finished prefix, so the next message resumes exactly where this one stopped and the order is kept.
+- **Events after data.** An EventNotificationList is added only if there is room left (count and size) and at least one event is reportable (`events_ready`). `write_events` receives the remaining budget `max - n` and returns how many it wrote.
+- **The return value.** `n` lets the caller account for the notifications; `has_notifications()` (dirty items or reportable events left) becomes the `moreNotifications` flag of the PublishResponse, which tells the client to send another Publish soon.
+- **The tests.** `data_changes_keep_alive_ack_and_republish` decodes the messages (sequence numbers, values, republish of the same bytes); `queue_overflow_and_deadband` checks the order and the overflow bit of queued values; `session_and_reload_events` checks the EventNotificationList part.

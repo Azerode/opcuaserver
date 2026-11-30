@@ -100,6 +100,21 @@ A namespace index means nothing outside the server's namespace array, so the JSO
 
 Start an exercise with `cargo course start <id>`; it replaces the listed functions with `todo!()`.
 
+### Concepts and exercises
+
+Each concept of this module and the exercises where you write its code.
+
+| Concept | Section | Exercises |
+|---|---|---|
+| HTTP request head | §1.1, §2.1 | 14.1 |
+| Virtual secure channels | §2.2 | 14.2 |
+| Publish over HTTP | §2.3 | 14.3 |
+| The type table, built-in types, value ranks | §2.4 | 14.4 |
+| Structures, optional fields, unions | §1.2, §2.5, §2.6 | 14.5 |
+| Variant and DataValue in JSON | §1.2 | 14.6 |
+| Numbers, enumerations, dates | §1.2 | 14.7 |
+| NodeIds with namespace URIs | §2.7 | 14.8 |
+
 ### Exercise 14.1
 
 **Reading an HTTP request head** · ★☆☆ · `https.rs`

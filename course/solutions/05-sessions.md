@@ -209,3 +209,50 @@ How it works:
 - The cost lands on ActivateSession only, never on the request path. 600 000 iterations take a few hundred milliseconds of one core per login: fine for an industrial server with few logins; a brute-force attempt over the network is slowed down by the same amount.
 - `Users::load` refuses plain-text passwords: a file with `"password": "s3cret"` does not split into four `$` parts and fails to load, naming the user. There is no way to configure a password in clear.
 - `ecc_user_name_login` logs in with a password over every ECC policy, where the password travels as an EccEncryptedSecret (module 8) before reaching `authenticate`.
+
+## Solution 5.7
+
+**Discovery: GetEndpoints and FindServers** · [`get_endpoints`](../../crates/fastua/src/services.rs#L402), [`find_servers`](../../crates/fastua/src/services.rs#L419)
+
+```rust
+fn get_endpoints(ctx: &mut Ctx, h: &RequestHeader, r: &mut Reader, w: &mut Writer) -> SResult {
+    let _url = r.str().map_err(decode_err)?;
+    r.skip_string_array().map_err(decode_err)?;
+    let profiles = r.array(4, |r| r.str()).map_err(decode_err)?;
+    begin(w, ids::GET_ENDPOINTS_RESPONSE, h);
+    let any = profiles.is_empty();
+    ctx.server.write_endpoints(
+        w,
+        [
+            any || profiles.contains(&Some(TRANSPORT_PROFILE_BINARY)),
+            any || profiles.contains(&Some(crate::https::TRANSPORT_PROFILE_HTTPS)),
+            any || profiles.contains(&Some(crate::https::TRANSPORT_PROFILE_HTTPS_JSON)),
+        ],
+    );
+    Ok(())
+}
+
+fn find_servers(ctx: &mut Ctx, h: &RequestHeader, r: &mut Reader, w: &mut Writer) -> SResult {
+    let _url = r.str().map_err(decode_err)?;
+    r.skip_string_array().map_err(decode_err)?;
+    let uris = r.array(4, |r| r.str()).map_err(decode_err)?;
+    begin(w, ids::FIND_SERVERS_RESPONSE, h);
+    let own = ctx.server.store.info().application_uri.as_str();
+    if uris.is_empty() || uris.contains(&Some(own)) {
+        w.raw(ctx.server.application_encoded());
+    } else {
+        w.empty_array();
+    }
+    Ok(())
+}
+```
+
+How it works:
+
+- **No session.** Neither function calls `session()`: a client that has not yet chosen an endpoint has no session to name. They also work on a channel with policy None, which is how a client fetches the server certificate it must trust before opening a secure channel.
+- **Reading only what matters.** `endpointUrl` is read and dropped (`_url`): the server answers with its own URLs whatever the client typed. `skip_string_array` walks over the locales without building a vector. Only the URI lists are kept, as `Vec<Option<&str>>`: each element borrows from the request buffer (no copy), and `Option` because an OPC UA String can be null.
+- **`contains(&Some(…))`.** The list holds `Option<&str>`, so the value searched for must have the same type: `Some(TRANSPORT_PROFILE_BINARY)`. A null entry never matches a profile.
+- **The selection array.** `[bool; 3]` is computed in one expression, `any || profiles.contains(…)` per transport: an empty list means "every transport" (Part 4 §5.4.4). `write_endpoints` writes the count and the matching EndpointDescriptions, which were encoded once when the server started; GetEndpoints therefore costs a few memory copies, not an encoding of certificates and policies.
+- **FindServers filtering.** Part 4 §5.4.2: with `serverUris` empty, return every known server; otherwise only those whose ApplicationUri is listed. fastua knows only itself, so the answer is either its one description or an empty array, never an error.
+- **No trailing DiagnosticInfo.** Unlike most responses, these two end with the array itself: writing an extra empty array would shift every following byte for a strict client.
+- **The tests.** `request_split_in_chunks_is_reassembled` sends a GetEndpoints in several chunks and decodes the endpoints in the reassembled answer; `services_over_https` asks for each HTTPS profile and checks that only the matching endpoints come back.

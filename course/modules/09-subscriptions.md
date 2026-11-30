@@ -7,7 +7,7 @@ Polling with Read costs a round trip per value. A subscription turns it around: 
 | **Specification** | [Part 4 §5.13](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.13) (MonitoredItem services), [§5.14](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.14) (Subscription services), Part 4 §7 (DataChangeFilter, NotificationMessage), [Part 8 §5.3.2](https://reference.opcfoundation.org/Core/Part8/v105/docs/5.3.2) (EURange for percent deadbands) |
 | **Code** | [`subscription.rs`](../../crates/fastua/src/subscription.rs), [`sub_services.rs`](../../crates/fastua/src/sub_services.rs) |
 | **Documentation** | [Subscriptions](../../docs/subscriptions.md) |
-| **Exercises** | 9.1 to 9.9 · [solutions](../solutions/09-subscriptions.md) |
+| **Exercises** | 9.1 to 9.10 · [solutions](../solutions/09-subscriptions.md) |
 | **Prerequisite** | Modules 4 (value cells, change stamps) and 5 (sessions, dispatch) |
 
 ## Learning goals
@@ -108,6 +108,24 @@ Queues grow once to their size, `dirty` and the retransmission buffers are reuse
 
 Start one with `cargo course start <id>`, then check with `cargo course check <id>`.
 
+### Concepts and exercises
+
+Each concept of this module and the exercises where you write its code.
+
+| Concept | Section | Exercises |
+|---|---|---|
+| Subscription parameters | §1.1 | 9.1 |
+| Publish, acknowledgements, Republish | §1.2, §2.7 | 9.7, 9.8 |
+| Monitored items: hot and cold parts | §1.3, §2.2 | 9.3 |
+| The inline sample queue and overflow | §2.3 | 9.2, 9.3 |
+| DataChangeFilter, triggers and deadbands | §1.4, §2.4 | 9.4 |
+| Triggering links | §1.5 | 9.9 |
+| Threading | §2.1 | reading; practised in 9.6, 9.7 |
+| Sampling groups and change stamps | §2.5 | 9.5 |
+| Reporting: the NotificationMessage | §2.6 | 9.10 |
+| The publishing timer | §2.7 | 9.6 |
+| No allocation in the steady state | §2.8 | 9.2, 9.10 |
+
 ### Exercise 9.1
 
 **Revising subscription parameters** · ★☆☆ · `subscription.rs`
@@ -205,6 +223,28 @@ Validate: `cargo test -p fastua --test subscriptions data_changes_keep_alive_ack
 Write `Subscription::link(trigger, target, add)` and `Subscription::fire_links(slot)`, following §1.5. `link` validates both ids (`BadMonitoredItemIdInvalid`), adding an existing link is Good, removing a missing one is an error; keep `self.links` (the total) and `linked` up to date. `fire_links` marks dirty every linked item in Sampling mode with a non-empty queue.
 
 Validate: `cargo test -p fastua --test subscriptions triggering_and_monitoring_mode`
+
+### Exercise 9.10
+
+**Encoding a NotificationMessage** · ★★☆ · `subscription.rs`
+
+Write `Subscription::build_message(now_ticks, limit, w) -> (u32, bool)`, following §2.6. It writes one NotificationMessage at the end of `w` and returns the number of notifications written and whether some remain queued (`self.has_notifications()`).
+
+**The NotificationMessage:** `sequenceNumber` UInt32 (`self.seq`), `publishTime` DateTime, `notificationData`: an array of ExtensionObjects, here at most two:
+
+- a **DataChangeNotification** (`ids::DATA_CHANGE_NOTIFICATION_ENCODING`): an array of MonitoredItemNotification, then an empty array of DiagnosticInfo;
+- an **EventNotificationList**, written by `self.write_events(w, max, limit)`, which returns how many it wrote.
+
+**Steps:**
+
+1. Write the sequence number and the time. Write the count of `notificationData` as 1 and remember its position: patch it at the end if the message has 0 or 2 parts.
+2. **Data changes**, if `self.dirty` is not empty: open the ExtensionObject (`begin_extension_object`), write a placeholder count, and walk the dirty slots in order. For each item still present (`self.items[slot]`), write its queued entries from the front (`it.queue.front()`; for an entry tagged `TAG_VAR`, its variable-length value is `it.queue.front_var()`) with `it.write_entry(w, &e, var)`, popping each one, until the item is empty, the total reaches `params.max_notifications` or `w.len()` reaches `limit`. An item emptied is no longer dirty (`it.dirty = false`). Remove the finished slots from the front of `self.dirty` in one `drain(..done)`: the others stay, in order, for the next message. Patch the count, write the empty DiagnosticInfo array (an Int32 0), close the ExtensionObject.
+3. **Events**, if there are some, the limits are not reached and `self.events_ready()`: `write_events` with what is left of `max_notifications`.
+4. Patch the part count if needed, and return.
+
+Hint: an item removed while dirty (`None` in `self.items`) is skipped but still counts as done. Patch counts with `w.patch_u32`, as the size is only known at the end; never collect entries into a vector first (§2.8).
+
+Validate: `cargo test -p fastua --test subscriptions data_changes_keep_alive_ack_and_republish`, `queue_overflow_and_deadband` and `cargo test -p fastua --test events session_and_reload_events`
 
 ## Going further
 

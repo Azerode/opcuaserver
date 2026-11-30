@@ -71,6 +71,20 @@ With `--history-dir`, a background thread runs [`Persistence::pass`](../../crate
 
 Start one with `cargo course start <id>`, then check with `cargo course check <id>`.
 
+### Concepts and exercises
+
+Each concept of this module and the exercises where you write its code.
+
+| Concept | Section | Exercises |
+|---|---|---|
+| Sorted, bounded storage | §2.1 | 11.1 |
+| Staging and draining | §2.2 | 11.2, R.8 |
+| Raw reads, bounds and paging | §1.1, §2.3 | 11.3 |
+| Continuation points | §2.4 | 11.6 |
+| Reading at given times | §1.2, §2.5 | 11.4 |
+| Updates, deletes, modification log | §1.3, §2.5 | 11.5 |
+| Persistence | §2.6 | 11.7 |
+
 ### Exercise 11.1
 
 **A sorted, bounded ring** · ★☆☆ · `history.rs`

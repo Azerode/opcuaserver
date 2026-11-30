@@ -6,7 +6,7 @@ This module teaches the Rust needed by the rest of the course, using the reposit
 |---|---|
 | **Code** | [`types.rs`](../../crates/fastua/src/types.rs), [`codec.rs`](../../crates/fastua/src/codec.rs), [`crypto.rs`](../../crates/fastua/src/crypto.rs), [`aggregates.rs`](../../crates/fastua/src/aggregates.rs), [`address_space.rs`](../../crates/fastua/src/address_space.rs), [`history.rs`](../../crates/fastua/src/history.rs) |
 | **Documentation** | [The Rust Programming Language](https://doc.rust-lang.org/book/), [Rust by Example](https://doc.rust-lang.org/rust-by-example/), [standard library](https://doc.rust-lang.org/std/) |
-| **Exercises** | R.1 to R.8 · [solutions](../solutions/R-rust.md) |
+| **Exercises** | R.1 to R.11 · [solutions](../solutions/R-rust.md) |
 | **Prerequisite** | Programming in another language |
 
 ## Learning goals
@@ -233,6 +233,34 @@ cargo course reset R.1   # put the original back
 
 Blanking these functions breaks many tests at once (most of the server uses NodeIds), which is expected: only the tests named under "Validate" matter.
 
+### Concepts and exercises
+
+Each concept of this module and the exercises where you write its code.
+
+| Concept | Section | Exercises |
+|---|---|---|
+| Cargo, building and running tests | §1, §11 | every exercise (`cargo course check`) |
+| Integers, floats, `bool`, functions, `let`, shadowing | §2 | R.1, R.4 |
+| Structs, `impl` blocks, methods and `self` | §3 | R.1, R.2, R.7 |
+| Enums with data and `match` (literals, `|`, bindings) | §3 | R.1, R.3, R.5 |
+| `Option`: `map`, `filter`, `and_then`, `cloned`, `let … else` | §4 | R.3, R.9, R.10 |
+| `Result` and the `?` operator | §4 | R.4, R.5, R.6 |
+| Ownership and moves (`self` by value) | §5 | R.2 |
+| Borrowing, `&` and `&mut`, references inside a `match` | §5 | R.1, R.6, R.9 |
+| Lifetimes in signatures | §5 | R.7, R.8 |
+| Traits: implementing one (`Display`) | §6 | R.5 |
+| Generics and closure parameters (`impl FnMut`) | §6, §7 | R.6 |
+| Closures and iterator chains (`filter`, `map`, `find`, `collect`) | §7 | R.7, R.9, R.11 |
+| `Vec`, `Vec::with_capacity` | §8 | R.6 |
+| `HashMap` (`get`, `insert`, `retain`) and `HashSet` | §8 | R.9 |
+| `Box<str>` | §8 | R.2, R.7 |
+| `Arc` and shared ownership | §9 | R.9 |
+| `Mutex`, guards and poisoning | §9 | R.8, R.9 |
+| Atomics, `fetch_add`, `Ordering::Relaxed`, interior mutability | §9 | R.10 |
+| Macros (`write!`, `assert_eq!`, `todo!`) | §10 | R.5, R.11 |
+| `unsafe` | §10 | reading only: the course never asks you to write it |
+| Writing a unit test, and checking that it can fail | §11 | R.11 |
+
 ### Exercise R.1
 
 **Enums and match: what a NodeId is** · ★☆☆ · `types.rs`
@@ -332,6 +360,69 @@ Validate: `cargo test -p fastua --test subscriptions percent_deadband_uses_eu_ra
 3. return the guard. The lock is released when the caller drops it.
 
 Validate: `cargo test -p fastua --lib history::tests::raw_ranges_bounds_and_paging`
+
+### Exercise R.9
+
+**Collections and Arc: the table of conditions** · ★★☆ · `alarms.rs`
+
+Each alarm of the configuration is a **condition** (module 13), an `Arc<Condition>` shared by the variable that evaluates it, by the event bus and by the Acknowledge method. `Alarms` keeps them by NodeId in `map: Mutex<FxHashMap<NodeId, Arc<Condition>>>`; its private `lock()` already returns the guard (with the poison handling of R.8). When the configuration is loaded or reloaded, the loader calls `upsert` once per alarm, then `retain` with the list of the alarms it saw. Write the three methods:
+
+- `upsert(&self, id: NodeId, source: NodeId, source_name: &str, cfg: AlarmConfig, bus: &Arc<EventBus>) -> (Arc<Condition>, bool)`:
+  1. take the lock once, into a variable (`let mut map = self.lock();`), and keep it until the end, so that no other thread can insert the same id between your lookup and your insert;
+  2. if `map.get(&id)` finds a condition `c` whose kind is unchanged (`c.type_id() == cfg.type_id()`) and whose `source` is the same NodeId, update it in place with `c.set_config(cfg)` and return `(c.clone(), false)`: the condition keeps its state (active, acknowledged), which is the point of a reload;
+  3. otherwise build a new one, `Arc::new(Condition::new(id.clone(), source, source_name, cfg, bus.clone()))`, insert it under `id` (this replaces an old condition of another kind), and return it with `true`.
+- `retain(&self, keep: &[NodeId])`: remove every condition whose id is not in `keep`. Build a set first, `HashSet<&NodeId, FxBuild>` collected from `keep.iter()`, then call `HashMap::retain` with a closure `|id, _| keep.contains(id)`. With a `Vec` instead of a set, each lookup would cost a scan of the whole list.
+- `get(&self, id: &NodeId) -> Option<Arc<Condition>>`: the condition, if any. `map.get` returns an `Option<&Arc<Condition>>` borrowed from the guard; the guard is dropped when `get` returns, so you must return an owned `Arc`: `.cloned()` turns the `Option<&Arc<_>>` into an `Option<Arc<_>>`.
+
+Concepts used:
+
+- **`HashMap::get` / `insert` / `retain`**: `get` takes a reference to the key and returns a reference to the value; `insert` takes ownership of both and returns the old value, if any; `retain` keeps the entries for which the closure returns true, in place.
+- **`Arc::clone`** copies the pointer and increments an atomic reference count; the `Condition` itself is not copied. That is why `c.clone()` is cheap and why everyone sees the same condition.
+- **`collect` into a set**: `keep.iter()` yields `&NodeId`; collecting into a `HashSet<&NodeId, FxBuild>` borrows the ids without cloning them. `FxBuild` is the builder of the fast hasher (section 8); the type annotation is what tells `collect` which collection to build.
+- **The guard's scope**: everything you return must be owned (`Arc`, `bool`), never a reference into the map, because the map is only reachable while the guard lives.
+
+Validate: `cargo test -p fastua --test alarms limit_alarm_acknowledge_and_refresh`
+
+### Exercise R.10
+
+**Atomics: ids and counters without a lock** · ★★☆ · `server.rs`, `services.rs`
+
+Every new secure channel and every new subscription needs a unique id, and many threads create them at the same time. A `Mutex<u32>` would work; an atomic does the same job with one processor instruction. Write:
+
+- `Server::next_channel_id(&self) -> u32`: take the next value of `self.next_channel` (an `AtomicU32` that starts at 1) with `fetch_add(1, Ordering::Relaxed)`, which adds 1 and returns the value **before** the addition, atomically: two threads can never get the same number. When the counter wraps around past `u32::MAX` it returns 0, and 0 is not a valid id (Part 6 reserves it for "no channel"), so loop until the value is not 0.
+- `Server::next_subscription_id(&self) -> u32`: the same, with `self.next_subscription`.
+- `count_request(ctx: &Ctx, header: &RequestHeader, type_id: &NodeId, result: SResult)` in `services.rs`: the per-session service counters of SessionDiagnostics (Part 5 §6.3.4), kept only with `--session-diagnostics`. `result` is the `Result<(), StatusCode>` of the service.
+  1. Find the session: `ctx.session`, only if its `token` equals `header.auth_token` (a request with another token was not made by this session). Otherwise return. `let Some(s) = … else { return };` with `Option::filter` fits on one line.
+  2. `let c = &s.diag.counters;` is an array of `AtomicU32` (`[AtomicU32; diagnostics::COUNTERS]`). Its layout: for the service in slot `i`, the total count is at `2 * i` and the error count at `2 * i + 1`; then `TOTAL_REQUESTS` (all requests), `TOTAL_REQUESTS + 1` (all errors), and `UNAUTHORIZED_REQUESTS`.
+  3. Always increment `c[TOTAL_REQUESTS]`; if `result` is an error, also `c[TOTAL_REQUESTS + 1]`; if the error is exactly `Err(status::BAD_USER_ACCESS_DENIED)`, also `c[UNAUTHORIZED_REQUESTS]`.
+  4. If the request type is a namespace 0 numeric id (`type_id.as_ns0()`, R.1) that has a slot (`crate::diagnostics::service_slot`, which returns `Option<usize>`), increment `c[2 * i]`, and `c[2 * i + 1]` on error. `Option::and_then` chains the two lookups.
+
+Concepts used:
+
+- **`fetch_add`** is a read-modify-write: no other thread can slip in between the read and the write. A `load` followed by a `store` would not be, and two threads could take the same id.
+- **`Ordering::Relaxed`** guarantees only that the operation on this one atomic is indivisible; it orders nothing else. That is enough here because nothing else is published through these values: an id only has to be unique, a counter only has to be exact.
+- **Atomics behind `&self`**: the methods take `&self`, not `&mut self`, yet change the counter. Atomics (like `Mutex`) give **interior mutability**: mutation through a shared reference, made safe by the hardware instruction. That is what lets every thread hold the same `Arc<Server>`.
+- **Wrapping**: atomic `fetch_add` wraps on overflow instead of panicking, which is why the 0 check is needed.
+
+Validate: `cargo test -p fastua --test end_to_end session_diagnostics_arrays` and `cargo test -p fastua --test subscriptions data_changes_keep_alive_ack_and_republish`
+
+### Exercise R.11
+
+**Writing a test** · ★★☆ · `aggregates.rs`
+
+The other exercises give you a function to write and tests that check it. This one is the other way round: the function exists, and you write the test. The course test run found that the `Count` (2352) and `NumberOfTransitions` (2355) aggregates of module 12 returned 0 on a String variable; the fix is in the code, and `tests::count_and_transitions_on_strings` guards it. `cargo course start R.11` empties that test: write it back.
+
+1. Make samples with a closure `st(t, v)` that returns a `Sample { value: Variant::string(v), status: status::GOOD, source_ts: t * S, server_ts: t * S }` (`S` is one second in the units of the module, already defined in `tests`).
+2. Build the samples `"on"` at 1 s, `"on"` at 2 s, `"off"` at 3 s, `"on"` at 4 s, and a bounding value `"off"` at 0 s, before the interval.
+3. Make the window: `Window { before: Some(&before), values: &values, after: None }`.
+4. Compute each aggregate on the interval [0, 10 s): `compute(agg, builtin::STRING, true, &Config::default(), 0, 10 * S, false, 0, &w)`. Read the signature of `compute` and the other tests of the module to see what each argument means; a closure `run(agg)` avoids repeating them.
+5. Check with `assert_eq!` that `Count` is `Variant::Int32(4)` and `NumberOfTransitions` `Variant::Int32(3)`: the value before the interval counts as the starting point, so off → on, on → off, off → on.
+
+Concepts used: `#[test]` functions in a `#[cfg(test)] mod tests` that sees the private items of its file through `use super::*`; `assert_eq!(left, right)`, which needs both sides to implement `PartialEq` and `Debug`; building test data with a closure; borrowing local arrays into a struct (`Window` holds references, so the arrays must outlive it).
+
+`cargo course check R.11` only proves that your test compiles and passes. A test is useful when it **fails** on wrong code, so check that too: in `compute`, change the `2352` arm to count `c.good_values()` (the numeric values only, the old bug) and run the test again; it must fail. Then undo the change.
+
+Validate: `cargo test -p fastua --lib aggregates::tests::count_and_transitions_on_strings`
 
 ## Going further
 

@@ -143,6 +143,22 @@ cargo course check 1.1
 cargo course reset 1.1   # put the original back
 ```
 
+### Concepts and exercises
+
+Each concept of this module and the exercises where you write its code.
+
+| Concept | Section | Exercises |
+|---|---|---|
+| The 25 built-in types and their encoding | §1.1 | 0.2, 0.3, 1.2, 1.4 |
+| NodeId: text form | §1.2 | 1.1 |
+| NodeId: the six binary forms | §1.2, §2.3 | 1.3 |
+| Variant: scalars, arrays, nesting depth | §1.3 | 1.4 |
+| DataValue and its mask | §1.4 | 1.5 |
+| Reader and Writer | §2.1 | 1.2 to 1.5 |
+| The hostile client rule (lengths checked against the message) | §2.2 | 1.2, 1.4 |
+| Fast paths | §2.4 | 1.6 |
+| Extension objects without copies | §2.5 | reading; practised in 8.11 (`extension_object_raw`) and 14.5 |
+
 ### Exercise 1.1
 
 **NodeId from text** · ★☆☆ · `types.rs`

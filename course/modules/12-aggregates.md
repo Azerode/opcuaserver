@@ -117,6 +117,20 @@ The item does not sample values itself: its source becomes `Source::Aggregate`. 
 
 Start an exercise with `cargo course start <id>`; it replaces the listed functions with `todo!()`.
 
+### Concepts and exercises
+
+Each concept of this module and the exercises where you write its code.
+
+| Concept | Section | Exercises |
+|---|---|---|
+| Processing intervals | §1.1, §2.1 | 12.1 |
+| Configuration and inputs | §1.2, §2.2 | 12.2, R.4 |
+| Quality of a result | §1.3, §2.6 | 12.5 |
+| Bounds, interpolation, extrapolation | §1.4, §2.4 | 12.3 |
+| Time-weighted area | §2.5 | 12.4 |
+| The families and the calculator | §1.5, §2.3 | 12.6, R.11 |
+| AggregateFilter and aggregate items | §1.6, §2.7 | 12.7 |
+
 ### Exercise 12.1
 
 **Processing intervals** · ★☆☆ · `aggregates.rs`

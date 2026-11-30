@@ -107,6 +107,22 @@ Retention: the condition while enabled and active, unacknowledged or unconfirmed
 
 Start an exercise with `cargo course start <id>`; it replaces the listed functions with `todo!()`.
 
+### Concepts and exercises
+
+Each concept of this module and the exercises where you write its code.
+
+| Concept | Section | Exercises |
+|---|---|---|
+| Conditions and their events | §1.1, §2.1 | 13.3 |
+| The table of conditions | §2.1 | R.9 |
+| Acknowledge, confirm, comment | §1.2, §2.4 | 13.3 |
+| Limit levels with hysteresis | §1.3, §2.2 | 13.1 |
+| Evaluating a value | §1.3, §2.3 | 13.2 |
+| Shelving | §1.4, §2.5 | 13.4 |
+| Suppression, out of service, silence, latch, Enable | §1.5, §2.7 | 13.6 |
+| Branches and ConditionRefresh | §1.6, §2.6 | 13.5 |
+| Dialogs and the method dispatch | §1.7, §2.8 | 13.7 |
+
 ### Exercise 13.1
 
 **Limit levels with a deadband** · ★☆☆ · `alarms.rs`

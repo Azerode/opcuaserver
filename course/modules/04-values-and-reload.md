@@ -87,6 +87,20 @@ A request in flight keeps the snapshot it loaded until it ends: there is no lock
 
 ## 3. Exercises
 
+### Concepts and exercises
+
+Each concept of this module and the exercises where you write its code.
+
+| Concept | Section | Exercises |
+|---|---|---|
+| Values as 64 bits, inline sizes | §2.1 | 4.1 |
+| A DataValue encoded once | §2.1 | 4.2 |
+| The seqlock: reader and writer | §2.2 | 4.3, 4.4 |
+| Change stamps and hooks | §2.3 | 4.4, 9.5 |
+| Extras allocated once (history, alarms) | §2.1 | 4.5 |
+| Snapshots, the Store and the per-connection cache | §2.4 | 4.6 |
+| Watching the directory | §2.5 | reading; the watcher calls `Store::reload` (4.6) |
+
 ### Exercise 4.1
 
 **Values as 64 bits** · ★☆☆ · `value.rs`

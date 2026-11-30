@@ -78,6 +78,20 @@ An [`EventItem`](../../crates/fastua/src/events.rs#L1061) has a queue of field l
 
 Start one with `cargo course start <id>`, then check with `cargo course check <id>`.
 
+### Concepts and exercises
+
+Each concept of this module and the exercises where you write its code.
+
+| Concept | Section | Exercises |
+|---|---|---|
+| Event types and fields | §1.1, §2.1 | 10.1 |
+| EventFilter: parsing | §1.2, §2.4 | 10.2 |
+| Like | §1.2 | 10.3 |
+| Three-valued evaluation | §2.5 | 10.4 |
+| The event bus | §2.2, §2.3 | 10.5 |
+| Event queues and overflow events | §1.3, §2.6 | 10.6 |
+| Call | §1.4, §2.7 | 10.7 |
+
 ### Exercise 10.1
 
 **Type hierarchy and field lookup** · ★☆☆ · `events.rs`
