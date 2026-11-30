@@ -314,7 +314,7 @@ impl<'a> Connection<'a> {
                 self.stop_spinning();
             }
             if crate::net::wait_readable(&self.stream, self.deadline - now)? {
-                if let Some(n) = crate::net::try_recv(&self.stream, &mut self.inbuf[self.in_end..])? {
+                if let Some(n) = crate::net::recv_ready(&self.stream, &mut self.inbuf[self.in_end..])? {
                     return Ok(n);
                 }
             }
