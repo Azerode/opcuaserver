@@ -39,22 +39,22 @@ All numbers come from CI (GitHub runners) and can be reproduced with `cargo run 
 
 ### Windows
 
-Since PR #28 the CI runs the same benchmark on Windows x86_64 (`windows-2022`) and Windows on ARM (`windows-11-arm`), next to the Linux jobs; each job writes its results in the run summary. One run (2026-11-30, the four jobs of the same commit, on different runner hardware):
+Since PR #28 the CI runs the same benchmark on Windows x86_64 (`windows-2022`) and Windows on ARM (`windows-11-arm`), next to the Linux jobs; each job writes its results in the run summary. One run (2026-11-30, PR #29, the four jobs of the same commit, on different runner hardware):
 
 | Measure | Linux x86_64 | Windows x86_64 | Linux aarch64 | Windows aarch64 |
 |---|---|---|---|---|
-| Read of 1 value, service layer | 38 ns | 63 ns | 59 ns | 53 ns |
-| Read of 100 values, per value | 11 ns | 20 ns | 16 ns | 17 ns |
-| Loopback round trip p50 / p99, blocking | 7.6 / 45 µs | 40 / 69 µs | 25 / 29 µs | 61 / 76 µs |
-| Loopback round trip p50 / p99, server `--busy-poll` | 8.9 / 16 µs | 33 / 51 µs | 19 / 23 µs | 42 / 53 µs |
-| Loopback round trip p50 / p99, both busy-poll | 7.7 / 11 µs | 12 / 22 µs | 8.6 / 11 µs | 29 / 39 µs |
-| Server crypto per Read, Basic256Sha256 Sign | 308 ns | 369 ns | 282 ns | 1 120 ns |
-| Server crypto per Read, Basic256Sha256 SignAndEncrypt | 448 ns | 606 ns | 422 ns | 1 259 ns |
-| Wall clock read (precise / coarse) | 23 / 3.8 ns | 35 / 6.2 ns | 32 / 8.1 ns | 30 / 1.2 ns |
+| Read of 1 value, service layer | 39 ns | 52 ns | 60 ns | 52 ns |
+| Read of 100 values, per value | 11 ns | 18 ns | 16 ns | 16 ns |
+| Loopback round trip p50 / p99, blocking | 10 / 43 µs | 47 / 70 µs | 26 / 31 µs | 60 / 71 µs |
+| Loopback round trip p50 / p99, server `--busy-poll` | 8.7 / 15 µs | 29 / 47 µs | 18 / 22 µs | 41 / 54 µs |
+| Loopback round trip p50 / p99, both busy-poll | 7.4 / 10 µs | 15 / 19 µs | 9.0 / 11 µs | 29 / 42 µs |
+| Server crypto per Read, Basic256Sha256 Sign | 309 ns | 396 ns | 282 ns | 265 ns |
+| Server crypto per Read, Basic256Sha256 SignAndEncrypt | 445 ns | 581 ns | 423 ns | 401 ns |
+| Wall clock read (precise / coarse) | 23 / 3.8 ns | 30 / 6.7 ns | 32 / 8.1 ns | 30 / 1.2 ns |
 
 - The service layer is the same code: the gaps there come from the runner hardware and the MSVC toolchain, not from Windows.
-- The network gap is Windows' loopback and wake-up path: a blocking round trip is 40 to 61 µs, and there is no `SO_BUSY_POLL`. With `--busy-poll` on both sides, x86_64 gets to 12 µs (Linux 7.7 µs).
-- Windows on ARM is 4x slower on message signing: the SHA-2 assembly (`sha2` crate, `asm` feature) does not build with MSVC, so HMAC-SHA256 uses the portable code there.
+- The network gap is Windows' loopback and wake-up path: a blocking round trip is 47 to 60 µs, and there is no `SO_BUSY_POLL`. With `--busy-poll` on both sides, x86_64 gets to 15 µs (Linux 7.4 µs).
+- Message signing uses the ARMv8 SHA-2 instructions on Windows on ARM too. The `sha2` crate's own aarch64 backend is behind its `asm` feature, whose assembly does not build with MSVC, so fastua has its own intrinsics backend for that target (`crypto.rs`, `sha256_arm`), chosen at run time. Before PR #29 the portable code ran there: 1 120 ns per Read in Sign mode instead of 265 ns.
 
 ## Comparison with open62541
 

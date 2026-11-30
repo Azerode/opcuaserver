@@ -280,9 +280,76 @@ const SHA256_IV: [u32; 8] =
 
 #[inline(always)]
 fn compress(state: &mut [u32; 8], blocks: &[[u8; 64]]) {
+    #[cfg(all(target_arch = "aarch64", target_env = "msvc"))]
+    if std::arch::is_aarch64_feature_detected!("sha2") {
+        // SAFETY: the CPU has the ARMv8 SHA-2 instructions.
+        return unsafe { sha256_arm::compress(state, blocks) };
+    }
     // SAFETY: GenericArray<u8, U64> has the layout of [u8; 64].
     let blocks = unsafe { std::slice::from_raw_parts(blocks.as_ptr().cast(), blocks.len()) };
     sha2::compress256(state, blocks);
+}
+
+/// SHA-256 compression with the ARMv8 SHA-2 instructions, for Windows on ARM:
+/// sha2's own aarch64 backend sits behind its "asm" feature, whose sha2-asm
+/// dependency does not build with MSVC. Same rounds as sha2's backend (from
+/// mbedtls), written with the stable core::arch intrinsics.
+#[cfg(all(target_arch = "aarch64", target_env = "msvc"))]
+mod sha256_arm {
+    use std::arch::aarch64::*;
+
+    const K: [u32; 64] = [
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98,
+        0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786,
+        0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8,
+        0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
+        0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819,
+        0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a,
+        0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
+        0xc67178f2,
+    ];
+
+    /// # Safety
+    /// The CPU must have the SHA-2 instructions.
+    #[target_feature(enable = "sha2")]
+    pub unsafe fn compress(state: &mut [u32; 8], blocks: &[[u8; 64]]) {
+        unsafe {
+            let mut abcd = vld1q_u32(state[0..4].as_ptr());
+            let mut efgh = vld1q_u32(state[4..8].as_ptr());
+            for block in blocks {
+                let (abcd_orig, efgh_orig) = (abcd, efgh);
+                let load = |i: usize| vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(block[i..i + 16].as_ptr())));
+                let (mut w0, mut w1, mut w2, mut w3) = (load(0), load(16), load(32), load(48));
+                // Four rounds on the message words `w` from round `t`.
+                macro_rules! rounds {
+                    ($w:expr, $t:expr) => {
+                        let wk = vaddq_u32($w, vld1q_u32(K[$t..$t + 4].as_ptr()));
+                        let prev = abcd;
+                        abcd = vsha256hq_u32(prev, efgh, wk);
+                        efgh = vsha256h2q_u32(efgh, prev, wk);
+                    };
+                }
+                rounds!(w0, 0);
+                rounds!(w1, 4);
+                rounds!(w2, 8);
+                rounds!(w3, 12);
+                for t in [16, 32, 48] {
+                    w0 = vsha256su1q_u32(vsha256su0q_u32(w0, w1), w2, w3);
+                    rounds!(w0, t);
+                    w1 = vsha256su1q_u32(vsha256su0q_u32(w1, w2), w3, w0);
+                    rounds!(w1, t + 4);
+                    w2 = vsha256su1q_u32(vsha256su0q_u32(w2, w3), w0, w1);
+                    rounds!(w2, t + 8);
+                    w3 = vsha256su1q_u32(vsha256su0q_u32(w3, w0), w1, w2);
+                    rounds!(w3, t + 12);
+                }
+                abcd = vaddq_u32(abcd, abcd_orig);
+                efgh = vaddq_u32(efgh, efgh_orig);
+            }
+            vst1q_u32(state[0..4].as_mut_ptr(), abcd);
+            vst1q_u32(state[4..8].as_mut_ptr(), efgh);
+        }
+    }
 }
 
 impl HmacSha256 {
@@ -504,6 +571,21 @@ mod tests {
             }
         }
     }
+    /// The ARMv8 SHA-2 path of Windows on ARM against sha2's portable code.
+    #[cfg(all(target_arch = "aarch64", target_env = "msvc"))]
+    #[test]
+    fn sha256_arm_matches_portable() {
+        assert!(std::arch::is_aarch64_feature_detected!("sha2"), "no SHA-2 instructions on this CPU");
+        let blocks: Vec<[u8; 64]> = (0..5u8).map(|b| std::array::from_fn(|i| (i as u8).wrapping_mul(31) ^ b)).collect();
+        for n in 0..=blocks.len() {
+            let (mut ours, mut theirs) = (SHA256_IV, SHA256_IV);
+            unsafe { sha256_arm::compress(&mut ours, &blocks[..n]) };
+            let generic = unsafe { std::slice::from_raw_parts(blocks.as_ptr().cast(), n) };
+            sha2::compress256(&mut theirs, generic);
+            assert_eq!(ours, theirs, "{n} blocks");
+        }
+    }
+
     use aws_lc_rs::encoding::AsDer;
     use aws_lc_rs::rsa::KeySize;
 
