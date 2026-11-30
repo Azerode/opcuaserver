@@ -119,7 +119,9 @@ fn translate_browse_paths() {
     let mut c = Client::connect(&addr, "opc.tcp://x").unwrap();
     c.create_session("translate").unwrap();
     let hierarchical = NodeId::ns0(ids::HIERARCHICAL_REFERENCES);
-    let paths: [(NodeId, Vec<(NodeId, u16, &str)>); 4] = [
+    // (start node, [(reference type, namespace, browse name)])
+    type Path<'a> = (NodeId, Vec<(NodeId, u16, &'a str)>);
+    let paths: [Path; 4] = [
         (
             NodeId::ns0(ids::OBJECTS_FOLDER),
             vec![
