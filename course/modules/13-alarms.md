@@ -127,7 +127,7 @@ Each concept of this module and the exercises where you write its code.
 
 **Limit levels with a deadband** · ★☆☆ · `alarms.rs`
 
-Write `Condition::level_of(cfg, f, cur)`, following §2.2. Two closures `above(limit, keep)` and `below(limit, keep)` make it short; `keep` is true when the current level is that level or a more severe one on the same side.
+Write `Condition::level_of(cfg, f, cur)`, following §2.2. It handles the three kinds of `cfg.kind`: limit alarms (the four optional limits, `Option<f64>`: a missing limit is never reached), off-normal (`Off` when `f ≠ normal`, else `Normal`) and dialog (`Off` while `f < 0`, else `Normal`). For limits, two closures `above(limit, keep)` and `below(limit, keep)` make it short; `keep` is true when the current level is that level or a more severe one on the same side: for High, `keep` is `cur` being High or HighHigh; for HighHigh, only HighHigh. The deadband is `cfg.deadband`.
 
 **Why it matters.** A limit alarm decides whether a value is High, HighHigh, Low or LowLow. Without hysteresis, a value that hovers around a limit would raise and clear the alarm many times a second, flooding operators with events. The deadband keeps a level until the value has really moved away.
 

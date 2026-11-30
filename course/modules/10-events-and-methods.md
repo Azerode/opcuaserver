@@ -166,12 +166,27 @@ Validate: `cargo test -p fastua --lib events::tests::like_patterns` and `events:
 
 Write `compare(a, b)` and `EventFilter::eval(i, ev)`, following §1.2 and §2.5. `compare` tries numbers first (`as_number`, which excludes booleans), then booleans, dates, status codes, strings (`as_str`), and finally equality. In `eval`, a missing operand value (null) makes comparisons null; `IsNull` is never null; `And`/`Or` follow SQL; `InList` is true if any listed value equals the first; `OfType` is true if the event's type is the literal type or a subtype; `BitwiseAnd`/`BitwiseOr` work on integers and return an `Int64`.
 
+**Every operator, precisely.** `arg(k)` is the value of operand `k` (`self.operand(…)`, already `None` for a missing field or an empty literal); "null" is `None`. `compare` returns `Option<Ordering>` (`Cmp` is an alias of `std::cmp::Ordering`): numbers through `as_number` (DateTime counts as a number there), then two Booleans, two DateTimes, two StatusCodes, two strings (`as_str`), and otherwise `Some(Equal)` if the values are equal, `None` if not (not comparable).
+
+| Operator | Result |
+|---|---|
+| `IsNull` | true when `arg(0)` is null, else false; never null |
+| `Not` | the negation of a Boolean; null for null or a non-Boolean |
+| `And`, `Or` | SQL rules on Booleans (anything that is not a Boolean counts as null): `And` is false if either is false, true if both true, else null; `Or` is true if either is true, false if both false, else null |
+| `Equals`, `GreaterThan`, `LessThan`, `GreaterThanOrEqual`, `LessThanOrEqual` | null if either operand is null; otherwise true when `compare` gives the matching ordering, **false** when it gives another one or `None` |
+| `Between` | null if any operand is null; true when `arg(0) ≥ arg(1)` and `arg(0) ≤ arg(2)` |
+| `InList` | null if `arg(0)` is null; true when any other operand compares `Equal` to it |
+| `Like` | null if an operand is null or not a string (`as_str`); else `like` on the two strings turned into `Vec<char>` (exercise 10.3) |
+| `OfType` | operand 0 must be a literal NodeId of namespace 0 (else null): true when the event's type is that type or a subtype (`is_subtype`), false for a NodeId of another namespace |
+| `BitwiseAnd`, `BitwiseOr` | null if an operand is null or not an integer (`as_integer`); else an `Int64` |
+| any other | null |
+
 **Why it matters.** The where clause decides which events reach the client. It uses three-valued logic: a missing field is null, and `null AND false` is false while `null AND true` is null. Getting this wrong either floods the client or hides events it asked for.
 
 **Before you start**, read:
 
 - §1.2 (operators) and §2.5;
-- `as_number`, `as_str`, the operator constants, and the parsed filter structure (10.2).
+- `as_number`, `as_integer`, `as_str`, `like`, `is_subtype`, the `op` constants, and the parsed filter structure (10.2).
 
 **Pitfalls:**
 

@@ -198,7 +198,7 @@ Validate: `cargo test -p fastua --lib address_space::tests::namespaces_are_stabl
 
 Write `AddressSpace::find(id)` and `dense_tables(nodes, namespaces)`.
 
-- `dense_tables` counts, per namespace, the numeric nodes and the largest numeric id, decides which namespaces get a table (rule of §2.3), fills each table with `u32::MAX` (absent) and then with the position of every numeric node.
+- `dense_tables(nodes, namespaces)` returns one `Box<[u32]>` per namespace (`namespaces` is their count; ignore a node whose namespace index is beyond it). It counts, per namespace, the numeric nodes (`NodeId::Numeric(ns, v)`, read from `node.id`) and the largest numeric id `max`. A namespace with at least one numeric node gets a table of `max + 1` entries when `max + 1 ≤ 4 × count + 64` (namespace 0: always) and `max + 1 < 2²⁴`; the others get an empty table. Fill each table with `u32::MAX` (absent), then write the position of every numeric node at index `v`.
 - `find` uses the table of the NodeId's namespace when it has one (a non-empty table holds **every** numeric id of its namespace, so a miss there is final), and the hash index otherwise.
 
 **Why it matters.** `find` runs for every node of every Read, Write and Browse. For the common case (numeric NodeIds in a compact range) a direct table turns a hash lookup into one array access. The rule in §2.3 keeps the table small enough that it is never a waste of memory.
@@ -212,6 +212,7 @@ Write `AddressSpace::find(id)` and `dense_tables(nodes, namespaces)`.
 
 - Falling back to the hash index after a miss in a non-empty table: the table holds every numeric id of its namespace, so the miss is final.
 - Using 0 as "absent": position 0 is a real node; use `u32::MAX`.
+- Indexing `table[v]` in `find`: a client can send any id, larger than the table; use `table.get(v)` (the test asks for `i=1000000`).
 
 Validate: `cargo test -p fastua --lib address_space::tests::dense_and_hash_lookups_agree` and `address_space::tests::namespace_zero_is_complete_and_consistent`
 

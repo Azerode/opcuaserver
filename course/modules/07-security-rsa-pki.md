@@ -146,7 +146,7 @@ SHA-1 and MD5 signatures on certificates are refused ([`verification_alg`](../..
 
 ## 3. Exercises
 
-Start one with `cargo course start <id>`, read the hints in the blanked code, then check with `cargo course check <id>`.
+Start one with `cargo course start <id>`, read the statement below and the code around the blanked functions, then check with `cargo course check <id>`.
 
 ### Concepts and exercises
 
@@ -210,8 +210,10 @@ Validate: `cargo test -p fastua --lib crypto::tests::symmetric_roundtrip_and_dir
 
 Write `HmacSha256::new(key)` and `HmacSha256::mac(parts)`, following §2.3. With the helper `compress(state, blocks)` and `SHA256_IV`:
 
-- `new`: a key longer than 64 bytes is replaced by its SHA-256; pad it to 64 bytes with zeros; compress `k ⊕ 0x36` into `inner` and `k ⊕ 0x5c` into `outer`.
-- `mac`: stream the parts through a 64-byte buffer, compressing every full block (compress full blocks of a part directly, without copying them); then the SHA-256 padding (`0x80`, zeros, the 64-bit big-endian **bit** length, counting the 64 bytes of the key block), which needs one more block when fewer than 9 bytes are left; then the outer hash of the 32-byte inner digest, in one block.
+- `new`: a key longer than 64 bytes is replaced by its SHA-256 (`aws_lc_rs::digest::digest(&digest::SHA256, key)`, 32 bytes); pad the key to 64 bytes with zeros; starting from `SHA256_IV`, compress the block `k ⊕ 0x36` into `inner` and `k ⊕ 0x5c` into `outer`. `compress(state, blocks)` takes a slice of 64-byte arrays, `&[[u8; 64]]`.
+- `mac`: start from `inner` and stream the parts through a 64-byte buffer, compressing every full block. Compress the full blocks of a part directly, without copying them into the buffer: view `full` bytes of the part as `full / 64` arrays of 64 bytes (`slice::as_chunks::<64>()` on recent Rust, or a `from_raw_parts` cast with a `SAFETY:` comment, which is what the reference does).
+- Then the SHA-256 padding: the byte `0x80` after the data, zeros, and in the last 8 bytes of the block the **bit** length as a big-endian `u64`, counting the 64 bytes of the key block already hashed. If more than 55 bytes are buffered (no room for `0x80` and the 8 length bytes), compress the padded block and put the length in a fresh zero block.
+- The inner digest is the 8 state words written big-endian (32 bytes). The outer hash starts from `outer` and compresses one block: the 32 digest bytes, `0x80`, zeros, and the bit length `(64 + 32) × 8 = 768` in the last 8 bytes. The MAC is the resulting 8 words, big-endian.
 
 The test compares with RFC 4231 vectors and with aws-lc-rs for every length up to 300 and many split points.
 
