@@ -1,6 +1,6 @@
 # fastua — ultra-fast OPC UA server
 
-fastua is an OPC UA server written from scratch in Rust, designed for the lowest possible latency and a minimal footprint. Its address space is described by a directory of JSON files, hot-reloaded on every change. It runs natively on Linux **x86_64** and **aarch64**, and on **Windows x86_64**, where it can run as a Windows service.
+fastua is an OPC UA server written from scratch in Rust, designed for the lowest possible latency and a minimal footprint. Its address space is described by a directory of JSON files, hot-reloaded on every change. It runs natively on Linux **x86_64** and **aarch64**, and on **Windows x86_64** and **ARM64**, where it can run as a Windows service.
 
 - **Fast**: a Read costs 34 ns in the service layer; a loopback round trip takes 8.5 µs with `--busy-poll`; 1.5 to 3 times lower latency than the open62541 server on the same machine.
 - **Complete**: complete namespace 0 of the 1.05 specification, every subscription service, events, history, 37 aggregates, alarms and conditions, RSA and ECC policies, HTTPS and JSON.
@@ -21,7 +21,7 @@ Or with Docker:
 docker compose up -d --build      # opc.tcp://localhost:4840
 ```
 
-Or as a Windows service (elevated prompt, in the folder of `fastua.exe`, built with `cargo build --release` or downloaded from the CI artifact `fastua-windows-x86_64`):
+Or as a Windows service (elevated prompt, in the folder of `fastua.exe`, built with `cargo build --release` or downloaded from the CI artifacts `fastua-windows-x86_64` / `fastua-windows-aarch64`):
 
 ```powershell
 .\fastua.exe service install --listen 0.0.0.0:4840
@@ -88,7 +88,7 @@ cargo clippy --all-targets -- -D warnings
 cargo run --release --example bench          # performance measurements
 ```
 
-The interoperability suites (OPC Foundation .NET stack, node-opcua, open62541, asyncua) and the comparison with open62541 run in CI on x86_64 and aarch64; a Windows job runs the test suite and installs, starts and stops the service ([`.github/workflows/rust.yml`](.github/workflows/rust.yml)). To run them locally: [Conformance and tests](docs/conformance.md#tests-and-ci).
+The interoperability suites (OPC Foundation .NET stack, node-opcua, open62541, asyncua) and the comparison with open62541 run in CI on x86_64 and aarch64; Windows jobs (x86_64 and ARM64) run the test suite and the benchmark and install, start and stop the service ([`.github/workflows/rust.yml`](.github/workflows/rust.yml)). To run them locally: [Conformance and tests](docs/conformance.md#tests-and-ci).
 
 ## License
 MIT License
