@@ -98,6 +98,19 @@ Each concept of this module and the exercises where you write its code.
 
 Write `unix::recv_flags(stream, buf, flags)` and `unix::wait_readable(stream, timeout_ns)`, following §2.1. Use `libc::recv` and `libc::ppoll` on `stream.as_raw_fd()`, and `io::Error::last_os_error()` for errors; retry on `Interrupted`.
 
+**Why it matters.** fastua answers a request in a few microseconds, so the cost of waiting for the next one matters. A non-blocking `recv` lets a connection poll briefly instead of sleeping, and `ppoll` lets it sleep exactly until its next timer, in nanoseconds rather than poll's milliseconds.
+
+**Before you start**, read:
+
+- §2.1 (socket helpers);
+- the man pages of `recv(2)` (`MSG_DONTWAIT`, `EWOULDBLOCK`, `EINTR`) and `ppoll(2)`, and `libc::timespec`.
+
+**Pitfalls:**
+
+- Treating `EWOULDBLOCK` as an error: it means "no data yet" (`Ok(None)`).
+- Not retrying on `EINTR`: a signal would then look like a failure.
+- Passing a negative or overflowing timespec: split nanoseconds into seconds and the remainder.
+
 Validate: `cargo test -p fastua --test end_to_end pipelined_requests_and_busy_poll` and `cargo test -p fastua --test subscriptions data_changes_keep_alive_ack_and_republish`
 
 ### Exercise 15.2
@@ -105,6 +118,19 @@ Validate: `cargo test -p fastua --test end_to_end pipelined_requests_and_busy_po
 **Spin permits** · ★★☆ · `server.rs`, `channel.rs`
 
 Write `Server::acquire_spin()`, `Server::spin_oversubscribed()`, `Connection::may_spin()` and `Connection::stop_spinning()`, following §2.3. `spin_limit` and `spinners` are `AtomicUsize`; a connection with a zero spin time never asks for a permit.
+
+**Why it matters.** Busy polling (spinning on a socket instead of sleeping) cuts latency, but each spinning connection uses a whole core. Permits cap how many connections spin at once, so a server with many clients does not burn all its cores waiting.
+
+**Before you start**, read:
+
+- §2.3 (spin permits);
+- the `Server` fields `spin_limit`, `spinners`, and the connection fields `spin` and its permit flag.
+
+**Pitfalls:**
+
+- Incrementing `spinners` with a plain `fetch_add` then checking: two connections could both exceed the limit; use a compare-and-swap loop.
+- Asking for a permit when the spin time is zero.
+- Releasing a permit you do not hold.
 
 Validate: `cargo test -p fastua --test end_to_end pipelined_requests_and_busy_poll`
 
@@ -114,6 +140,19 @@ Validate: `cargo test -p fastua --test end_to_end pipelined_requests_and_busy_po
 
 Write `Connection::recv_plain()`, `Connection::recv_with_timers()` and `Connection::recompute_deadline()`, following §2.2. Times are `mono_ns()` nanoseconds; `self.spin` is a `Duration`. In `recv_with_timers`, set the timer slack once per connection (`slack_set`); after running the timers, fall back to `recv_plain` if no session is driven here any more. Release the permit before blocking, so that another connection can spin.
 
+**Why it matters.** A connection thread both receives requests and runs its sessions' subscription timers. The receive loop must wake up for whichever comes first, data or the next deadline, spinning briefly when allowed and sleeping precisely otherwise.
+
+**Before you start**, read:
+
+- §2.2 (the receive loops) and your 15.1 and 15.2 functions;
+- `mono_ns`, `run_timers`, `timers_dirty`, `set_timer_slack`.
+
+**Pitfalls:**
+
+- Spinning past the next deadline: the timers would run late.
+- Blocking while holding the spin permit: another connection could have used it.
+- Recomputing the deadline on every loop: only when `timers_dirty`.
+
 Validate: `cargo test -p fastua --test end_to_end pipelined_requests_and_busy_poll` and `cargo test -p fastua --test subscriptions data_changes_keep_alive_ack_and_republish`
 
 ### Exercise 15.4
@@ -122,6 +161,18 @@ Validate: `cargo test -p fastua --test end_to_end pipelined_requests_and_busy_po
 
 Write `inc`, `dec`, `is_security_error`, `Diagnostics::summary`, `Diagnostics::rejected`, `Diagnostics::register` and `Diagnostics::live`, following §2.4. `dec` is a compare-and-swap loop that stops at zero. The security codes are the BadCertificate range `0x8012…0x801C`, BadUserAccessDenied, BadIdentityTokenInvalid / Rejected, BadSecureChannelIdInvalid, BadNonceInvalid (`0x8024`), BadSecurityPolicyRejected (`0x8055`), BadUserSignatureInvalid (`0x8057`) and BadApplicationSignatureInvalid (`0x8058`). The summary is an ExtensionObject with encoding `SUMMARY_ENCODING` and the twelve values (`self.get(i)`) as little-endian `u32`. `register` also drops sessions that are gone or closed.
 
+**Why it matters.** ServerDiagnosticsSummary tells operators how the server is doing: sessions, subscriptions, rejected requests, security rejections. The counters must never go below zero, and must be readable by clients as one standard structure.
+
+**Before you start**, read:
+
+- §1.2 and §2.4 (diagnostics counters);
+- the `Diagnostics` struct (R.10 used its session counters), `SUMMARY_ENCODING`.
+
+**Pitfalls:**
+
+- `fetch_sub` on a counter already at zero: it wraps to 4 billion; use a CAS loop that stops at 0.
+- Counting a security rejection only in the security counter: it is also a rejected request.
+
 Validate: `cargo test -p fastua --lib diagnostics::tests::summary_layout` and `cargo test -p fastua --test end_to_end server_diagnostics_summary` and `session_diagnostics_arrays`
 
 ### Exercise 15.5
@@ -129,6 +180,18 @@ Validate: `cargo test -p fastua --lib diagnostics::tests::summary_layout` and `c
 **A rotating log file** · ★☆☆ · `logging.rs`
 
 Write `to_file(path)` and `line(args)`, following §2.5. The timestamp is `[seconds.milliseconds]` since the Unix epoch. Rotate only when the file is not empty (a single line longer than the limit must still be written). If the rename or the reopen fails, keep writing to the current file.
+
+**Why it matters.** A service runs for months. Its log must not fill the disk, and a log problem must never stop the server: rotation keeps at most two files, and every failure falls back to keeping the current file.
+
+**Before you start**, read:
+
+- §2.5 (logging);
+- `OpenOptions::append`, `fs::rename`, `SystemTime::UNIX_EPOCH`.
+
+**Pitfalls:**
+
+- Rotating an empty file because one line is larger than the limit: that line could never be written.
+- Panicking when the rename fails (a full disk, a locked file on Windows): keep writing to the current file.
 
 Validate: `cargo test -p fastua --lib logging::tests::rotates_the_file`
 

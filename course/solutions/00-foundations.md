@@ -6,16 +6,16 @@
 
 **Good, Uncertain or Bad: the StatusCode severity** · [`is_good`](../../crates/fastua/src/types.rs#L649)
 
+**Approach, step by step:**
+
+1. Keep only the two severity bits with the mask `0xC000_0000`.
+2. Compare the result with 0: the severity is Good exactly when both bits are 0.
+
 ```rust
 pub fn is_good(code: u32) -> bool {
     code & 0xC000_0000 == 0
 }
 ```
-
-**Approach, step by step:**
-
-1. Keep only the two severity bits with the mask `0xC000_0000`.
-2. Compare the result with 0: the severity is Good exactly when both bits are 0.
 
 How it works:
 
@@ -31,6 +31,12 @@ How it works:
 ## Solution 0.2
 
 **Reading bytes without trusting them** · [`Reader::take`](../../crates/fastua/src/codec.rs#L100), [`Reader::u8`](../../crates/fastua/src/codec.rs#L119), [`Reader::bool`](../../crates/fastua/src/codec.rs#L134)
+
+**Approach, step by step:**
+
+1. `take(n)`: if `n > self.remaining()`, return `Err(DecodeError)`; otherwise slice `self.buf[self.pos..self.pos + n]` (safe now), advance `pos` by `n`, return the slice.
+2. `u8()`: `take(1)?` and return its only byte.
+3. `bool()`: `self.u8()? != 0`.
 
 ```rust
 pub fn take(&mut self, n: usize) -> DResult<&'a [u8]> {
@@ -56,12 +62,6 @@ pub fn bool(&mut self) -> DResult<bool> {
 }
 ```
 
-**Approach, step by step:**
-
-1. `take(n)`: if `n > self.remaining()`, return `Err(DecodeError)`; otherwise slice `self.buf[self.pos..self.pos + n]` (safe now), advance `pos` by `n`, return the slice.
-2. `u8()`: `take(1)?` and return its only byte.
-3. `bool()`: `self.u8()? != 0`.
-
 How it works:
 
 - **Check before slicing, without overflow.** The test is `n > self.remaining()`, not `self.pos + n > self.buf.len()`. The second form overflows when a hostile length makes `n` close to `usize::MAX` (a panic in debug builds, a wrap-around in release that lets the check pass and the slice panic). `remaining()` is `buf.len() - pos`, which cannot underflow because `pos` never passes the end. After the check, `self.pos + n <= buf.len()`, so the slice cannot panic either.
@@ -78,6 +78,12 @@ How it works:
 ## Solution 0.3
 
 **Writing bytes, strings and null** · [`Writer::u8`](../../crates/fastua/src/codec.rs#L467), [`Writer::bool`](../../crates/fastua/src/codec.rs#L475), [`Writer::bytes`](../../crates/fastua/src/codec.rs#L513), [`Writer::string`](../../crates/fastua/src/codec.rs#L529)
+
+**Approach, step by step:**
+
+1. `u8`: push the byte. `bool`: `self.u8(v as u8)` (true gives 1).
+2. `bytes(None)`: `self.i32(-1)`. `bytes(Some(b))`: `self.i32(b.len() as i32)` then `self.raw(b)`.
+3. `string(s)`: a non-null String is the same as the ByteString of its UTF-8 bytes: `self.bytes(Some(s.as_bytes()))`.
 
 ```rust
 pub fn u8(&mut self, v: u8) {
@@ -103,12 +109,6 @@ pub fn string(&mut self, s: &str) {
 }
 ```
 
-**Approach, step by step:**
-
-1. `u8`: push the byte. `bool`: `self.u8(v as u8)` (true gives 1).
-2. `bytes(None)`: `self.i32(-1)`. `bytes(Some(b))`: `self.i32(b.len() as i32)` then `self.raw(b)`.
-3. `string(s)`: a non-null String is the same as the ByteString of its UTF-8 bytes: `self.bytes(Some(s.as_bytes()))`.
-
 How it works:
 
 - **`bool as u8`** is `0` or `1` by definition in Rust, which is what the specification asks an encoder to write.
@@ -124,6 +124,13 @@ How it works:
 ## Solution 0.4
 
 **A GUID, from text to wire and back** · [`parse_guid`](../../crates/fastua/src/types.rs#L136), [`format_guid`](../../crates/fastua/src/types.rs#L154)
+
+**Approach, step by step:**
+
+1. Remove the dashes and check the two lengths.
+2. Turn each pair of hex digits into a byte, in text order (`raw`).
+3. Copy `raw` to `out`, then overwrite bytes 0-3, 4-5 and 6-7 with their reversed versions.
+4. For `format_guid`, write one `{:02x}` per byte, reading the bytes in the order that undoes the reversal, with dashes after the 4th, 6th, 8th and 10th byte.
 
 ```rust
 pub fn parse_guid(text: &str) -> Option<[u8; 16]> {
@@ -152,13 +159,6 @@ pub fn format_guid(g: &[u8; 16]) -> String {
 }
 ```
 
-**Approach, step by step:**
-
-1. Remove the dashes and check the two lengths.
-2. Turn each pair of hex digits into a byte, in text order (`raw`).
-3. Copy `raw` to `out`, then overwrite bytes 0-3, 4-5 and 6-7 with their reversed versions.
-4. For `format_guid`, write one `{:02x}` per byte, reading the bytes in the order that undoes the reversal, with dashes after the 4th, 6th, 8th and 10th byte.
-
 How it works:
 
 - **Two length checks.** After removing the dashes there must be 32 hex digits, and the whole text must be 36 characters, so exactly four characters were dashes. The function does not check where the dashes are: `09087e758-e5e-…` with the second dash moved would pass. The textual GUIDs come from the configuration and from JSON clients, and a misplaced dash still names one unambiguous value, so the leniency costs nothing. The "Going further" questions look at it.
@@ -174,6 +174,11 @@ How it works:
 ## Solution 0.5
 
 **Base64 by hand** · [`decode_base64`](../../crates/fastua/src/types.rs#L161), [`encode_base64`](../../crates/fastua/src/json.rs#L1068)
+
+**Approach, step by step:**
+
+1. Decoding: map each character to 6 bits (a small `match` on ranges); drop `=`; for each group of up to 4 characters, put each 6-bit value at shift 18, 12, 6, 0 of a `u32`; then take out 1, 2 or 3 bytes at shifts 16, 8, 0 depending on the group length.
+2. Encoding: for each group of up to 3 bytes, put them at shifts 16, 8, 0 (missing bytes as 0); emit `len + 1` characters from shifts 18, 12, 6, 0 and complete with `=` up to 4.
 
 ```rust
 pub fn decode_base64(text: &str) -> Option<Vec<u8>> {
@@ -225,11 +230,6 @@ pub fn encode_base64(b: &[u8]) -> String {
     out
 }
 ```
-
-**Approach, step by step:**
-
-1. Decoding: map each character to 6 bits (a small `match` on ranges); drop `=`; for each group of up to 4 characters, put each 6-bit value at shift 18, 12, 6, 0 of a `u32`; then take out 1, 2 or 3 bytes at shifts 16, 8, 0 depending on the group length.
-2. Encoding: for each group of up to 3 bytes, put them at shifts 16, 8, 0 (missing bytes as 0); emit `len + 1` characters from shifts 18, 12, 6, 0 and complete with `=` up to 4.
 
 How it works:
 

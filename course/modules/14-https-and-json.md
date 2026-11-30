@@ -121,6 +121,19 @@ Each concept of this module and the exercises where you write its code.
 
 Write `read_head(r, line)`, following §2.1. Read lines into the reused `line` buffer. End of stream before the first line is a clean close (`Ok(None)`), after it an `UnexpectedEof`. More than `MAX_HEAD` bytes is `InvalidData`. Skip empty lines before the request line; HTTP/1.0 means close. Headers are case-insensitive: Content-Length (an invalid number is an error), Transfer-Encoding chunked, Connection close, and a Content-Type containing `json`. An empty line ends the head.
 
+**Why it matters.** Over HTTPS, OPC UA requests arrive as HTTP POSTs. fastua parses the small part of HTTP it needs itself; the head parser must be strict about sizes and lenient about case, because it faces the whole internet when the HTTPS endpoint is exposed.
+
+**Before you start**, read:
+
+- §1.1 and §2.1 (the HTTPS connection loop);
+- `BufRead::read_until` (or `read_line`) and the `Head` struct returned.
+
+**Pitfalls:**
+
+- Allocating a new `String` per line: reuse `line`.
+- Comparing header names case-sensitively: `content-length` and `Content-Length` are the same header.
+- Counting only the current line against `MAX_HEAD`: the limit is for the whole head.
+
 Validate: `cargo test -p fastua --test https services_over_https` and `json_encoding`
 
 ### Exercise 14.2
@@ -128,6 +141,18 @@ Validate: `cargo test -p fastua --test https services_over_https` and `json_enco
 **Virtual channels and request ids** · ★☆☆ · `https.rs`
 
 Write `Shared::channel_for(server, cert)` and `Shared::next_request_id()`, following §2.2. The map is bounded: clear it once it holds 4096 certificates. Request ids skip 0.
+
+**Why it matters.** HTTPS has no secure channel, but OPC UA sessions are tied to one. Virtual channel ids recreate that binding: all connections of one client certificate share an id, so a session can move between them, but not to a connection with another identity.
+
+**Before you start**, read:
+
+- §2.2 (virtual secure channels);
+- the `Shared` struct (its map and counter) and `Server::next_channel_id` (R.10).
+
+**Pitfalls:**
+
+- Using a different channel id for each connection of the same certificate: a session could then not be used on the next connection.
+- Returning request id 0: it is reserved.
 
 Validate: `cargo test -p fastua --test https session_over_several_connections` and `client_certificates`
 
@@ -137,6 +162,19 @@ Validate: `cargo test -p fastua --test https session_over_several_connections` a
 
 Write `wait_publish(server, channel_id, request_id, session, conn, space, tx)`, following §2.3. On every pass, refresh the address space (`server.store.cached(space)`), check the session (`closed`, `channel_id`), and under the session's `subs` lock: `tick`, `request_position(request_id, channel_id)` (`None` means dropped), and at position 0 `write_next(limits, now, channel_id, conn.max_response, writer, true)` into `tx` after its header room (`MSG_HEADER_LEN`); keep a copy with `keep_sent`. Release the lock before sleeping until the next deadline (at least 200 µs later when behind, at most a second).
 
+**Why it matters.** A Publish over HTTP must be answered in the same HTTP response, so the connection's thread waits for its subscription data itself. The loop must run the timers, respect the order of queued Publish requests, and never hold the session lock while sleeping.
+
+**Before you start**, read:
+
+- §2.3 (Publish over HTTP);
+- `SessionSubs::tick`, `request_position`, `write_next` (9.7), `keep_sent`, and `MSG_HEADER_LEN`.
+
+**Pitfalls:**
+
+- Sleeping while holding the `subs` lock: other connections of the session would block.
+- Busy-looping when behind another request: sleep until shortly after the next deadline.
+- Missing the session-closed and channel-moved checks: answer `BadSessionClosed`.
+
 Validate: `cargo test -p fastua --test https services_over_https` and `session_over_several_connections`
 
 ### Exercise 14.4
@@ -144,6 +182,18 @@ Validate: `cargo test -p fastua --test https services_over_https` and `session_o
 **Built-in types and value ranks** · ★☆☆ · `json.rs`
 
 Write `Types::builtin(id)`, `Transcoder::write_value(v, data_type, rank, w, depth)` and `Transcoder::write_scalar(v, data_type, w, depth)`, following §2.4 and §2.5. Bound the supertype walk (32 steps); an unknown type is a structure. In `write_value`, a negative rank is a scalar; otherwise null is a null array and anything but a JSON array an error. Treat a JSON `null` scalar like an absent one.
+
+**Why it matters.** The JSON encoding is driven by types: the same JSON number means an Int32 or a Double depending on the field's DataType. The type table and `write_value` decide, for each JSON value, which binary encoding to produce.
+
+**Before you start**, read:
+
+- §2.4 (the type table) and §2.5;
+- the `Types` struct and the built-in type ids.
+
+**Pitfalls:**
+
+- An unbounded supertype walk: a malformed type table could loop; stop after 32 steps.
+- Treating `null` as an error for a scalar: it is the same as absent (the default value).
 
 Validate: `cargo test -p fastua --lib json::tests::types_table` and `json::tests::builtins_round_trip`
 
@@ -154,6 +204,19 @@ Validate: `cargo test -p fastua --lib json::tests::types_table` and `json::tests
 Write `Transcoder::write_structure(t, v, w, depth)` and `Transcoder::read_structure(t, r, depth)`, following §1.2, §2.5 and §2.6. Absent or null is an empty object; another JSON type is an error. For optional fields, use the given `EncodingMask` if there is one, else set the bit of each optional field present (bits count optional fields only). For a union, use the given `SwitchField`, else the first field present (none: 0). On the binary side, write `EncodingMask` and `SwitchField` into the JSON and leave out fields whose value is the default.
 
 **How to proceed:** handle the plain structure first (every field in order, through `write_value` and `read_value`), then the union, then optional fields. A worked example: a structure with fields `A` (mandatory), `B` (optional) and `C` (optional), given as `{"A": 1, "C": 3}`, is written as mask `0b10` (bit 0 is `B`, bit 1 is `C`: bits count optional fields only), then `A`, then `C`. Read back, it gives `{"EncodingMask": 2, "A": 1, "C": 3}`. Run `json::tests::structures_round_trip` first, then `builtins_round_trip`.
+
+**Why it matters.** Most user-defined types are structures, some with optional fields or unions. In binary, an EncodingMask or SwitchField says which fields are present; in JSON, fields are simply present or not. Transcoding must compute the mask on the way in and produce clean JSON on the way out.
+
+**Before you start**, read:
+
+- §1.2, §2.5 and §2.6, and the worked example in How to proceed;
+- the type table's structure definition (fields, optional flags, union flag).
+
+**Pitfalls:**
+
+- Counting all fields in the mask: bits count optional fields only.
+- Writing a field that is absent but optional: the mask says it is not there, so its bytes must not be.
+- Writing default values into the JSON on the way back: leave them out.
 
 Validate: `cargo test -p fastua --lib json::tests::structures_round_trip` and `json::tests::builtins_round_trip`
 
@@ -183,6 +246,14 @@ A missing object, or `UaType` 0, is the empty Variant (encoding byte 0). A DataV
 
 Run `json::tests::builtins_round_trip` first (a Variant of every built-in type through JSON → binary → JSON); `--test https json_encoding` then sends real requests over HTTPS.
 
+**Why it matters.** Variant and DataValue are the containers of every value in OPC UA. In JSON they are flat objects; in binary they start with mask bytes. This is where the two representations of a value meet, and where a hostile JSON array or nesting must be refused before allocating.
+
+**Pitfalls:**
+
+- Writing the DataValue fields in mask-bit order: source picoseconds come right after the source timestamp.
+- Allocating an array from a binary count without checking it against the remaining bytes.
+- Nesting a DataValue's members under a `Value` object: they are flat.
+
 Validate: `cargo test -p fastua --lib json::tests::builtins_round_trip` and `cargo test -p fastua --test https json_encoding`
 
 ### Exercise 14.7
@@ -191,6 +262,19 @@ Validate: `cargo test -p fastua --lib json::tests::builtins_round_trip` and `car
 
 Write `int(v)`, `float(v)`, `float_value(f)`, `enum_value(t, v)`, `parse_date_time(s)` and `format_date_time(ticks)`, following §1.2. `int` returns an `i128` so that every integer type can check its own range; it accepts numbers (integral floats too), numeric strings and booleans. `float_value` returns `None` for +0.0 only (−0.0 is not the default). An enumeration is a number, `"Name_N"`, a numeric string or a name. Dates use RFC 3339 with the `time` crate; ticks are 100 ns since 1601 (`UNIX_EPOCH_TICKS`), clamped to the `i64` range on input, and a date beyond year 9999 is written as `9999-12-31T23:59:59Z`.
 
+**Why it matters.** JSON has one number type and no date type. These helpers carry the rules that make JSON values exact OPC UA values: range checks per integer type, the distinction between +0.0 and −0.0, enumerations by name or number, and dates as ticks since 1601.
+
+**Before you start**, read:
+
+- §1.2 (JSON encoding rules);
+- the `time` crate's RFC 3339 parsing and formatting, and `UNIX_EPOCH_TICKS`.
+
+**Pitfalls:**
+
+- Accepting 1.5 as an integer: only integral floats are integers.
+- Treating −0.0 as default: only +0.0 is omitted (`to_bits() == 0`).
+- Overflowing on far-future dates: clamp ticks to `i64`, and write dates past 9999 as `9999-12-31T23:59:59Z`.
+
 Validate: `cargo test -p fastua --lib json::tests`
 
 ### Exercise 14.8
@@ -198,6 +282,19 @@ Validate: `cargo test -p fastua --lib json::tests`
 **NodeIds with namespace URIs** · ★★☆ · `json.rs`
 
 Write `Transcoder::node_id(s)`, `Transcoder::node_id_string(id)`, `Transcoder::expanded_node_id(s)` and `Transcoder::qualified_name(s)`, following §2.7. Use `NodeId::parse`, `with_namespace`, `identifier`, `percent_encode` and `percent_decode`. A namespace index outside the array is written as `ns=N;`.
+
+**Why it matters.** Namespace indexes are local to one server; URIs are global. JSON clients usually prefer `nsu=` forms, so the transcoder converts between URIs and indexes in both directions, with percent-encoding so that a URI containing `;` cannot be confused with the separator.
+
+**Before you start**, read:
+
+- §2.7 (NodeIds and namespaces);
+- `NodeId::parse` (1.1), `with_namespace` (R.2), `identifier`, `percent_encode` and `percent_decode`.
+
+**Pitfalls:**
+
+- Writing `nsu=` for namespace 0: namespace 0 has no prefix.
+- Failing on an index outside the array: write `ns=N;`.
+- Forgetting to decode `%3B` in a URI before looking it up.
 
 Validate: `cargo test -p fastua --lib json::tests::builtins_round_trip` and `cargo test -p fastua --test https json_encoding`
 

@@ -129,6 +129,19 @@ Each concept of this module and the exercises where you write its code.
 
 Write `Condition::level_of(cfg, f, cur)`, following §2.2. Two closures `above(limit, keep)` and `below(limit, keep)` make it short; `keep` is true when the current level is that level or a more severe one on the same side.
 
+**Why it matters.** A limit alarm decides whether a value is High, HighHigh, Low or LowLow. Without hysteresis, a value that hovers around a limit would raise and clear the alarm many times a second, flooding operators with events. The deadband keeps a level until the value has really moved away.
+
+**Before you start**, read:
+
+- §1.3 (limit alarms) and §2.2 (levels with hysteresis);
+- the `Level` enum and the limit fields of `AlarmConfig`.
+
+**Pitfalls:**
+
+- Applying the deadband on the way in: a limit is reached at `f ≥ limit`; the deadband only applies to leaving a level.
+- Checking High before HighHigh: check from the most severe.
+- Keeping High while the current level is LowLow: `keep` only holds for the same side.
+
 Validate: `cargo test -p fastua --lib alarms::tests::levels_with_deadband`
 
 ### Exercise 13.2
@@ -143,6 +156,14 @@ Write `Condition::evaluate(value, code, source_ts)`, following §2.3. Take the c
 
 Hint: compute the "rank" of a level (Normal 0, High / Low / Off 1, HighHigh / LowLow 2) with a small closure; the rule for a new occurrence is then one line.
 
+**Why it matters.** `evaluate` runs on every write of an alarmed variable: it is the alarm engine. Each step of §2.3 is a rule of Part 9 (bad quality keeps the level, a new occurrence resets acknowledgement, an unacknowledged occurrence survives as a branch), and the tests check each of them.
+
+**Pitfalls:**
+
+- Taking the state lock before reading the configuration: `self.config()` takes the configuration's own lock briefly and returns a copy; taking it first means the state lock is never held while waiting for another lock.
+- Emitting an event when nothing changed: step 3 returns early.
+- Treating High → HighHigh as the same occurrence: a more severe rank is a new occurrence.
+
 Validate: `cargo test -p fastua --lib alarms::tests` and `cargo test -p fastua --test alarms`
 
 ### Exercise 13.3
@@ -150,6 +171,19 @@ Validate: `cargo test -p fastua --lib alarms::tests` and `cargo test -p fastua -
 **Acknowledge, confirm, comment** · ★★☆ · `alarms.rs`
 
 Write `Condition::on_event(event_id, user, f)`, `Condition::acknowledge`, `Condition::confirm` and `Condition::add_comment`, following §1.2 and §2.4. A disabled condition refuses everything. For a branch, set `last_severity` and build the event with `self.event(&mut b.st, &cfg, false, Some(&b.id))`; remove the branch when `retain_branch()` is false, and emit after the removal. Acknowledge and Confirm store a non-empty comment with the same timestamp as the state change.
+
+**Why it matters.** Acknowledge and Confirm are the operator's answer to an alarm, and the audit trail of who did what. The EventId names exactly which occurrence the operator saw: acknowledging a newer occurrence by mistake must fail.
+
+**Before you start**, read:
+
+- §1.2 (acknowledge and confirm) and §2.4;
+- `Condition::event`, `State::retain_branch`, the `branches` of the state.
+
+**Pitfalls:**
+
+- Accepting an EventId of an older occurrence: it must match the current one or a branch.
+- Emitting the branch's event before removing it: the statement says emit after the removal.
+- Acknowledging twice without an error: an already acknowledged occurrence is refused.
 
 Validate: `cargo test -p fastua --lib alarms::tests::acknowledge_flow`, `alarms::tests::branches` and `cargo test -p fastua --test alarms limit_alarm_acknowledge_and_refresh`
 
@@ -159,6 +193,19 @@ Validate: `cargo test -p fastua --lib alarms::tests::acknowledge_flow`, `alarms:
 
 Write `Condition::shelve(req, comment, user)` and `Condition::tick(now)`, following §1.4 and §2.5. A timed shelve needs a positive finite duration, at most `max_time_shelved_ms` when configured; its end is `now + ms × 10 000` (saturating). The messages are `"{source}Alarm unshelved"`, `"{source}Alarm shelved until it returns to normal"`, `"{source}Alarm shelved"` and, on expiry, `"{source}Alarm shelving time expired"`.
 
+**Why it matters.** Shelving lets an operator silence a nuisance alarm temporarily (for an hour, or until it returns to normal) without disabling it. The server must enforce the maximum shelving time and unshelve automatically when the time runs out.
+
+**Before you start**, read:
+
+- §1.4 (shelving) and §2.5;
+- the `ShelveRequest` enum and `State::set_shelving`.
+
+**Pitfalls:**
+
+- Accepting a NaN, infinite or negative duration.
+- Overflowing the end time: use saturating arithmetic.
+- Forgetting to emit an event on expiry in `tick`.
+
 Validate: `cargo test -p fastua --lib alarms::tests::shelving` and `cargo test -p fastua --test alarms shelving_and_branches`
 
 ### Exercise 13.5
@@ -167,6 +214,19 @@ Validate: `cargo test -p fastua --lib alarms::tests::shelving` and `cargo test -
 
 Write `State::retain`, `State::retain_branch`, `Condition::branch(st, cfg)`, `Condition::refresh_events(target, out)` and `Alarms::refresh(bus, target)`, following §1.6 and §2.6. In `branch`, take the branch list out of the state before cloning it (`std::mem::take`) so that branches do not contain branches. In `Alarms::refresh`, collect the conditions before calling them, so the map's lock is not held while each condition takes its own.
 
+**Why it matters.** When an alarm clears before the operator acknowledged it, the unacknowledged occurrence must not disappear: it becomes a branch, still visible and acknowledgeable. ConditionRefresh replays the current state of all conditions to a client that just subscribed.
+
+**Before you start**, read:
+
+- §1.6 (branches) and §2.6;
+- the `State` struct, the branch list, `RefreshStart`/`RefreshEnd` event types, and the bus `target`.
+
+**Pitfalls:**
+
+- Cloning the branch list into the branch: take it out first (`mem::take`) and put it back.
+- Holding the alarms map lock while each condition builds its events.
+- Sending refresh events to every subscriber: they are targeted to the requesting subscription.
+
 Validate: `cargo test -p fastua --lib alarms::tests::branches`, `alarms::tests::acknowledge_flow` and `cargo test -p fastua --test alarms limit_alarm_acknowledge_and_refresh` and `shelving_and_branches`
 
 ### Exercise 13.6
@@ -174,6 +234,18 @@ Validate: `cargo test -p fastua --lib alarms::tests::branches`, `alarms::tests::
 **State flags and Enable** · ★☆☆ · `alarms.rs`
 
 Write `State::suppressed_or_shelved`, `Condition::set_state(method, comment, user)` and `Condition::enable(on, user)`, following §1.5 and §2.7. Messages: `"{source}Alarm suppressed"`, `… unsuppressed`, `… removed from service`, `… placed in service`, `… silenced`, `… reset`, `… enabled`, `… disabled`. Enabling an enabled condition is `BadConditionAlreadyEnabled`, disabling a disabled one `BadConditionAlreadyDisabled`.
+
+**Why it matters.** Suppression, out-of-service, silence and latch are the extra states of Part 9 that let operators manage alarms without deleting them. Each has a method, a message, and an effect on whether the alarm is shown.
+
+**Before you start**, read:
+
+- §1.5 and §2.7;
+- the state flags of `State` and the method constants.
+
+**Pitfalls:**
+
+- Enabling an enabled condition silently: it is `BadConditionAlreadyEnabled`.
+- Forgetting that shelved and suppressed alarms are hidden in the same way (`suppressed_or_shelved`).
 
 Validate: `cargo test -p fastua --lib alarms::tests::suppression_service_silence_latch`, `alarms::tests::acknowledge_flow` and `cargo test -p fastua --test alarms suppression_and_out_of_service`
 
@@ -201,6 +273,8 @@ Any other method, including any method outside namespace 0: return `None` (not a
 **How to proceed:** write `Condition::respond` first. Its checks, in order: a condition that is not a dialog is `BadMethodInvalid`; disabled, `BadConditionDisabled`; no question pending (the dialog's level is not `Level::Off`), `BadDialogNotActive`; an option outside `0..options.len()`, `BadDialogResponseInvalid`. Then record the user and, if not empty, the comment. Do not emit an event: `call` then writes the answer into the source variable, and that write runs `evaluate`, which closes the dialog and emits. Then write, and the Respond branch of `call`; run `cargo test -p fastua --test alarms dialog_condition`. Then the states and Enable (`suppression_and_out_of_service`), shelving (`shelving_and_branches`), and the operator methods with ConditionRefresh (`limit_alarm_acknowledge_and_refresh`, which also checks the error codes above).
 
 Hint: write a closure `fail(code)` for the errors without per-argument results, and a small helper that reads a comment (LocalizedText or Empty); the comment is read the same way in four families.
+
+**Why it matters.** All condition methods arrive through one Call. The dispatcher decodes the arguments, checks rights, and maps errors exactly as the specification says: clients rely on `BadInvalidArgument` with per-argument results to tell the operator which input is wrong.
 
 Validate: `cargo test -p fastua --test alarms`
 

@@ -6,6 +6,12 @@
 
 **P_SHA256** · [`p_sha256`](../../crates/fastua/src/crypto.rs#L253)
 
+**Approach, step by step:**
+
+1. Set `a = HMAC(secret, seed)` (that is A(1)).
+2. While the output is shorter than `len`: append `HMAC(secret, a | seed)` (a `Context` fed with `a` then `seed`), then `a = HMAC(secret, a)`.
+3. Truncate to `len`.
+
 ```rust
 pub fn p_sha256(secret: &[u8], seed: &[u8], len: usize) -> Vec<u8> {
     let key = hmac::Key::new(hmac::HMAC_SHA256, secret);
@@ -23,12 +29,6 @@ pub fn p_sha256(secret: &[u8], seed: &[u8], len: usize) -> Vec<u8> {
 }
 ```
 
-**Approach, step by step:**
-
-1. Set `a = HMAC(secret, seed)` (that is A(1)).
-2. While the output is shorter than `len`: append `HMAC(secret, a | seed)` (a `Context` fed with `a` then `seed`), then `a = HMAC(secret, a)`.
-3. Truncate to `len`.
-
 How it works:
 
 - `a` starts as A(1) = HMAC(secret, seed); each round outputs HMAC(secret, A(i) | seed) and moves to A(i+1) = HMAC(secret, A(i)).
@@ -44,6 +44,11 @@ How it works:
 ## Solution 7.2
 
 **Channel keys** · [`SymKeys::derive`](../../crates/fastua/src/crypto.rs#L434), [`ChannelKeys::derive`](../../crates/fastua/src/crypto.rs#L497)
+
+**Approach, step by step:**
+
+1. `SymKeys::derive`: one P_SHA256 call for 32 + key length + 16 bytes; cut it in three; build the HMAC key and the AES-CBC keys with the IV.
+2. `ChannelKeys::derive`: the server's sending keys from (secret = client nonce, seed = server nonce), the client's from (secret = server nonce, seed = client nonce).
 
 ```rust
 pub fn derive(policy: Policy, secret: &[u8], seed: &[u8]) -> CResult<SymKeys> {
@@ -68,11 +73,6 @@ pub fn derive(policy: Policy, client_nonce: &[u8], server_nonce: &[u8]) -> CResu
 }
 ```
 
-**Approach, step by step:**
-
-1. `SymKeys::derive`: one P_SHA256 call for 32 + key length + 16 bytes; cut it in three; build the HMAC key and the AES-CBC keys with the IV.
-2. `ChannelKeys::derive`: the server's sending keys from (secret = client nonce, seed = server nonce), the client's from (secret = server nonce, seed = client nonce).
-
 How it works:
 
 - The material is cut in the order the specification gives: signing key (32 bytes for HMAC-SHA256), encryption key (16 or 32), IV (16). For Aes128_Sha256_RsaOaep that is 64 bytes, for the two others 80.
@@ -88,6 +88,13 @@ How it works:
 ## Solution 7.3
 
 **HMAC-SHA256 with precomputed states** · [`HmacSha256::new`](../../crates/fastua/src/crypto.rs#L356), [`HmacSha256::mac`](../../crates/fastua/src/crypto.rs#L370)
+
+**Approach, step by step:**
+
+1. `new`: hash the key if longer than 64 bytes, pad to 64, XOR with 0x36 and 0x5c, compress each once from `SHA256_IV`.
+2. `mac`: start from `inner`; feed the parts through a 64-byte buffer, compressing full blocks; count the bytes.
+3. Pad: 0x80, zeros, the bit length of (64 + message bytes); one or two blocks.
+4. Outer: from `outer`, one block holding the 32-byte inner digest and its padding (length (64 + 32) × 8); output the state as 32 big-endian bytes.
 
 ```rust
 pub fn new(key: &[u8]) -> HmacSha256 {
@@ -156,13 +163,6 @@ pub fn mac(&self, parts: &[&[u8]]) -> [u8; 32] {
 }
 ```
 
-**Approach, step by step:**
-
-1. `new`: hash the key if longer than 64 bytes, pad to 64, XOR with 0x36 and 0x5c, compress each once from `SHA256_IV`.
-2. `mac`: start from `inner`; feed the parts through a 64-byte buffer, compressing full blocks; count the bytes.
-3. Pad: 0x80, zeros, the bit length of (64 + message bytes); one or two blocks.
-4. Outer: from `outer`, one block holding the 32-byte inner digest and its padding (length (64 + 32) × 8); output the state as 32 big-endian bytes.
-
 How it works:
 
 - **Key preparation (RFC 2104).** A key longer than the 64-byte block is hashed first (that is RFC 4231 cases 6 and 7, with a 131-byte key); a shorter one is padded with zeros. `k.map(|b| b ^ 0x36)` is the ipad block, `0x5c` the opad block. Each is exactly one SHA-256 block, so the state after it is a fixed 32-byte value per key: computing it once per channel key saves two compressions per MAC.
@@ -181,6 +181,12 @@ How it works:
 
 **Padding** · [`padding`](../../crates/fastua/src/crypto.rs#L531)
 
+**Approach, step by step:**
+
+1. Compute the length that must be aligned: `plain_len + size_bytes + signature_len`.
+2. The padding is what is missing to the next multiple of `block`: `(block - total % block) % block`.
+3. Return it and it plus the size bytes.
+
 ```rust
 pub fn padding(plain_len: usize, signature_len: usize, block: usize, extra: bool) -> (usize, usize) {
     let header = if extra { 2 } else { 1 };
@@ -189,12 +195,6 @@ pub fn padding(plain_len: usize, signature_len: usize, block: usize, extra: bool
     (pad, pad + header)
 }
 ```
-
-**Approach, step by step:**
-
-1. Compute the length that must be aligned: `plain_len + size_bytes + signature_len`.
-2. The padding is what is missing to the next multiple of `block`: `(block - total % block) % block`.
-3. Return it and it plus the size bytes.
 
 How it works:
 
@@ -211,6 +211,11 @@ How it works:
 ## Solution 7.5
 
 **RSA-OAEP in blocks** · [`Policy::asym_encrypt`](../../crates/fastua/src/crypto.rs#L216), [`Policy::asym_decrypt`](../../crates/fastua/src/crypto.rs#L232)
+
+**Approach, step by step:**
+
+1. Encrypt: build the public key from the SPKI, compute the plain block size, and for each chunk of `plain` encrypt into a buffer of key size and append; check the output length of each block.
+2. Decrypt: check the input is non-empty and a whole number of key-size blocks, decrypt each block, append the plain text.
 
 ```rust
 pub fn asym_encrypt(self, spki: &[u8], plain: &[u8], out: &mut Vec<u8>) -> CResult<()> {
@@ -243,11 +248,6 @@ pub fn asym_decrypt(self, key: &PrivateDecryptingKey, cipher: &[u8], out: &mut V
 }
 ```
 
-**Approach, step by step:**
-
-1. Encrypt: build the public key from the SPKI, compute the plain block size, and for each chunk of `plain` encrypt into a buffer of key size and append; check the output length of each block.
-2. Decrypt: check the input is non-empty and a whole number of key-size blocks, decrypt each block, append the plain text.
-
 How it works:
 
 - The public key comes from the certificate as a SubjectPublicKeyInfo (`CertInfo::spki`), which `PublicEncryptingKey::from_der` parses.
@@ -265,6 +265,13 @@ How it works:
 ## Solution 7.6
 
 **Checking an OpenSecureChannel** · [`Connection::unprotect_asymmetric`](../../crates/fastua/src/channel.rs#L527)
+
+**Approach, step by step:**
+
+1. Certificate present and valid; key size within range; thumbprint is ours; on renewal, same certificate as the channel.
+2. Decrypt the part after `asym_end` with the server key.
+3. Split off the signature (client key size) and verify it over header, asymmetric header and plain text.
+4. Strip the padding (with `extra` when the server key is over 2 048 bits) and return the plain text and the certificate.
 
 ```rust
 let pki = self.server.pki();
@@ -308,13 +315,6 @@ plain.truncate(body_end);
 Ok((plain, Arc::new(info)))
 ```
 
-**Approach, step by step:**
-
-1. Certificate present and valid; key size within range; thumbprint is ours; on renewal, same certificate as the channel.
-2. Decrypt the part after `asym_end` with the server key.
-3. Split off the signature (client key size) and verify it over header, asymmetric header and plain text.
-4. Strip the padding (with `extra` when the server key is over 2 048 bits) and return the plain text and the certificate.
-
 How it works:
 
 - **Order.** Certificate validation (file reads are cached, signature checks of a short chain) and the comparisons come before any RSA private-key operation, which is the expensive one (hundreds of microseconds for each 2048-bit block). A client that is not trusted, or that encrypted for another server, is turned away for the price of a hash comparison.
@@ -333,6 +333,11 @@ How it works:
 ## Solution 7.7
 
 **Splitting a certificate chain** · [`split_chain`](../../crates/fastua/src/pki.rs#L43), [`der_len`](../../crates/fastua/src/pki.rs#L63)
+
+**Approach, step by step:**
+
+1. `der_len`: check the tag, read the short or long length, return header + content length (checked against overflow).
+2. `split_chain`: loop while bytes remain: `der_len`, check it fits, cut, count (at most 16); fail on an empty input.
 
 ```rust
 pub fn split_chain(mut der: &[u8]) -> Result<Vec<&[u8]>, u32> {
@@ -374,11 +379,6 @@ fn der_len(d: &[u8]) -> Option<usize> {
 }
 ```
 
-**Approach, step by step:**
-
-1. `der_len`: check the tag, read the short or long length, return header + content length (checked against overflow).
-2. `split_chain`: loop while bytes remain: `der_len`, check it fits, cut, count (at most 16); fail on an empty input.
-
 How it works:
 
 - A certificate is a DER `SEQUENCE`: tag `0x30`, then the length in short form (one byte below 128) or long form (`0x80 | n`, then `n` big-endian bytes). The function returns the length of the **whole** element: tag, length bytes and content. A real certificate is always in long form (`0x82` followed by two bytes, for 256 to 65 535 bytes).
@@ -396,6 +396,13 @@ How it works:
 **Validating a chain** · [`TrustStore::validate`](../../crates/fastua/src/pki.rs#L246)
 
 The chain building and trust steps:
+
+**Approach, step by step:**
+
+1. Parse the leaf and the pool; build the chain upwards with `signed_by`, stopping at a self-signed certificate.
+2. Trust: leaf or a CA byte-equal to a trusted file, else copy to rejected and fail.
+3. Validity periods, then key usages, for each certificate.
+4. Revocation for each certificate signed by a CA: find the CA's verified CRL, look for the serial number.
 
 ```rust
 let lists = self.lists();
@@ -491,13 +498,6 @@ for (depth, issuer) in chain.iter().enumerate() {
 }
 Ok(())
 ```
-
-**Approach, step by step:**
-
-1. Parse the leaf and the pool; build the chain upwards with `signed_by`, stopping at a self-signed certificate.
-2. Trust: leaf or a CA byte-equal to a trusted file, else copy to rejected and fail.
-3. Validity periods, then key usages, for each certificate.
-4. Revocation for each certificate signed by a CA: find the CA's verified CRL, look for the serial number.
 
 How it works:
 

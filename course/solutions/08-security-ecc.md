@@ -6,6 +6,11 @@
 
 **Ephemeral key agreement** · [`Ephemeral::generate`](../../crates/fastua/src/ecc.rs#L243), [`Ephemeral::agree`](../../crates/fastua/src/ecc.rs#L252)
 
+**Approach, step by step:**
+
+1. `generate`: create the private key for the suite's algorithm, compute its public key, drop the leading 0x04 for NIST curves, keep both (the public bytes become the server nonce).
+2. `agree`: check the nonce length, rebuild the point (0x04 in front for NIST curves), wrap it as `UnparsedPublicKey`, call `agree_ephemeral` and copy the shared secret out.
+
 ```rust
 pub fn generate(suite: Suite) -> CResult<Ephemeral> {
     let key = agreement::EphemeralPrivateKey::generate(suite.agreement(), &rand::SystemRandom::new())?;
@@ -29,11 +34,6 @@ pub fn agree(self, suite: Suite, peer_nonce: &[u8]) -> CResult<Vec<u8>> {
 }
 ```
 
-**Approach, step by step:**
-
-1. `generate`: create the private key for the suite's algorithm, compute its public key, drop the leading 0x04 for NIST curves, keep both (the public bytes become the server nonce).
-2. `agree`: check the nonce length, rebuild the point (0x04 in front for NIST curves), wrap it as `UnparsedPublicKey`, call `agree_ephemeral` and copy the shared secret out.
-
 How it works:
 
 - aws-lc encodes a NIST public key as an uncompressed SEC1 point, `04 | x | y`. OPC UA sends `x | y` only, so `generate` drops the first byte and `agree` restores it. An X25519 key is already the raw 32 bytes.
@@ -49,6 +49,12 @@ How it works:
 ## Solution 8.2
 
 **HKDF as Part 6 lays it out** · [`derive`](../../crates/fastua/src/ecc.rs#L287)
+
+**Approach, step by step:**
+
+1. Build the buffer: L as 2 little-endian bytes, the label, the sender nonce, the receiver nonce.
+2. Extract with that buffer as salt; expand with the same buffer as info and length L.
+3. Return the L bytes.
 
 ```rust
 pub fn derive(suite: Suite, ikm: &[u8], label: &[u8], sender: &[u8], receiver: &[u8], len: usize) -> Vec<u8> {
@@ -70,12 +76,6 @@ pub fn derive(suite: Suite, ikm: &[u8], label: &[u8], sender: &[u8], receiver: &
 }
 ```
 
-**Approach, step by step:**
-
-1. Build the buffer: L as 2 little-endian bytes, the label, the sender nonce, the receiver nonce.
-2. Extract with that buffer as salt; expand with the same buffer as info and length L.
-3. Return the L bytes.
-
 How it works:
 
 - HKDF has two steps: **Extract** turns the input keying material and a salt into a pseudo-random key (one HMAC), **Expand** stretches it to `len` bytes with an "info" string (one HMAC per output block). Part 6 uses the same byte string as salt and info.
@@ -91,6 +91,11 @@ How it works:
 ## Solution 8.3
 
 **Channel keys with IKM chaining** · [`EccKeys::derive`](../../crates/fastua/src/ecc.rs#L365), [`LegacyKeys::derive`](../../crates/fastua/src/ecc.rs#L488)
+
+**Approach, step by step:**
+
+1. `EccKeys::derive`: check lengths, XOR the secret into `ikm`; derive the server's material (label `opcua-server`, server nonce first) and the client's (label `opcua-client`, client nonce first); cut each into key and IV and build the two `AeadKeys`.
+2. `LegacyKeys::derive`: refuse AEAD suites; derive from the secret with the right length (signing key, plus key and IV when encrypting); build the two `CbcKeys`.
 
 ```rust
 // EccKeys
@@ -120,11 +125,6 @@ pub fn derive(suite: Suite, secret: &[u8], client_nonce: &[u8], server_nonce: &[
 }
 ```
 
-**Approach, step by step:**
-
-1. `EccKeys::derive`: check lengths, XOR the secret into `ikm`; derive the server's material (label `opcua-server`, server nonce first) and the client's (label `opcua-client`, client nonce first); cut each into key and IV and build the two `AeadKeys`.
-2. `LegacyKeys::derive`: refuse AEAD suites; derive from the secret with the right length (signing key, plus key and IV when encrypting); build the two `CbcKeys`.
-
 How it works:
 
 - **IKM chaining.** `ikm` is the channel's accumulator, passed by `&mut` so the new value is kept for the next renewal. The caller (`open_channel_inner`) starts from zeros for a new channel and from `Channel::ikm` for a renewal. After the first exchange `IKM = secret₁`; after the next one `IKM = secret₁ ⊕ secret₂`, and so on.
@@ -140,6 +140,12 @@ How it works:
 ## Solution 8.4
 
 **Per-message nonce, seal and open** · [`AeadKeys::nonce`](../../crates/fastua/src/ecc.rs#L326), [`AeadKeys::seal`](../../crates/fastua/src/ecc.rs#L340), [`AeadKeys::open`](../../crates/fastua/src/ecc.rs#L347)
+
+**Approach, step by step:**
+
+1. `nonce`: copy the base IV, XOR the token into bytes 0-3 and `prev_seq` into 4-7.
+2. `seal`: encrypt `data` in place with `aad`, return the tag.
+3. `open`: decrypt `data` in place after checking `tag`; any failure is an error.
 
 ```rust
 fn nonce(&self, token: u32, prev_seq: u32) -> aead::Nonce {
@@ -164,12 +170,6 @@ pub fn open(&self, token: u32, prev_seq: u32, aad: &[u8], data: &mut [u8], tag: 
 }
 ```
 
-**Approach, step by step:**
-
-1. `nonce`: copy the base IV, XOR the token into bytes 0-3 and `prev_seq` into 4-7.
-2. `seal`: encrypt `data` in place with `aad`, return the tag.
-3. `open`: decrypt `data` in place after checking `tag`; any failure is an error.
-
 How it works:
 
 - **Why the nonce must be unique.** AES-GCM and ChaCha20-Poly1305 are stream ciphers with a one-time authenticator: two messages encrypted with the same key and nonce reveal the XOR of their plain texts and allow forging tags. The keys change with every token, and within a token the sequence number of a direction never repeats (module 2 refuses a sequence number that is not exactly the previous one plus one, and a token lives far shorter than the 2³² chunks a wrap would take), so `(token, prev_seq)` is unique per key. `assume_unique_for_key` is aws-lc's way of making the caller state that promise.
@@ -185,6 +185,12 @@ How it works:
 ## Solution 8.5
 
 **Checking an ECC OpenSecureChannel** · [`Connection::unprotect_ecc`](../../crates/fastua/src/channel.rs#L579)
+
+**Approach, step by step:**
+
+1. Certificate present and valid; key on the suite's curve (`BadSecurityPolicyRejected` otherwise); thumbprint of our certificate for that curve; same certificate on renewal.
+2. Split the signature off the end (its length comes from the suite) and verify it over the header and everything before it.
+3. Return the plain text, the certificate and the signature.
 
 ```rust
 let pki = self.server.pki();
@@ -214,12 +220,6 @@ suite.verify(&info.rsa_public_key, &signed, &rx[end..]).map_err(|_| checks_faile
 Ok((rx[asym_end..end].to_vec(), Arc::new(info), rx[end..].to_vec()))
 ```
 
-**Approach, step by step:**
-
-1. Certificate present and valid; key on the suite's curve (`BadSecurityPolicyRejected` otherwise); thumbprint of our certificate for that curve; same certificate on renewal.
-2. Split the signature off the end (its length comes from the suite) and verify it over the header and everything before it.
-3. Return the plain text, the certificate and the signature.
-
 How it works:
 
 - The same order as exercise 7.6: certificate checks and comparisons before the signature verification, which is the only costly step (no private-key operation at all on the receiving side).
@@ -238,6 +238,11 @@ How it works:
 
 **Channel-bound signature data** · [`ecc_signature_data`](../../crates/fastua/src/services.rs#L591)
 
+**Approach, step by step:**
+
+1. Take the thumbprint or fail.
+2. Concatenate: thumbprint, `first`, the hash of each certificate in order, `last`.
+
 ```rust
 fn ecc_signature_data(security: &Security, first: &[u8], certs: &[&[u8]], last: &[u8]) -> Result<Vec<u8>, u32> {
     let suite = security.policy.ecc().ok_or(status::BAD_INTERNAL_ERROR)?;
@@ -253,11 +258,6 @@ fn ecc_signature_data(security: &Security, first: &[u8], certs: &[&[u8]], last: 
 }
 ```
 
-**Approach, step by step:**
-
-1. Take the thumbprint or fail.
-2. Concatenate: thumbprint, `first`, the hash of each certificate in order, `last`.
-
 How it works:
 
 - The ChannelThumbprint is the server's signature of the first OpenSecureChannel response; it exists only on AEAD ECC channels. A session signature that includes it cannot be replayed on another channel, even by someone who captured it.
@@ -272,6 +272,13 @@ How it works:
 ## Solution 8.7
 
 **EccEncryptedSecret** · [`decrypt_ecc_secret`](../../crates/fastua/src/services.rs#L181)
+
+**Approach, step by step:**
+
+1. Check the ExtensionObject type and encoding, then parse the header fields (policy URI, signing certificate, timestamp, sender public key, receiver public key, lengths).
+2. Verify the signature with the client's certificate and check the receiver key is the one the server issued.
+3. Derive the keys with `secret_keys`, open (AEAD) or decrypt (CBC) the payload.
+4. Check the nonce, then the padding, and return the secret.
 
 ```rust
 let bad = status::BAD_IDENTITY_TOKEN_INVALID;
@@ -334,13 +341,6 @@ if n - pad_at != size || plain[pad_at..n].iter().any(|&b| b != size as u8) {
 Ok(secret)
 ```
 
-**Approach, step by step:**
-
-1. Check the ExtensionObject type and encoding, then parse the header fields (policy URI, signing certificate, timestamp, sender public key, receiver public key, lengths).
-2. Verify the signature with the client's certificate and check the receiver key is the one the server issued.
-3. Derive the keys with `secret_keys`, open (AEAD) or decrypt (CBC) the payload.
-4. Check the nonce, then the padding, and return the secret.
-
 How it works:
 
 - **One key, one secret.** `take()` removes the ephemeral key from the session before anything is checked: whether this secret is accepted or not, the key cannot be used again, and the client must ask for a new one. A failed guess costs the attacker the key.
@@ -359,6 +359,15 @@ How it works:
 ## Solution 8.8
 
 **Opening and renewing a secure channel** · [`Connection::open_channel_inner`](../../crates/fastua/src/channel.rs#L617)
+
+**Approach, step by step:**
+
+1. Read the asymmetric header and choose the policy.
+2. Unprotect according to the policy and read the sequence header (resetting the numbering on a new channel).
+3. Decode the request body and check type, mode and nonce.
+4. Derive the keys and the server nonce for the policy.
+5. Issue or renew the channel.
+6. Build the response body, then the chunk for the policy, and send it.
 
 ```rust
 fn open_channel_inner(&mut self, rx: &[u8]) -> Result<(), Fatal> {
@@ -604,15 +613,6 @@ fn open_channel_inner(&mut self, rx: &[u8]) -> Result<(), Fatal> {
 }
 ```
 
-**Approach, step by step:**
-
-1. Read the asymmetric header and choose the policy.
-2. Unprotect according to the policy and read the sequence header (resetting the numbering on a new channel).
-3. Decode the request body and check type, mode and nonce.
-4. Derive the keys and the server nonce for the policy.
-5. Issue or renew the channel.
-6. Build the response body, then the chunk for the policy, and send it.
-
 How it works:
 
 - **Two readers.** The first `Reader` walks the asymmetric security header, which is never encrypted; `asym_end` marks where the protected part starts. The second reads the plain bytes that the unprotect function returned: for None they are a copy of `rx[asym_end..]`, otherwise the decrypted, verified part.
@@ -636,6 +636,14 @@ How it works:
 ## Solution 8.9
 
 **Checking and decrypting a MSG chunk** · [`Connection::unprotect`](../../crates/fastua/src/channel.rs#L863)
+
+**Approach, step by step:**
+
+1. Check the length and the channel id.
+2. Choose the token (current or previous) and check expiry.
+3. With mode None, accept directly.
+4. Otherwise pick the keys and verify/decrypt according to their kind.
+5. Finish with `accept`.
 
 ```rust
 fn unprotect(&mut self) -> Result<(u32, usize, usize), Fatal> {
@@ -725,14 +733,6 @@ fn unprotect(&mut self) -> Result<(u32, usize, usize), Fatal> {
 }
 ```
 
-**Approach, step by step:**
-
-1. Check the length and the channel id.
-2. Choose the token (current or previous) and check expiry.
-3. With mode None, accept directly.
-4. Otherwise pick the keys and verify/decrypt according to their kind.
-5. Finish with `accept`.
-
 How it works:
 
 - **Fixed header fields.** The channel id and token id are at fixed offsets, so they are read with `u32::from_le_bytes` on a slice: `try_into()` turns the `&[u8]` into a `[u8; 4]`, which cannot fail after the length check, hence `unwrap`.
@@ -753,6 +753,15 @@ How it works:
 ## Solution 8.10
 
 **CreateSession** · [`create_session`](../../crates/fastua/src/services.rs#L451)
+
+**Approach, step by step:**
+
+1. Decode the whole request.
+2. Run the channel checks (None or secured).
+3. Revise the timeout and draw the server nonce.
+4. Sign for the client when the channel is secured.
+5. Register the session and raise the audit event.
+6. Write the response and remember the session on the connection.
 
 ```rust
 fn create_session(ctx: &mut Ctx, h: &RequestHeader, r: &mut Reader, w: &mut Writer) -> SResult {
@@ -894,15 +903,6 @@ fn create_session(ctx: &mut Ctx, h: &RequestHeader, r: &mut Reader, w: &mut Writ
 }
 ```
 
-**Approach, step by step:**
-
-1. Decode the whole request.
-2. Run the channel checks (None or secured).
-3. Revise the timeout and draw the server nonce.
-4. Sign for the client when the channel is secured.
-5. Register the session and raise the audit event.
-6. Write the response and remember the session on the connection.
-
 How it works:
 
 - **Decode first, check after.** The closure `parse` reads the whole request and returns a tuple; one `map_err(decode_err)` turns any decoding error into `BAD_DECODING_ERROR`. The checks then run on complete data, and nothing is registered until every check has passed.
@@ -924,6 +924,15 @@ How it works:
 ## Solution 8.11
 
 **ActivateSession and user tokens** · [`activate_session_inner`](../../crates/fastua/src/services.rs#L665)
+
+**Approach, step by step:**
+
+1. Find the session and decode the request.
+2. Check that the channel has the session's security.
+3. Verify the client signature over the current server nonce.
+4. Authenticate the user token.
+5. Activate: channel, rights, identity, subscriptions.
+6. Draw and store a new server nonce, write the response.
 
 ```rust
 fn activate_session_inner(ctx: &mut Ctx, h: &RequestHeader, r: &mut Reader, w: &mut Writer) -> SResult {
@@ -1084,15 +1093,6 @@ fn activate_session_inner(ctx: &mut Ctx, h: &RequestHeader, r: &mut Reader, w: &
     Ok(())
 }
 ```
-
-**Approach, step by step:**
-
-1. Find the session and decode the request.
-2. Check that the channel has the session's security.
-3. Verify the client signature over the current server nonce.
-4. Authenticate the user token.
-5. Activate: channel, rights, identity, subscriptions.
-6. Draw and store a new server nonce, write the response.
 
 How it works:
 

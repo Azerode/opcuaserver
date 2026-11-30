@@ -6,6 +6,12 @@
 
 **Limit levels with a deadband** · [`Condition::level_of`](../../crates/fastua/src/alarms.rs#L497)
 
+**Approach, step by step:**
+
+1. Define `above(limit, keep)`: reached if `f ≥ limit`, or kept if `keep && f > limit - deadband`. `below` mirrors it.
+2. For each configured limit from HighHigh to Low, compute `keep` from `cur` and return the level if reached.
+3. Off-normal and dialog kinds use their own rule; otherwise return Normal.
+
 ```rust
 fn level_of(cfg: &AlarmConfig, f: f64, cur: Level) -> Level {
     match &cfg.kind {
@@ -51,9 +57,21 @@ How it works:
 - **Off-normal and dialog** have no deadband: their value is usually a Boolean or an enumeration, where "close to normal" has no meaning.
 - The function is associated (no `self`): it depends only on the configuration and the current level, which makes it testable alone.
 
+**Common mistakes:**
+
+- Treating a limit that is not configured as 0: skip it.
+
 ## Solution 13.2
 
 **Evaluating a value** · [`Condition::evaluate`](../../crates/fastua/src/alarms.rs#L533)
+
+**Approach, step by step:**
+
+1. Read the configuration, then lock the state.
+2. Steps 1 to 3: value as f64, quality, new level; return if nothing changed.
+3. Step 4: the dialog case.
+4. Steps 5 to 7: new occurrence (with a branch if needed), silence, latch, acknowledgement, OneShot shelve.
+5. Step 8: message and event.
 
 ```rust
 pub fn evaluate(&self, value: &Variant, code: u32, source_ts: i64) {
@@ -158,9 +176,19 @@ How it works:
 - **One-shot shelving ends** when the alarm leaves an active level for Normal; the transition id is recorded for the event.
 - **Dialog.** A negative value is the question; a non-negative one is the answer, stored as `LastResponse`. The Respond method (13.7) writes the answer into the variable, so the same path closes the dialog whether the operator answers through OPC UA or the application writes the variable itself.
 
+**Common mistakes:**
+
+- Changing the level on a Bad value: a Bad value says nothing about the process, the level is kept.
+
 ## Solution 13.3
 
 **Acknowledge, confirm, comment** · [`Condition::on_event`](../../crates/fastua/src/alarms.rs#L664), [`Condition::acknowledge`](../../crates/fastua/src/alarms.rs#L842), [`Condition::confirm`](../../crates/fastua/src/alarms.rs#L857), [`Condition::add_comment`](../../crates/fastua/src/alarms.rs#L834)
+
+**Approach, step by step:**
+
+1. `on_event`: refuse if disabled; find the occurrence (current or branch) by EventId; run `f` on its state; build its event; remove a branch that no longer needs to be retained; emit.
+2. `acknowledge`/`confirm`: through `on_event`, check the state, set it, store the comment with the same time.
+3. `add_comment`: through `on_event`, store the comment.
 
 ```rust
 fn on_event(&self, event_id: &[u8], user: &str, f: impl FnOnce(&mut State) -> Result<(), u32>) -> Result<(), u32> {
@@ -235,9 +263,18 @@ How it works:
 - **Comments.** Acknowledge and Confirm store a comment only when one is given, with the same timestamp as the state change, so `Comment.SourceTimestamp` and `AckedState.TransitionTime` agree. AddComment always sets it.
 - The integration test also checks `ClientUserId`: the anonymous session's identity, recorded by `on_event`.
 
+**Common mistakes:**
+
+- Using a fresh timestamp for the comment: it must equal the state change time.
+
 ## Solution 13.4
 
 **Shelving** · [`Condition::shelve`](../../crates/fastua/src/alarms.rs#L691), [`Condition::tick`](../../crates/fastua/src/alarms.rs#L800)
+
+**Approach, step by step:**
+
+1. `shelve`: check the request (duration rules for timed), set the shelving state and end time, set the message, emit.
+2. `tick(now)`: if timed-shelved and `now` passed the end, unshelve with the expiry message and emit.
 
 ```rust
 pub fn shelve(&self, req: ShelveRequest, comment: &str, user: &str) -> Result<(), u32> {
@@ -297,9 +334,20 @@ How it works:
 - **Expiry.** `tick` runs once a second on every condition; an expired timed shelve goes back to Unshelved with its own message. The test calls it with the current time (still shelved) and 2 s later (unshelved, transition TimedShelvedToUnshelved). OneShot ends in `evaluate`, not here.
 - Shelving changes what the operator sees (`SuppressedOrShelved`), not the alarm's state: a shelved alarm still evaluates its value and still emits events, and the client decides how to show them.
 
+**Common mistakes:**
+
+- Converting ms to ticks with `× 1 000`: a tick is 100 ns, so ms × 10 000.
+
 ## Solution 13.5
 
 **Branches and ConditionRefresh** · [`State::retain`](../../crates/fastua/src/alarms.rs#L277), [`State::retain_branch`](../../crates/fastua/src/alarms.rs#L282), [`Condition::branch`](../../crates/fastua/src/alarms.rs#L624), [`Condition::refresh_events`](../../crates/fastua/src/alarms.rs#L643), [`Alarms::refresh`](../../crates/fastua/src/alarms.rs#L943)
+
+**Approach, step by step:**
+
+1. `retain`: enabled, and active or not acknowledged or not confirmed. `retain_branch`: enabled, and not acknowledged or not confirmed.
+2. `branch`: take branches out, clone the state with a new branch id, put branches back with the new one.
+3. `refresh_events`: the events of the condition and its branches, targeted.
+4. `Alarms::refresh`: collect the conditions, then emit RefreshStart, each condition's events, RefreshEnd.
 
 ```rust
 fn retain(&self) -> bool {
@@ -374,9 +422,19 @@ How it works:
 - **Target.** Every refresh event carries `(subscription, item)`; the event items deliver an event with a target only to that subscription, and to that item when it is not 0 (ConditionRefresh2). Other clients are not flooded by one client's refresh.
 - **Lock discipline.** `Alarms::refresh` clones the `Arc`s out of the map and releases its lock before taking each condition's lock; `refresh_events` collects into a vector and the events are emitted after, outside the condition's lock. The test `limit_alarm_acknowledge_and_refresh` expects exactly four events: RefreshStart, the two retained conditions, RefreshEnd.
 
+**Common mistakes:**
+
+- Including conditions that are not retained in a refresh.
+
 ## Solution 13.6
 
 **State flags and Enable** · [`State::suppressed_or_shelved`](../../crates/fastua/src/alarms.rs#L273), [`Condition::set_state`](../../crates/fastua/src/alarms.rs#L753), [`Condition::enable`](../../crates/fastua/src/alarms.rs#L812)
+
+**Approach, step by step:**
+
+1. `suppressed_or_shelved`: suppressed, or shelving state not Unshelved.
+2. `set_state`: map the method to the flag and message, set it, store the comment, emit.
+3. `enable`: refuse if already in that state; set the flag, time, user and message; build the event; on Disable clear the branches; emit.
 
 ```rust
 fn suppressed_or_shelved(&self) -> bool {
@@ -454,9 +512,20 @@ How it works:
 - **SuppressedOrShelved** is the summary flag clients filter on to hide alarms from the main list: shelved, suppressed or out of service.
 - **Enable / Disable.** The event is built after `enabled` changes, so the disabling event says Disabled with `Retain` false, and it is sent directly on the bus: `emit` would skip it because the condition is now disabled. Disabling drops the branches; `evaluate` keeps updating the state of a disabled condition without reporting it, so enabling reports the current state (`limit_alarm_acknowledge_and_refresh` writes 5 while disabled, enables, and gets an event with the Low state).
 
+**Common mistakes:**
+
+- Keeping the branches of a disabled condition: Part 9 says a disabled condition has none, so clear them after building the disabling event (which is still reported, with Retain false).
+
 ## Solution 13.7
 
 **The method dispatch** · [`call`](../../crates/fastua/src/alarms.rs#L982), [`Condition::respond`](../../crates/fastua/src/alarms.rs#L729)
+
+**Approach, step by step:**
+
+1. Write `respond` with its four checks in order.
+2. In `call`, find the condition (or the special objects: ShelvingState, ConditionType).
+3. `match` on the method family, decode and check the arguments, check rights, call the condition method.
+4. Map the errors and return `Some(Ok(Vec::new()))` on success, `None` for a method that is not a condition method.
 
 ```rust
 pub fn call(
@@ -698,3 +767,7 @@ How it works:
 - **Rights.** Enable, Disable, Suppress, Unsuppress, RemoveFromService and PlaceInService take an alarm out of (or back into) the operator's view, so they need write rights. Acknowledging, confirming, commenting, shelving, silencing and resetting are operator actions and do not.
 - **ConditionRefresh** is a method of `ConditionType` (the type, not an instance). The ids must belong to the calling session; the `refresh` closure of the `Caller` checks that, so `alarms.rs` knows nothing about sessions. The refresh events then go through the bus with their target.
 - **Respond** checks the answer under the condition's lock (`respond`: dialog kind, enabled, a question pending, an index within the options), records the user and comment, and returns. `call` then writes the answer into the variable through `caller.write`, outside the lock; the write's alarm hook calls `evaluate`, which closes the dialog and reports `LastResponse`. `dialog_condition` checks the whole round trip, including the value read back from the variable.
+
+**Common mistakes:**
+
+- Requiring write rights for Silence or Reset: an operator who may only read can still silence a horn.

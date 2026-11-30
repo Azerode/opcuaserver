@@ -6,6 +6,11 @@
 
 **Non-blocking receive and precise waits** · [`unix::recv_flags`](../../crates/fastua/src/net.rs#L39), [`unix::wait_readable`](../../crates/fastua/src/net.rs#L74)
 
+**Approach, step by step:**
+
+1. `recv_flags`: loop on `libc::recv(fd, buf, len, flags)`; `>= 0` is the byte count; on `-1`, retry on `Interrupted`, return `Ok(None)` on `WouldBlock`, else the error.
+2. `wait_readable`: build a `pollfd` for `POLLIN` and a `timespec`; loop on `ppoll` retrying on `Interrupted`; return whether the socket became readable.
+
 ```rust
 fn recv_flags(stream: &TcpStream, buf: &mut [u8], flags: libc::c_int) -> io::Result<Option<usize>> {
     loop {
@@ -50,9 +55,20 @@ How it works:
 - **`ppoll` instead of `poll`.** `poll` takes milliseconds; the subscription deadlines are in nanoseconds, and a 1 ms rounding would make a 100 µs sampling interval impossible. `ppoll` takes a `timespec`. The null signal mask argument keeps the thread's mask unchanged. The return value is the number of ready descriptors: 0 is a timeout.
 - **`unsafe`.** Both calls take raw pointers. The `SAFETY` comments state what makes them sound: the buffer is valid for its length, the `pollfd` and `timespec` live on the stack for the duration of the call.
 
+**Common mistakes:**
+
+- Calling `last_os_error` after another libc call: read `errno` right after the failing call.
+
 ## Solution 15.2
 
 **Spin permits** · [`Server::acquire_spin`](../../crates/fastua/src/server.rs#L313), [`Server::spin_oversubscribed`](../../crates/fastua/src/server.rs#L328), [`Connection::may_spin`](../../crates/fastua/src/channel.rs#L241), [`Connection::stop_spinning`](../../crates/fastua/src/channel.rs#L253)
+
+**Approach, step by step:**
+
+1. `acquire_spin`: load `spinners`; if at the limit return false; `compare_exchange_weak(n, n + 1)`, retry on failure; true on success.
+2. `spin_oversubscribed`: `spinners > spin_limit`.
+3. `may_spin`: if the connection already holds a permit, give it back when the server is oversubscribed; otherwise, with a non-zero spin time, try to acquire one. Return whether it holds a permit now.
+4. `stop_spinning`: release the permit if held.
 
 ```rust
 pub(crate) fn acquire_spin(&self) -> bool {
@@ -98,9 +114,19 @@ How it works:
 - **Giving back.** A permit is returned when the connection goes to sleep (it is no longer spinning), or when the sampler has lowered the limit below the number of spinners. `stop_spinning` checks the flag, so it can be called on any path without double releases.
 - A connection with a zero spin time never asks for a permit: the default Linux configuration has no spinning at all. `pipelined_requests_and_busy_poll` runs once without spinning and once with 200 µs, pipelining up to 700 requests.
 
+**Common mistakes:**
+
+- Using `SeqCst` for every operation: these are counters, Relaxed or AcqRel is enough.
+
 ## Solution 15.3
 
 **Receiving while running timers** · [`Connection::recv_plain`](../../crates/fastua/src/channel.rs#L261), [`Connection::recv_with_timers`](../../crates/fastua/src/channel.rs#L280), [`Connection::recompute_deadline`](../../crates/fastua/src/channel.rs#L324)
+
+**Approach, step by step:**
+
+1. `recv_plain`: spin with `try_recv` while allowed and within the spin time, then release the permit and block in `read`.
+2. `recompute_deadline`: the minimum next deadline of the driven sessions.
+3. `recv_with_timers`: set slack once; loop: if past the deadline run timers (and fall back to `recv_plain` if no session is left); else spin up to `min(spin end, deadline)`, then release and `wait_readable` until the deadline.
 
 ```rust
 fn recv_plain(&mut self) -> io::Result<usize> {
@@ -184,9 +210,21 @@ How it works:
 - **Timer slack.** The default Linux slack lets a timed wait end up to 50 µs late, which matters for 100 µs sampling intervals. It is set once per connection thread, the first time timers are run.
 - `data_changes_keep_alive_ack_and_republish` exercises the timer path: it waits for data changes and keep-alives driven by this loop.
 
+**Common mistakes:**
+
+- Using wall-clock time: deadlines use the monotonic clock.
+
 ## Solution 15.4
 
 **Diagnostics counters** · [`inc`](../../crates/fastua/src/diagnostics.rs#L97), [`dec`](../../crates/fastua/src/diagnostics.rs#L102), [`is_security_error`](../../crates/fastua/src/diagnostics.rs#L116), [`Diagnostics::summary`](../../crates/fastua/src/diagnostics.rs#L172), [`Diagnostics::rejected`](../../crates/fastua/src/diagnostics.rs#L222), [`Diagnostics::register`](../../crates/fastua/src/diagnostics.rs#L185), [`Diagnostics::live`](../../crates/fastua/src/diagnostics.rs#L191)
+
+**Approach, step by step:**
+
+1. `inc`: `fetch_add(1, Relaxed)`. `dec`: CAS loop from `n` to `n - 1` while `n > 0`.
+2. `is_security_error`: match the listed codes and the certificate range.
+3. `summary`: ExtensionObject header, then the twelve counters as `u32`.
+4. `rejected`: increment the right counters by code and service kind.
+5. `register`/`live`: push a `Weak` of the session, dropping dead or closed ones; `live` upgrades them.
 
 ```rust
 pub fn inc(c: &AtomicU32) {
@@ -270,9 +308,18 @@ How it works:
 - **Encoded on read.** The summary is the twelve counters as 48 bytes, wrapped in an ExtensionObject with the binary encoding of ServerDiagnosticsSummaryDataType (861). `PublishingIntervalCount` (field 9) is derived: every live subscription has its own interval, so it equals the current subscription count. `server_diagnostics_summary` reads the summary and the single fields, checks a rejected request is counted, and that a session's subscriptions disappear from the count with the session.
 - **Weak references.** The arrays need the live sessions, but the diagnostics must not keep a session in memory after it ends. `register` stores `Weak` pointers and prunes the dead and closed ones each time a session is added, so the list stays as long as the number of live sessions; `live` upgrades the remaining ones when a client reads an array.
 
+**Common mistakes:**
+
+- Holding the sessions lock while encoding the arrays: collect the live sessions first.
+
 ## Solution 15.5
 
 **A rotating log file** · [`to_file`](../../crates/fastua/src/logging.rs#L25), [`line`](../../crates/fastua/src/logging.rs#L41)
+
+**Approach, step by step:**
+
+1. `to_file`: create the directory, open in append mode, remember the size.
+2. `line`: format `[secs.millis] message\n`; if the file is non-empty and the line would pass the limit, rename to `.1` and reopen (keeping the old handle on failure); write; add to the size.
 
 ```rust
 pub fn to_file(path: &Path) -> std::io::Result<()> {
@@ -316,3 +363,7 @@ How it works:
 - **Rotation.** When the next line would pass 10 MiB, the current file becomes `<name>.1` (an older `.1` is removed first) and a new file is opened. `s.size > 0` lets a line larger than the limit be written to an empty file instead of rotating forever. Failures (a read-only directory, a file held open by another program on Windows) are ignored and logging continues in the current file: a logger must not take the server down.
 - **One `write_all` per line** under the mutex keeps lines from different threads whole.
 - `rotates_the_file` writes eleven lines of 1 MiB (plus a timestamp each): the tenth would pass 10 MiB, so the first nine (more than 8 MiB) end up in `.1` and the last two in the current file, below the limit.
+
+**Common mistakes:**
+
+- Forgetting to reset the remembered size after rotation.

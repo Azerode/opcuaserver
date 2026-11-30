@@ -6,6 +6,13 @@
 
 **Hello / Acknowledge** · [`Connection::hello`](../../crates/fastua/src/channel.rs#L439)
 
+**Approach, step by step:**
+
+1. Read ProtocolVersion, ReceiveBufferSize, SendBufferSize, MaxMessageSize, MaxChunkCount and the EndpointUrl; apply the two refusals.
+2. Store the sizes, each bounded by the server's own buffer size.
+3. Compute `max_response` step by step: server maximum, then `min` with each client limit that is not 0, then subtract 4 096 without going below 1 024.
+4. Write the 28-byte ACK into `self.tx` and send it with one `write_all`.
+
 ```rust
 let mut r = Reader::new(&self.rx);
 let _version = r.u32()?;
@@ -41,13 +48,6 @@ w.u32(limits.max_chunk_count);
 self.stream.write_all(&self.tx)?;
 ```
 
-**Approach, step by step:**
-
-1. Read ProtocolVersion, ReceiveBufferSize, SendBufferSize, MaxMessageSize, MaxChunkCount and the EndpointUrl; apply the two refusals.
-2. Store the sizes, each bounded by the server's own buffer size.
-3. Compute `max_response` step by step: server maximum, then `min` with each client limit that is not 0, then subtract 4 096 without going below 1 024.
-4. Write the 28-byte ACK into `self.tx` and send it with one `write_all`.
-
 How it works:
 
 - The names are from the **client's** point of view in the `HEL` and from the **server's** in the `ACK`: the client's ReceiveBufferSize bounds what the server sends (`send_buffer`), and its SendBufferSize bounds what the server receives (`recv_buffer`). The `ACK` therefore lists `recv_buffer` first: it is the server's receive size.
@@ -63,6 +63,13 @@ How it works:
 ## Solution 2.2
 
 **One `recv`, many chunks** · [`Connection::fill`](../../crates/fastua/src/channel.rs#L222), [`Connection::read_chunk`](../../crates/fastua/src/channel.rs#L389)
+
+**Approach, step by step:**
+
+1. `fill`: reset or compact, then one receive into the free space, then advance `in_end`; return `UnexpectedEof` on 0.
+2. `read_chunk`: loop on `fill` until 8 bytes are buffered, copy them to `hdr`, decode the size and check it.
+3. Copy what is already buffered of the body into `rx`, then read the rest straight from the socket into `rx`.
+4. Return the 3-byte message type and the chunk type byte.
 
 ```rust
 fn fill(&mut self) -> Result<(), Fatal> {
@@ -101,13 +108,6 @@ fn read_chunk(&mut self, limit: u32) -> Result<([u8; 3], u8), Fatal> {
 }
 ```
 
-**Approach, step by step:**
-
-1. `fill`: reset or compact, then one receive into the free space, then advance `in_end`; return `UnexpectedEof` on 0.
-2. `read_chunk`: loop on `fill` until 8 bytes are buffered, copy them to `hdr`, decode the size and check it.
-3. Copy what is already buffered of the body into `rx`, then read the rest straight from the socket into `rx`.
-4. Return the 3-byte message type and the chunk type byte.
-
 How it works:
 
 - `inbuf` is a window `[in_start, in_end)` over a fixed buffer. Resetting it when empty is free and is the common case (one request per `recv`); compaction (`copy_within`) only happens when unread bytes sit at the very end, so a burst of pipelined requests is moved at most once per buffer.
@@ -123,6 +123,11 @@ How it works:
 ## Solution 2.3
 
 **Sequence numbers** · [`Connection::check_sequence`](../../crates/fastua/src/channel.rs#L492), [`Connection::next_sequence`](../../crates/fastua/src/channel.rs#L506)
+
+**Approach, step by step:**
+
+1. `check_sequence`: if there is a previous number, accept `last.wrapping_add(1)`, or with `legacy_seq` a value below 1 024 when `last > u32::MAX - 1024`; otherwise return the error. Then store `seq`.
+2. `next_sequence`: remember the current value, compute the next one (1 after the legacy limit, else `wrapping_add(1)`), return the remembered value.
 
 ```rust
 fn check_sequence(&mut self, seq: u32) -> Result<(), Fatal> {
@@ -143,11 +148,6 @@ fn next_sequence(&mut self) -> u32 {
 }
 ```
 
-**Approach, step by step:**
-
-1. `check_sequence`: if there is a previous number, accept `last.wrapping_add(1)`, or with `legacy_seq` a value below 1 024 when `last > u32::MAX - 1024`; otherwise return the error. Then store `seq`.
-2. `next_sequence`: remember the current value, compute the next one (1 after the legacy limit, else `wrapping_add(1)`), return the remembered value.
-
 How it works:
 
 - `wrapping_add(1)` covers the ECC rule (2³² − 1 is followed by 0) without a branch.
@@ -163,6 +163,11 @@ How it works:
 ## Solution 2.4
 
 **Two tokens at once** · [`Channel::sending`](../../crates/fastua/src/channel.rs#L97), [`Connection::accept`](../../crates/fastua/src/channel.rs#L951)
+
+**Approach, step by step:**
+
+1. `sending`: if `prev_token_id` is set, return it with `prev_keys`; otherwise the current token and keys.
+2. `accept`: retire the previous token if the chunk used the current one; check `end >= 16`; read the two `u32` at 8 and 12; `check_sequence`; return the tuple.
 
 ```rust
 fn sending(&self) -> (u32, Option<&Keys>) {
@@ -186,11 +191,6 @@ fn accept(&mut self, use_prev: bool, end: usize) -> Result<(u32, usize, usize), 
 }
 ```
 
-**Approach, step by step:**
-
-1. `sending`: if `prev_token_id` is set, return it with `prev_keys`; otherwise the current token and keys.
-2. `accept`: retire the previous token if the chunk used the current one; check `end >= 16`; read the two `u32` at 8 and 12; `check_sequence`; return the tuple.
-
 How it works:
 
 - After a `Renew`, three states follow one another: the client may still send with the old token (both accepted, server answers with the old one); the client sends its first message with the new token (`use_prev == false` while `prev_token_id` is set): the old token is dropped, and from now on `sending` returns the new one; afterwards only the new token is valid.
@@ -208,6 +208,13 @@ How it works:
 **Chunked responses** · [`Connection::send_response`](../../crates/fastua/src/channel.rs#L1043), [`Connection::too_big`](../../crates/fastua/src/channel.rs#L1088), [`write_msg_header`](../../crates/fastua/src/channel.rs#L1202)
 
 The heart of it is the size of one chunk's payload:
+
+**Approach, step by step:**
+
+1. Write `write_msg_header` (24 bytes, little-endian fields).
+2. Write `too_big` from the two client limits, ignoring those that are 0.
+3. In `send_response`, compute `max_body`, the chunk count (`div_ceil`, at least 1), and replace the body with a fault if `too_big`.
+4. One chunk: finish it in place. Several: for each slice of `max_body` bytes, write header and body into `self.out` and finish it. Then one `write_all`.
 
 ```rust
 let max_body = match mode {
@@ -253,13 +260,6 @@ self.out = out;
 r?;
 ```
 
-**Approach, step by step:**
-
-1. Write `write_msg_header` (24 bytes, little-endian fields).
-2. Write `too_big` from the two client limits, ignoring those that are 0.
-3. In `send_response`, compute `max_body`, the chunk count (`div_ceil`, at least 1), and replace the body with a fault if `too_big`.
-4. One chunk: finish it in place. Several: for each slice of `max_body` bytes, write header and body into `self.out` and finish it. Then one `write_all`.
-
 How it works:
 
 - In SignAndEncrypt, everything after the first 16 bytes (header + channel id + token) is encrypted, in whole AES blocks. The encrypted part holds the 8-byte sequence header, the body, at least one padding byte and the signature, hence `encrypted − 8 − signature − 1`.
@@ -276,6 +276,12 @@ How it works:
 
 **Padding** · [`strip_padding`](../../crates/fastua/src/channel.rs#L1183)
 
+**Approach, step by step:**
+
+1. Read the size from the end: the last byte, plus with `extra` the byte before it as the low byte and the last one as the high byte.
+2. Compute where the region starts; return `None` if it does not fit.
+3. OR together `byte ^ low_byte` for every padding byte; return the start only if the result is 0.
+
 ```rust
 pub(crate) fn strip_padding(data: &[u8], extra: bool) -> Option<usize> {
     let n = data.len();
@@ -291,12 +297,6 @@ pub(crate) fn strip_padding(data: &[u8], extra: bool) -> Option<usize> {
 }
 ```
 
-**Approach, step by step:**
-
-1. Read the size from the end: the last byte, plus with `extra` the byte before it as the low byte and the last one as the high byte.
-2. Compute where the region starts; return `None` if it does not fit.
-3. OR together `byte ^ low_byte` for every padding byte; return the start only if the result is 0.
-
 How it works:
 
 - The last byte (or the one before the extra byte) gives the size; the whole region, size byte included, must repeat its low byte. `fold` with `|` accumulates every difference: the loop always runs to the end, whatever the content.
@@ -311,6 +311,13 @@ How it works:
 ## Solution 2.7
 
 **Reassembling a chunked request** · [`Connection::message`](../../crates/fastua/src/channel.rs#L967)
+
+**Approach, step by step:**
+
+1. `unprotect` gives the request id and the body bounds.
+2. Single-chunk message: take `rx`, handle the body, put `rx` back.
+3. Intermediate or final chunk of a multi-chunk message: check the request id, the chunk count and the total size, append; on `F`, handle `assembly`, clear it and shrink it if it grew too large.
+4. `A`: clear the message in progress. Anything else: error.
 
 ```rust
 let (request_id, body_at, body_end) = self.unprotect()?;
@@ -351,13 +358,6 @@ match chunk {
     _ => Err(Fatal::Protocol(status::BAD_TCP_MESSAGE_TYPE_INVALID, "bad chunk type")),
 }
 ```
-
-**Approach, step by step:**
-
-1. `unprotect` gives the request id and the body bounds.
-2. Single-chunk message: take `rx`, handle the body, put `rx` back.
-3. Intermediate or final chunk of a multi-chunk message: check the request id, the chunk count and the total size, append; on `F`, handle `assembly`, clear it and shrink it if it grew too large.
-4. `A`: clear the message in progress. Anything else: error.
 
 How it works:
 

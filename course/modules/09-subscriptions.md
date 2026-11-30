@@ -352,6 +352,13 @@ Write `Subscription::build_message(now_ticks, limit, w) -> (u32, bool)`, followi
 
 Hint: `it.queue.front()` returns a reference; copy the entry out (`while let Some(&e) = it.queue.front()`) before calling `write_entry` and `pop_front`. An item removed while dirty (`None` in `self.items`) is skipped but still counts as done. Patch counts with `w.patch_u32`, as the size is only known at the end; never collect entries into a vector first (§2.8).
 
+**Why it matters.** Every data notification a client receives is encoded by this function, straight into the response buffer. It must respect two limits at once (notification count and bytes) and stop cleanly in the middle of an item's queue, so that the next message continues exactly where this one stopped.
+
+**Pitfalls:**
+
+- Marking an item not dirty when the limit stopped it mid-queue: it still has entries for the next message.
+- Writing the part count as 2 when there are no events: it is 1 for data only, 0 when nothing was written.
+
 Validate: `cargo test -p fastua --test subscriptions data_changes_keep_alive_ack_and_republish`, `queue_overflow_and_deadband` and `cargo test -p fastua --test events session_and_reload_events`
 
 ## Going further

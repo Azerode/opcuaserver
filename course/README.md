@@ -42,10 +42,22 @@ Every module page has the same structure:
 2. **learning goals**;
 3. **what the specification says**: the rules, in plain words, with links to the specification;
 4. **how fastua does it**: the design, with links to the code;
-5. **exercises**: the functions to write, a difficulty (★☆☆ to ★★★), the file, the statement and the tests that validate it;
+5. **exercises**, starting with a table that maps each concept of the module to the exercises that practise it. Each exercise gives the functions to write, a difficulty (★☆☆ to ★★★), the file and the statement, then always in the same order:
+   - **Why it matters**: what this code does in the server and what breaks if it is wrong;
+   - **Before you start**: the sections, types and helpers to read first;
+   - **How to proceed** (the larger exercises): the order in which to write and test the parts;
+   - **Pitfalls**: the mistakes that are easy to make and hard to see;
+   - **When you are done** (some exercises): a check to do by hand;
+   - **Validate**: the tests that `cargo course check` runs;
 6. **going further**: open questions with no single answer, for discussion or further work.
 
-Every solution page gives, for each exercise, links to the functions in the repository, the reference code, and a **How it works** section that explains it line by line where it matters: why the code is written this way, which rule of the specification each branch implements, which test checks what.
+Every solution page gives, for each exercise, links to the functions in the repository, the reference code, then:
+
+- **Approach, step by step**: how to get from the statement to the code, in the order you would write it;
+- **How it works**: the code explained where it matters: why it is written this way, which rule of the specification each branch implements, which test checks what;
+- **Common mistakes**: what a first attempt often gets wrong, and why it is wrong.
+
+If you are stuck, read only the Approach first and try again before looking at the code.
 
 ## The modules
 

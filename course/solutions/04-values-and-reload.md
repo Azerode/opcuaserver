@@ -6,6 +6,12 @@
 
 **Values as 64 bits** · [`to_bits`](../../crates/fastua/src/value.rs#L101), [`from_bits`](../../crates/fastua/src/value.rs#L120), [`inline_size`](../../crates/fastua/src/value.rs#L140)
 
+**Approach, step by step:**
+
+1. `to_bits`: one arm per inline variant, converting through the unsigned type of the same width; floats with `to_bits()`; Boolean as 0 or 1; `_ => 0`.
+2. `from_bits`: `match kind` on the type id and truncate back (`b as u8 as i8` for SByte, `f32::from_bits(b as u32)`).
+3. `inline_size`: the byte width per kind, 0 otherwise.
+
 ```rust
 fn to_bits(v: &Variant) -> u64 {
     match *v {
@@ -26,12 +32,6 @@ fn to_bits(v: &Variant) -> u64 {
 }
 ```
 
-**Approach, step by step:**
-
-1. `to_bits`: one arm per inline variant, converting through the unsigned type of the same width; floats with `to_bits()`; Boolean as 0 or 1; `_ => 0`.
-2. `from_bits`: `match kind` on the type id and truncate back (`b as u8 as i8` for SByte, `f32::from_bits(b as u32)`).
-3. `inline_size`: the byte width per kind, 0 otherwise.
-
 How it works:
 
 - `x as u16 as u64` for an `i16`: the first cast reinterprets the bits, the second zero-extends. A direct `x as u64` would **sign**-extend −7 to `0xFFFF_FFFF_FFFF_FFF9`, and the first two bytes would still be right, but the stored bits would differ for equal values written through different paths, and the change stamp logic compares bits.
@@ -46,6 +46,13 @@ How it works:
 ## Solution 4.2
 
 **A DataValue in a few stores** · [`encode_raw`](../../crates/fastua/src/value.rs#L160)
+
+**Approach, step by step:**
+
+1. Compute the three presence flags (status not Good, source asked and not `NO_SOURCE_TS`, server asked).
+2. Build the mask with shifts of those flags; write it, the type byte and the value bytes.
+3. Write status at the position, advance by `4 * has_status`; the same for each timestamp with 8.
+4. Return the final position.
 
 ```rust
 let size = size as usize;
@@ -64,13 +71,6 @@ n += 8 * server as usize;
 n
 ```
 
-**Approach, step by step:**
-
-1. Compute the three presence flags (status not Good, source asked and not `NO_SOURCE_TS`, server asked).
-2. Build the mask with shifts of those flags; write it, the type byte and the value bytes.
-3. Write status at the position, advance by `4 * has_status`; the same for each timestamp with 8.
-4. Return the final position.
-
 How it works:
 
 - All 8 bytes of `bits` are copied, then the position advances by `size` only: the extra bytes are overwritten by the next field or ignored. A copy of exactly `size` bytes would need a variable-length `memcpy`; a fixed 8-byte copy is one store.
@@ -86,6 +86,12 @@ How it works:
 ## Solution 4.3
 
 **The seqlock reader** · [`ValueCell::raw`](../../crates/fastua/src/value.rs#L407), [`ValueCell::read`](../../crates/fastua/src/value.rs#L428)
+
+**Approach, step by step:**
+
+1. Loop: load `seq` (Acquire); if odd, `spin_loop()` and continue.
+2. Load the four fields (Relaxed), `fence(Acquire)`, load `seq` again; if equal to the first value, return; otherwise continue.
+3. `read`: for an inline kind, use the same loop and convert with `from_bits`; otherwise lock `blob` and clone.
 
 ```rust
 pub fn raw(&self) -> Raw {
@@ -104,12 +110,6 @@ pub fn raw(&self) -> Raw {
 }
 ```
 
-**Approach, step by step:**
-
-1. Loop: load `seq` (Acquire); if odd, `spin_loop()` and continue.
-2. Load the four fields (Relaxed), `fence(Acquire)`, load `seq` again; if equal to the first value, return; otherwise continue.
-3. `read`: for an inline kind, use the same loop and convert with `from_bits`; otherwise lock `blob` and clone.
-
 How it works:
 
 - **Acquire on the first load** of `seq` pairs with the writer's final Release store of `s + 2`: if the reader sees an even `s1` written by a writer, it sees all of that writer's field stores.
@@ -127,6 +127,13 @@ How it works:
 **The seqlock writer** · [`ValueCell::write`](../../crates/fastua/src/value.rs#L457)
 
 The inline path:
+
+**Approach, step by step:**
+
+1. Non-inline: lock `blob`, store, `seq += 2` (Release), unlock, `publish`, hooks.
+2. Inline: loop until `compare_exchange_weak(s, s + 1)` succeeds with `s` even.
+3. `fence(Release)`, store the fields (Relaxed), stage history if enabled.
+4. Store `s + 2` (Release), `publish`, then run the inline hooks if needed.
 
 ```rust
 let mut s = self.seq.load(Ordering::Relaxed);
@@ -156,13 +163,6 @@ if flush || hooks & HOOK_ALARM != 0 {
 }
 ```
 
-**Approach, step by step:**
-
-1. Non-inline: lock `blob`, store, `seq += 2` (Release), unlock, `publish`, hooks.
-2. Inline: loop until `compare_exchange_weak(s, s + 1)` succeeds with `s` even.
-3. `fence(Release)`, store the fields (Relaxed), stage history if enabled.
-4. Store `s + 2` (Release), `publish`, then run the inline hooks if needed.
-
 How it works:
 
 - The CAS makes writers mutually exclusive: two writers cannot both move `seq` from the same even value to odd. `compare_exchange_weak` may fail spuriously; the loop retries with the current value.
@@ -179,6 +179,12 @@ How it works:
 ## Solution 4.5
 
 **Extras, allocated once** · [`ValueCell::extras`](../../crates/fastua/src/value.rs#L310), [`ValueCell::set_history`](../../crates/fastua/src/value.rs#L276)
+
+**Approach, step by step:**
+
+1. `extras`: load the pointer (Acquire); if not null, return a reference.
+2. Otherwise allocate, `compare_exchange(null, new)` (AcqRel on success, Acquire on failure); on failure free your box and use the pointer returned; on success use yours.
+3. `set_history(Some(cap))`: `get_or_init` the history in the extras, set the capacity, set the hook bit; `set_history(None)`: clear the hook bit only.
 
 ```rust
 fn extras(&self) -> &Extras {
@@ -206,12 +212,6 @@ pub fn set_history(&self, capacity: Option<usize>) {
 }
 ```
 
-**Approach, step by step:**
-
-1. `extras`: load the pointer (Acquire); if not null, return a reference.
-2. Otherwise allocate, `compare_exchange(null, new)` (AcqRel on success, Acquire on failure); on failure free your box and use the pointer returned; on success use yours.
-3. `set_history(Some(cap))`: `get_or_init` the history in the extras, set the capacity, set the hook bit; `set_history(None)`: clear the hook bit only.
-
 How it works:
 
 - The pointer goes from null to a box exactly once and is never replaced: the returned reference lives as long as the cell, and `Drop for ValueCell` frees the box. That is why a plain `&Extras` can be handed out without reference counting.
@@ -227,6 +227,11 @@ How it works:
 ## Solution 4.6
 
 **Reload and the per-connection cache** · [`Store::reload`](../../crates/fastua/src/reload.rs#L73), [`Store::cached`](../../crates/fastua/src/reload.rs#L55)
+
+**Approach, step by step:**
+
+1. `reload`: `load_dir`; on error return it. Lock the registry, build from the previous snapshot with generation + 1, store the snapshot, then store the generation (Release). Return it.
+2. `cached`: load the generation (Acquire); if the cache is empty or older, replace it with `load_full()`; return it.
 
 ```rust
 pub fn reload(&self) -> Result<u64, String> {
@@ -248,11 +253,6 @@ pub fn cached<'c>(&self, cache: &'c mut Option<Arc<AddressSpace>>) -> &'c Addres
     cache.as_ref().unwrap()
 }
 ```
-
-**Approach, step by step:**
-
-1. `reload`: `load_dir`; on error return it. Lock the registry, build from the previous snapshot with generation + 1, store the snapshot, then store the generation (Release). Return it.
-2. `cached`: load the generation (Acquire); if the cache is empty or older, replace it with `load_full()`; return it.
 
 How it works:
 

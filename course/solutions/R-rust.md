@@ -6,6 +6,13 @@
 
 **Enums and match: what a NodeId is** · [`NodeId::namespace`](../../crates/fastua/src/types.rs#L48), [`NodeId::is_null`](../../crates/fastua/src/types.rs#L64), [`NodeId::as_ns0`](../../crates/fastua/src/types.rs#L76)
 
+**Approach, step by step:**
+
+1. Write `namespace` first: one arm with four alternatives joined by `|`, each binding `ns`, returning `*ns`.
+2. Write `as_ns0`: one arm with the literal `0` in the namespace position, one `_` arm returning `None`.
+3. Write `is_null`: one arm per kind with the literal namespace 0, then test the identifier; a last `_` arm returns `false`.
+4. Run the two tests: `parse_node_ids` checks the parser that uses these methods, `session_read_write_browse` runs a whole session, which uses `as_ns0` on every request.
+
 ```rust
 pub fn namespace(&self) -> u16 {
     match self {
@@ -31,13 +38,6 @@ pub fn as_ns0(&self) -> Option<u32> {
 }
 ```
 
-**Approach, step by step:**
-
-1. Write `namespace` first: one arm with four alternatives joined by `|`, each binding `ns`, returning `*ns`.
-2. Write `as_ns0`: one arm with the literal `0` in the namespace position, one `_` arm returning `None`.
-3. Write `is_null`: one arm per kind with the literal namespace 0, then test the identifier; a last `_` arm returns `false`.
-4. Run the two tests: `parse_node_ids` checks the parser that uses these methods, `session_read_write_browse` runs a whole session, which uses `as_ns0` on every request.
-
 How it works:
 
 - **One arm for four variants.** `A(ns, _) | B(ns, _) | …` is a single pattern: it matches any of the alternatives, and is allowed because every alternative binds `ns` with the same type. `_` ignores a field. Since there are no other variants, the `match` is exhaustive without a `_ =>` arm, and if someone adds a fifth kind of NodeId, the compiler will point at this function.
@@ -55,6 +55,12 @@ How it works:
 
 **Moving a value: with_namespace** · [`NodeId::with_namespace`](../../crates/fastua/src/types.rs#L54)
 
+**Approach, step by step:**
+
+1. `match self` (not `&self`): you now own the pieces.
+2. In each arm, ignore the old namespace with `_`, bind the identifier as `v`.
+3. Build the same variant with `ns` and `v`.
+
 ```rust
 pub fn with_namespace(self, ns: u16) -> NodeId {
     match self {
@@ -65,12 +71,6 @@ pub fn with_namespace(self, ns: u16) -> NodeId {
     }
 }
 ```
-
-**Approach, step by step:**
-
-1. `match self` (not `&self`): you now own the pieces.
-2. In each arm, ignore the old namespace with `_`, bind the identifier as `v`.
-3. Build the same variant with `ns` and `v`.
 
 How it works:
 
@@ -86,6 +86,12 @@ How it works:
 ## Solution R.3
 
 **Option and string matching: security modes and policies** · [`Mode::from_u32`](../../crates/fastua/src/crypto.rs#L52), [`Policy::from_uri`](../../crates/fastua/src/crypto.rs#L76), [`Policy::uri`](../../crates/fastua/src/crypto.rs#L97)
+
+**Approach, step by step:**
+
+1. `Mode::from_u32`: a `match` on the number, three arms and `_ => None`.
+2. `Policy::from_uri`: a `match` on the string with the four constants; for anything else, ask `Suite::from_uri` and wrap its result.
+3. `Policy::uri`: the reverse `match`, with `Policy::Ecc(s) => s.uri()`.
 
 ```rust
 pub fn from_u32(v: u32) -> Option<Mode> {
@@ -118,12 +124,6 @@ pub fn uri(self) -> &'static str {
 }
 ```
 
-**Approach, step by step:**
-
-1. `Mode::from_u32`: a `match` on the number, three arms and `_ => None`.
-2. `Policy::from_uri`: a `match` on the string with the four constants; for anything else, ask `Suite::from_uri` and wrap its result.
-3. `Policy::uri`: the reverse `match`, with `Policy::Ecc(s) => s.uri()`.
-
 How it works:
 
 - **Constants as patterns.** `URI_NONE` and the others are `const` items of type `&str`; a `match` on a string compares it with each of them in turn. A `let` variable could not be used this way: a name in a pattern that is not a constant would *bind* the value instead of comparing with it.
@@ -140,6 +140,12 @@ How it works:
 ## Solution R.4
 
 **Result and the ? operator** · [`Config::decode`](../../crates/fastua/src/aggregates.rs#L110), [`Config::encode`](../../crates/fastua/src/aggregates.rs#L120)
+
+**Approach, step by step:**
+
+1. Write `Ok(Config { … })` with the five fields in wire order, each value being a read followed by `?`.
+2. Write `encode` as five writes in the same order.
+3. Run the test: the server decodes the filter and writes it back, so a mismatch between the two functions shows up.
 
 ```rust
 pub fn decode(r: &mut crate::codec::Reader) -> crate::codec::DResult<Config> {
@@ -161,12 +167,6 @@ pub fn encode(&self, w: &mut crate::codec::Writer) {
 }
 ```
 
-**Approach, step by step:**
-
-1. Write `Ok(Config { … })` with the five fields in wire order, each value being a read followed by `?`.
-2. Write `encode` as five writes in the same order.
-3. Run the test: the server decodes the filter and writes it back, so a mismatch between the two functions shows up.
-
 How it works:
 
 - **Field order is evaluation order.** The fields of a struct expression are evaluated in the order they are written, so the five reads happen in wire order. Writing the fields in another order would read the wrong bytes into them: the compiler cannot catch that, the round trip of the test can.
@@ -182,6 +182,12 @@ How it works:
 
 **Implementing a trait: Display for NodeId** · [`NodeId::fmt`](../../crates/fastua/src/types.rs#L120)
 
+**Approach, step by step:**
+
+1. Compute `ns` with `self.namespace()` and write the prefix if it is not 0, with `?`.
+2. `match self` and write the identifier part; the `match` is the last expression, so its value is returned.
+3. Run `parse_node_ids`: it formats parsed ids and compares with the input text.
+
 ```rust
 fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     let ns = self.namespace();
@@ -196,12 +202,6 @@ fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     }
 }
 ```
-
-**Approach, step by step:**
-
-1. Compute `ns` with `self.namespace()` and write the prefix if it is not 0, with `?`.
-2. `match self` and write the identifier part; the `match` is the last expression, so its value is returned.
-3. Run `parse_node_ids`: it formats parsed ids and compares with the input text.
 
 How it works:
 
@@ -219,6 +219,13 @@ How it works:
 
 **Generics and closures: decoding an array** · [`Reader::array`](../../crates/fastua/src/codec.rs#L416)
 
+**Approach, step by step:**
+
+1. Read the count: `self.length(min_size)?` gives `Option<usize>`; `unwrap_or(0)` turns a null array into 0 elements.
+2. Allocate once with `Vec::with_capacity(n)`.
+3. Loop `n` times, call `f(self)?`, push the result.
+4. Return `Ok(v)`.
+
 ```rust
 pub fn array<T>(&mut self, min_size: usize, mut f: impl FnMut(&mut Self) -> DResult<T>) -> DResult<Vec<T>> {
     let n = self.length(min_size)?.unwrap_or(0);
@@ -229,13 +236,6 @@ pub fn array<T>(&mut self, min_size: usize, mut f: impl FnMut(&mut Self) -> DRes
     Ok(v)
 }
 ```
-
-**Approach, step by step:**
-
-1. Read the count: `self.length(min_size)?` gives `Option<usize>`; `unwrap_or(0)` turns a null array into 0 elements.
-2. Allocate once with `Vec::with_capacity(n)`.
-3. Loop `n` times, call `f(self)?`, push the result.
-4. Return `Ok(v)`.
 
 How it works:
 
@@ -253,6 +253,13 @@ How it works:
 
 **Iterators and lifetimes: finding a property** · [`Node::property`](../../crates/fastua/src/address_space.rs#L106)
 
+**Approach, step by step:**
+
+1. Start from `self.refs.iter()`.
+2. `filter` on `r.forward && r.type_id == ids::HAS_PROPERTY`.
+3. `map` each reference to `space.node(r.target)`.
+4. `find` the node whose BrowseName is `(0, name)`.
+
 ```rust
 pub fn property<'a>(&self, space: &'a AddressSpace, name: &str) -> Option<&'a Node> {
     self.refs
@@ -262,13 +269,6 @@ pub fn property<'a>(&self, space: &'a AddressSpace, name: &str) -> Option<&'a No
         .find(|n| n.browse_name.ns == 0 && &*n.browse_name.name == name)
 }
 ```
-
-**Approach, step by step:**
-
-1. Start from `self.refs.iter()`.
-2. `filter` on `r.forward && r.type_id == ids::HAS_PROPERTY`.
-3. `map` each reference to `space.node(r.target)`.
-4. `find` the node whose BrowseName is `(0, name)`.
 
 How it works:
 
@@ -285,6 +285,12 @@ How it works:
 
 **Sharing between threads: a Mutex that survives a panic** · [`History::lock`](../../crates/fastua/src/history.rs#L196)
 
+**Approach, step by step:**
+
+1. Lock, with `unwrap_or_else(|e| e.into_inner())` to survive poisoning; keep the guard in a `mut` variable.
+2. Call `self.drain(&mut st)`: `&mut st` gives `&mut Store` through the guard.
+3. Return the guard.
+
 ```rust
 fn lock(&self) -> std::sync::MutexGuard<'_, Store> {
     let mut st = self.store.lock().unwrap_or_else(|e| e.into_inner());
@@ -292,12 +298,6 @@ fn lock(&self) -> std::sync::MutexGuard<'_, Store> {
     st
 }
 ```
-
-**Approach, step by step:**
-
-1. Lock, with `unwrap_or_else(|e| e.into_inner())` to survive poisoning; keep the guard in a `mut` variable.
-2. Call `self.drain(&mut st)`: `&mut st` gives `&mut Store` through the guard.
-3. Return the guard.
 
 How it works:
 
@@ -313,6 +313,12 @@ How it works:
 ## Solution R.9
 
 **Collections and Arc: the table of conditions** · [`Alarms::upsert`](../../crates/fastua/src/alarms.rs#L903), [`Alarms::retain`](../../crates/fastua/src/alarms.rs#L924), [`Alarms::get`](../../crates/fastua/src/alarms.rs#L929)
+
+**Approach, step by step:**
+
+1. `upsert`: lock once; look the id up; if the kind and source match, update and return it with `false`; otherwise build, insert and return with `true`.
+2. `retain`: collect `keep` into a `HashSet` of references, then `retain` on the map.
+3. `get`: lock, `get`, `cloned`.
 
 ```rust
 pub fn upsert(
@@ -345,12 +351,6 @@ pub fn get(&self, id: &NodeId) -> Option<Arc<Condition>> {
 }
 ```
 
-**Approach, step by step:**
-
-1. `upsert`: lock once; look the id up; if the kind and source match, update and return it with `false`; otherwise build, insert and return with `true`.
-2. `retain`: collect `keep` into a `HashSet` of references, then `retain` on the map.
-3. `get`: lock, `get`, `cloned`.
-
 How it works:
 
 - **One lock for the whole upsert.** `let mut map = self.lock();` keeps the guard in a variable, so the lookup and the insert happen under the same lock. Calling `self.lock()` twice (once to look, once to insert) would let another thread change the map in between.
@@ -365,6 +365,12 @@ How it works:
 ## Solution R.10
 
 **Atomics: ids and counters without a lock** · [`Server::next_channel_id`](../../crates/fastua/src/server.rs#L551), [`Server::next_subscription_id`](../../crates/fastua/src/server.rs#L690), [`count_request`](../../crates/fastua/src/services.rs#L333)
+
+**Approach, step by step:**
+
+1. Write `next_channel_id` as a `loop` around `fetch_add(1, Relaxed)` that returns the first non-zero value.
+2. Copy it for subscriptions.
+3. For `count_request`, find the session with `let … else`, take the counters array, increment the totals, then the per-service pair if the type has a slot.
 
 ```rust
 pub fn next_channel_id(&self) -> u32 {
@@ -406,12 +412,6 @@ fn count_request(ctx: &Ctx, header: &RequestHeader, type_id: &NodeId, result: SR
 }
 ```
 
-**Approach, step by step:**
-
-1. Write `next_channel_id` as a `loop` around `fetch_add(1, Relaxed)` that returns the first non-zero value.
-2. Copy it for subscriptions.
-3. For `count_request`, find the session with `let … else`, take the counters array, increment the totals, then the per-service pair if the type has a slot.
-
 How it works:
 
 - **`fetch_add` returns the old value.** The counter starts at 1, so the first caller gets 1 and leaves 2. The read and the write are one indivisible operation: two threads that call it together get two different values, without a lock and without waiting.
@@ -433,6 +433,13 @@ How it works:
 
 **Writing a test** · [`tests::count_and_transitions_on_strings`](../../crates/fastua/src/aggregates.rs#L723)
 
+**Approach, step by step:**
+
+1. Write the `st` closure and the five samples with `let`.
+2. Build the `Window` and a `run` closure around `compute`.
+3. Write the two `assert_eq!`.
+4. Break the code, watch the test fail, undo.
+
 ```rust
 fn count_and_transitions_on_strings() {
     let st = |t: i64, v: &str| Sample {
@@ -450,13 +457,6 @@ fn count_and_transitions_on_strings() {
     assert_eq!(run(2355).value, Variant::Int32(3));
 }
 ```
-
-**Approach, step by step:**
-
-1. Write the `st` closure and the five samples with `let`.
-2. Build the `Window` and a `run` closure around `compute`.
-3. Write the two `assert_eq!`.
-4. Break the code, watch the test fail, undo.
 
 How it works:
 

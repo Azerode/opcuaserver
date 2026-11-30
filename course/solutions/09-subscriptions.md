@@ -6,6 +6,13 @@
 
 **Revising subscription parameters** · [`SubParams::revise`](../../crates/fastua/src/subscription.rs#L734)
 
+**Approach, step by step:**
+
+1. Interval: minimum if not finite or not above the minimum, else `min(max)`.
+2. Keep-alive: `clamp(1, max_keep_alive_count)`.
+3. Lifetime: `max(3 × keep-alive)` after capping at `max_lifetime_count`.
+4. Max notifications: 0 or above the cap becomes the cap.
+
 ```rust
 let interval_ms = if interval_ms.is_finite() && interval_ms > l.min_publishing_interval_ms {
     interval_ms.min(l.max_publishing_interval_ms)
@@ -20,13 +27,6 @@ let cap = l.max_notifications_per_publish;
 let max_notifications = if max_notifications == 0 || max_notifications > cap { cap } else { max_notifications };
 SubParams { interval_ms, lifetime, keepalive, max_notifications, priority }
 ```
-
-**Approach, step by step:**
-
-1. Interval: minimum if not finite or not above the minimum, else `min(max)`.
-2. Keep-alive: `clamp(1, max_keep_alive_count)`.
-3. Lifetime: `max(3 × keep-alive)` after capping at `max_lifetime_count`.
-4. Max notifications: 0 or above the cap becomes the cap.
 
 How it works:
 
@@ -44,6 +44,12 @@ How it works:
 ## Solution 9.2
 
 **A queue that stays inline** · [`Queue::push_back`](../../crates/fastua/src/subscription.rs#L214), [`Queue::pop_front`](../../crates/fastua/src/subscription.rs#L232), [`Queue::pop_back`](../../crates/fastua/src/subscription.rs#L246)
+
+**Approach, step by step:**
+
+1. `push_back`: if nothing is queued, store inline; else, if `one` is used, move it to `many`; then push to `many`. Push the payload of a `TAG_VAR` entry to the back of `vars`.
+2. `pop_front`: from `one` if used, else from the front of `many`; pop the front payload for a `TAG_VAR` entry.
+3. `pop_back`: the same from the back.
 
 ```rust
 fn push_back(&mut self, e: Entry, var: Option<Variant>) {
@@ -90,12 +96,6 @@ fn pop_back(&mut self) -> Option<Entry> {
 }
 ```
 
-**Approach, step by step:**
-
-1. `push_back`: if nothing is queued, store inline; else, if `one` is used, move it to `many`; then push to `many`. Push the payload of a `TAG_VAR` entry to the back of `vars`.
-2. `pop_front`: from `one` if used, else from the front of `many`; pop the front payload for a `TAG_VAR` entry.
-3. `pop_back`: the same from the back.
-
 How it works:
 
 - **Why inline.** Most items keep the default queue size of 1. With `one` in the item itself, a sample costs no heap access and no extra cache line; the `VecDeque` exists only for items that asked for a larger queue, and once created it is reused (`clear` keeps its capacity: no allocation in the steady state).
@@ -110,6 +110,11 @@ How it works:
 ## Solution 9.3
 
 **Overflow policies** · [`Item::push`](../../crates/fastua/src/subscription.rs#L521), [`Item::push_slow`](../../crates/fastua/src/subscription.rs#L532)
+
+**Approach, step by step:**
+
+1. `push`: if the queue size is 1, there is no `many`, the entry is inline and not `TAG_VAR`: overwrite `one` and return; else call `push_slow`.
+2. `push_slow`: if not full, `push_back`. If full with `discardOldest`, `pop_front`, set the bit on the new front (size > 1), then push. Otherwise `pop_back`, set the bit on the new entry (size > 1), push.
 
 ```rust
 #[inline(always)]
@@ -145,11 +150,6 @@ fn push_slow(&mut self, mut e: Entry, var: Option<Variant>) {
 }
 ```
 
-**Approach, step by step:**
-
-1. `push`: if the queue size is 1, there is no `many`, the entry is inline and not `TAG_VAR`: overwrite `one` and return; else call `push_slow`.
-2. `push_slow`: if not full, `push_back`. If full with `discardOldest`, `pop_front`, set the bit on the new front (size > 1), then push. Otherwise `pop_back`, set the bit on the new entry (size > 1), push.
-
 How it works:
 
 - **The fast path** is one store of 32 bytes and a flag. Its conditions guarantee that the generic path would do the same thing: queue of one, no payload to keep in order, no `many` buffer (an item whose queue size was reduced from 3 to 1 may still have one), and no `TAG_VAR` entry inline (its payload would have to be popped). `#[inline(always)]` puts it in the sampling loop; `#[inline(never)]` keeps the slow path out of it.
@@ -165,6 +165,12 @@ How it works:
 ## Solution 9.4
 
 **Triggers and deadbands** · [`Item::changed_bits`](../../crates/fastua/src/subscription.rs#L463), [`percent_to_absolute`](../../crates/fastua/src/subscription.rs#L621), [`Subscription::check_filter`](../../crates/fastua/src/subscription.rs#L1005)
+
+**Approach, step by step:**
+
+1. `changed_bits`: different status is a change; with trigger 0 nothing else; with a deadband compare `|new - last| > deadband` as `f64`; else compare bits; with trigger 2 also compare `src`.
+2. `percent_to_absolute`: `percent / 100 × (high - low)`.
+3. `check_filter`: no filter, return as is; then the checks in the statement's order, converting a percent deadband to absolute with the node's EURange.
 
 ```rust
 fn changed_bits(&self, bits: u64, st: u32, src: i64) -> bool {
@@ -225,12 +231,6 @@ if f.deadband != 0.0 {
 Ok(f)
 ```
 
-**Approach, step by step:**
-
-1. `changed_bits`: different status is a change; with trigger 0 nothing else; with a deadband compare `|new - last| > deadband` as `f64`; else compare bits; with trigger 2 also compare `src`.
-2. `percent_to_absolute`: `percent / 100 × (high - low)`.
-3. `check_filter`: no filter, return as is; then the checks in the statement's order, converting a percent deadband to absolute with the node's EURange.
-
 How it works:
 
 - **Status first.** A status change is a change whatever the trigger and deadband: a value going Bad must always be reported.
@@ -247,6 +247,11 @@ How it works:
 ## Solution 9.5
 
 **Sampling with change stamps** · [`Group::reindex`](../../crates/fastua/src/subscription.rs#L680), [`Subscription::sample_due`](../../crates/fastua/src/subscription.rs#L1479)
+
+**Approach, step by step:**
+
+1. `reindex`: sort the hot entries by stamp address (cell-less last), record where the cell-less part starts, cut runs of equal stamps into blocks with `seen = u64::MAX`.
+2. `sample_due`: rebind on a new generation; for each due group, advance the deadline; for each block, load the stamp (Acquire) and skip if unchanged; otherwise check each item's version and sample those that moved; then sample the cell-less items.
 
 ```rust
 fn reindex(&mut self) {
@@ -318,11 +323,6 @@ for g in 0..self.groups.len() {
 }
 ```
 
-**Approach, step by step:**
-
-1. `reindex`: sort the hot entries by stamp address (cell-less last), record where the cell-less part starts, cut runs of equal stamps into blocks with `seen = u64::MAX`.
-2. `sample_due`: rebind on a new generation; for each due group, advance the deadline; for each block, load the stamp (Acquire) and skip if unchanged; otherwise check each item's version and sample those that moved; then sample the cell-less items.
-
 How it works:
 
 - **Sorting by stamp address.** New cells created by one build of the address space share stamps in blocks of 64, in configuration order (cells kept from the previous snapshot keep their stamps). Sorting the group's items by the stamp's address puts the items of one stamp next to each other, and cuts the group into runs. Items without a cell sort last (`usize::MAX`) and are sampled on every pass from `always` on.
@@ -340,6 +340,13 @@ How it works:
 ## Solution 9.6
 
 **The publishing timer** · [`Subscription::publish_timer`](../../crates/fastua/src/subscription.rs#L1541)
+
+**Approach, step by step:**
+
+1. If `now` is before `next_publish`, return true. Otherwise advance `next_publish` without catch-up.
+2. If no request is queued, increment the lifetime counter; return false if it reached the lifetime.
+3. If a message is already pending, return true.
+4. If publishing is enabled with notifications, or nothing was ever sent, mark pending; else increment the keep-alive counter and mark pending when it reaches the keep-alive count.
 
 ```rust
 fn publish_timer(&mut self, now: u64, has_requests: bool) -> bool {
@@ -371,13 +378,6 @@ fn publish_timer(&mut self, now: u64, has_requests: bool) -> bool {
 }
 ```
 
-**Approach, step by step:**
-
-1. If `now` is before `next_publish`, return true. Otherwise advance `next_publish` without catch-up.
-2. If no request is queued, increment the lifetime counter; return false if it reached the lifetime.
-3. If a message is already pending, return true.
-4. If publishing is enabled with notifications, or nothing was ever sent, mark pending; else increment the keep-alive counter and mark pending when it reaches the keep-alive count.
-
 How it works:
 
 - The specification describes the subscription as a state machine with about thirty transitions. Most of them reduce to three counters and a flag: `lifetime_counter` (cycles without a Publish request), `keepalive_counter` (cycles with nothing to send), `message_sent` (the first message went out) and `pending` (a message is due).
@@ -393,6 +393,13 @@ How it works:
 ## Solution 9.7
 
 **Answering a Publish request** · [`SessionSubs::write_next`](../../crates/fastua/src/subscription.rs#L1871)
+
+**Approach, step by step:**
+
+1. Clean the queue front, handle timeouts, status changes and the no-subscription case.
+2. Pick the pending subscription with the highest priority.
+3. Write either a data message (with retransmission bookkeeping) or a keep-alive.
+4. Reset the counters and write the acknowledgement results.
 
 ```rust
 self.unkept = None;
@@ -482,13 +489,6 @@ write_acks(w, &r.acks);
 Some(self.done(r))
 ```
 
-**Approach, step by step:**
-
-1. Clean the queue front, handle timeouts, status changes and the no-subscription case.
-2. Pick the pending subscription with the highest priority.
-3. Write either a data message (with retransmission bookkeeping) or a keep-alive.
-4. Reset the counters and write the acknowledgement results.
-
 How it works:
 
 - **Requests of another channel.** A session can move to a new channel (ActivateSession after a reconnect). The requests that arrived on the old channel cannot be answered on the new one (a response goes back on the channel its request came from), so they are dropped.
@@ -507,6 +507,12 @@ How it works:
 ## Solution 9.8
 
 **Acknowledge and Republish** · [`Subscription::keep`](../../crates/fastua/src/subscription.rs#L1643), [`Subscription::acknowledge`](../../crates/fastua/src/subscription.rs#L1656), [`Subscription::republish`](../../crates/fastua/src/subscription.rs#L1667)
+
+**Approach, step by step:**
+
+1. `keep`: pop a buffer from `pool` (or a new one), copy the slice or swap with `buf`, push `(seq, buffer)` to `retrans`.
+2. `acknowledge`: find the position of `seq`, remove it, clear the buffer and return it to `pool`; unknown is the error.
+3. `republish`: find `seq` and return its bytes.
 
 ```rust
 fn keep(&mut self, seq: u32, buf: &mut Vec<u8>, start: usize, end: usize, take: bool) {
@@ -538,12 +544,6 @@ pub fn republish(&self, seq: u32) -> Option<&[u8]> {
 }
 ```
 
-**Approach, step by step:**
-
-1. `keep`: pop a buffer from `pool` (or a new one), copy the slice or swap with `buf`, push `(seq, buffer)` to `retrans`.
-2. `acknowledge`: find the position of `seq`, remove it, clear the buffer and return it to `pool`; unknown is the error.
-3. `republish`: find `seq` and return its bytes.
-
 How it works:
 
 - **Two ways to keep.** Copying `buf[start..end]` into a pooled buffer costs a copy of the message. With `take`, the response buffer itself (headers and all) becomes the kept buffer, and the caller gets the empty pooled one in exchange: `std::mem::swap` moves two pointers. `Sent` remembers where the message is inside it.
@@ -558,6 +558,11 @@ How it works:
 ## Solution 9.9
 
 **Triggering links** · [`Subscription::link`](../../crates/fastua/src/subscription.rs#L1367), [`Subscription::fire_links`](../../crates/fastua/src/subscription.rs#L1415)
+
+**Approach, step by step:**
+
+1. `link`: check both ids; on add, push the target if absent and increment `links`; on remove, find it (error if missing), remove and decrement.
+2. `fire_links`: for each linked target in Sampling mode with a non-empty queue, mark it dirty.
 
 ```rust
 pub fn link(&mut self, trigger: u32, target: u32, add: bool) -> Result<(), u32> {
@@ -600,11 +605,6 @@ fn fire_links(&mut self, slot: u32) {
 }
 ```
 
-**Approach, step by step:**
-
-1. `link`: check both ids; on add, push the target if absent and increment `links`; on remove, find it (error if missing), remove and decrement.
-2. `fire_links`: for each linked target in Sampling mode with a non-empty queue, mark it dirty.
-
 How it works:
 
 - **Links are ids, not slots.** A linked item may be deleted and its slot reused; storing ids, and resolving them with `slot` at fire time, never points at the wrong item. `delete_item` also removes links to the deleted item from every other item (that is what `self.links`, the total count, is for: when it is 0 the scan is skipped).
@@ -620,6 +620,13 @@ How it works:
 ## Solution 9.10
 
 **Encoding a NotificationMessage** · [`Subscription::build_message`](../../crates/fastua/src/subscription.rs#L1571)
+
+**Approach, step by step:**
+
+1. Write sequence number, time and a part count of 1 (remember where).
+2. Data changes: open the ExtensionObject, placeholder count, walk dirty items writing their entries within both limits, drain finished slots, patch the count, empty DiagnosticInfo, close.
+3. Events if room is left.
+4. Patch the part count if it is not 1; return the count and `has_notifications()`.
 
 ```rust
 fn build_message(&mut self, now_ticks: i64, limit: usize, w: &mut Writer) -> (u32, bool) {
@@ -674,13 +681,6 @@ fn build_message(&mut self, now_ticks: i64, limit: usize, w: &mut Writer) -> (u3
     (n, self.has_notifications())
 }
 ```
-
-**Approach, step by step:**
-
-1. Write sequence number, time and a part count of 1 (remember where).
-2. Data changes: open the ExtensionObject, placeholder count, walk dirty items writing their entries within both limits, drain finished slots, patch the count, empty DiagnosticInfo, close.
-3. Events if room is left.
-4. Patch the part count if it is not 1; return the count and `has_notifications()`.
 
 How it works:
 

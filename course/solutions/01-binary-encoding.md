@@ -6,6 +6,13 @@
 
 **NodeId from text** · [`NodeId::parse`](../../crates/fastua/src/types.rs#L85)
 
+**Approach, step by step:**
+
+1. Trim the input.
+2. If it starts with `ns=`, split the rest at the first `;`, parse the left part as `u16`; otherwise the namespace is 0 and the rest is the whole text.
+3. Split the rest at the first `=` into kind and value.
+4. `match` on the kind; each arm converts the value and maps a failure to a message that includes the original text.
+
 ```rust
 let text = text.trim();
 let (ns, rest) = match text.strip_prefix("ns=") {
@@ -26,13 +33,6 @@ match kind {
 }
 ```
 
-**Approach, step by step:**
-
-1. Trim the input.
-2. If it starts with `ns=`, split the rest at the first `;`, parse the left part as `u16`; otherwise the namespace is 0 and the rest is the whole text.
-3. Split the rest at the first `=` into kind and value.
-4. `match` on the kind; each arm converts the value and maps a failure to a message that includes the original text.
-
 How it works:
 
 - `split_once(';')` splits on the **first** `;` only, and `split_once('=')` on the first `=`: a string identifier such as `s=a=b;c` keeps everything after `s=`. A hand-written loop over the characters would easily cut it.
@@ -50,6 +50,12 @@ Where it is used: [`config.rs`](../../crates/fastua/src/config.rs) parses each `
 ## Solution 1.2
 
 **Lengths, strings and the hostile client** · [`Reader::length`](../../crates/fastua/src/codec.rs#L142), [`Reader::bytes`](../../crates/fastua/src/codec.rs#L155), [`Reader::str`](../../crates/fastua/src/codec.rs#L163)
+
+**Approach, step by step:**
+
+1. `length`: read an `i32`; negative means null (`Ok(None)`); otherwise convert to `usize` and, if `min_elem_size > 0`, compare `n.saturating_mul(min_elem_size)` with `remaining()`.
+2. `bytes`: `length(1)` (each byte is one byte), then `take(n)` for the slice.
+3. `str`: `bytes()`, then `std::str::from_utf8`, mapping its error to `DecodeError`.
 
 ```rust
 pub fn length(&mut self, min_elem_size: usize) -> DResult<Option<usize>> {
@@ -79,12 +85,6 @@ pub fn str(&mut self) -> DResult<Option<&'a str>> {
 }
 ```
 
-**Approach, step by step:**
-
-1. `length`: read an `i32`; negative means null (`Ok(None)`); otherwise convert to `usize` and, if `min_elem_size > 0`, compare `n.saturating_mul(min_elem_size)` with `remaining()`.
-2. `bytes`: `length(1)` (each byte is one byte), then `take(n)` for the slice.
-3. `str`: `bytes()`, then `std::str::from_utf8`, mapping its error to `DecodeError`.
-
 How it works:
 
 - Any negative length is null, not only −1: the specification says so, and it avoids a special case.
@@ -104,6 +104,11 @@ The test `hostile_lengths_rejected` covers the three attacks: a string claiming 
 
 **The six forms of a NodeId** · [`Writer::node_id_flags`](../../crates/fastua/src/codec.rs#L556), [`Reader::node_id_body`](../../crates/fastua/src/codec.rs#L213)
 
+**Approach, step by step:**
+
+1. Encoder: `match id` with guards in order of size: two-byte (`Numeric(0, v) if v <= 255`), four-byte (`ns <= 255 && v <= 65535`), then the full numeric form, then String, Guid, Opaque. Write the encoding byte OR `flags`, then the fields.
+2. Decoder: `match enc` on 0x00 to 0x05, reading the fields in the same order; anything else is `Err(DecodeError)`.
+
 ```rust
 fn node_id_flags(&mut self, id: &NodeId, flags: u8) {
     match id {
@@ -118,11 +123,6 @@ fn node_id_flags(&mut self, id: &NodeId, flags: u8) {
     }
 }
 ```
-
-**Approach, step by step:**
-
-1. Encoder: `match id` with guards in order of size: two-byte (`Numeric(0, v) if v <= 255`), four-byte (`ns <= 255 && v <= 65535`), then the full numeric form, then String, Guid, Opaque. Write the encoding byte OR `flags`, then the fields.
-2. Decoder: `match enc` on 0x00 to 0x05, reading the fields in the same order; anything else is `Err(DecodeError)`.
 
 How it works:
 
@@ -140,6 +140,13 @@ How it works:
 **Variant, scalars and arrays** · [`Reader::variant_depth`](../../crates/fastua/src/codec.rs#L319), [`Reader::scalar`](../../crates/fastua/src/codec.rs#L358), [`Writer::variant`](../../crates/fastua/src/codec.rs#L672)
 
 The decoder:
+
+**Approach, step by step:**
+
+1. `scalar(ty, depth)`: one `match ty` with an arm per built-in type calling the matching Reader method; 0 gives `Empty`; 24 calls `variant_depth(depth + 1)`; 23, 25 and above give `Err`.
+2. `variant_depth`: check `depth`, read the byte, split the three parts; if not an array, refuse the dimensions bit and return `scalar`.
+3. For an array: `length(1)`, a `Vec::with_capacity`, one `scalar` per element; then, with the dimensions bit, read the dimension array, check each is ≥ 0 and their product equals the count.
+4. `Writer::variant`: a scalar is the type byte and `scalar`; an array is the flagged byte, the count, the elements, the dimensions.
 
 ```rust
 fn variant_depth(&mut self, depth: u32) -> DResult<Variant> {
@@ -169,13 +176,6 @@ fn variant_depth(&mut self, depth: u32) -> DResult<Variant> {
     Ok(Variant::Array(Box::new(VariantArray { type_id: ty, items, dims })))
 }
 ```
-
-**Approach, step by step:**
-
-1. `scalar(ty, depth)`: one `match ty` with an arm per built-in type calling the matching Reader method; 0 gives `Empty`; 24 calls `variant_depth(depth + 1)`; 23, 25 and above give `Err`.
-2. `variant_depth`: check `depth`, read the byte, split the three parts; if not an array, refuse the dimensions bit and return `scalar`.
-3. For an array: `length(1)`, a `Vec::with_capacity`, one `scalar` per element; then, with the dimensions bit, read the dimension array, check each is ≥ 0 and their product equals the count.
-4. `Writer::variant`: a scalar is the type byte and `scalar`; an array is the flagged byte, the count, the elements, the dimensions.
 
 How it works:
 
@@ -208,6 +208,11 @@ _ => { self.u8(v.type_id()); self.scalar(v); }
 ## Solution 1.5
 
 **DataValue** · [`Reader::data_value`](../../crates/fastua/src/codec.rs#L391), [`Writer::data_value`](../../crates/fastua/src/codec.rs#L731)
+
+**Approach, step by step:**
+
+1. Decoder: read the mask, then for each field in wire order, read it if its bit is set.
+2. Encoder: compute the mask from the `Some` fields (status only if non-zero), write it, then the fields in the same wire order.
 
 ```rust
 pub fn data_value(&mut self) -> DResult<DataValue> {
@@ -276,11 +281,6 @@ pub fn data_value(&mut self, dv: &DataValue) {
 }
 ```
 
-**Approach, step by step:**
-
-1. Decoder: read the mask, then for each field in wire order, read it if its bit is set.
-2. Encoder: compute the mask from the `Some` fields (status only if non-zero), write it, then the fields in the same wire order.
-
 How it works:
 
 Both functions follow the mask table. The two points that the test checks:
@@ -297,6 +297,13 @@ In the server, most DataValues are not encoded through this function: a variable
 ## Solution 1.6
 
 **The ReadValueId fast path** · [`Reader::numeric_value_id`](../../crates/fastua/src/codec.rs#L79)
+
+**Approach, step by step:**
+
+1. Match the start of `buf[pos..]` with three slice patterns (forms 0x00, 0x01, 0x02) to get the NodeId and its encoded length; anything else returns `None`.
+2. Get the tail in one call: 8 bytes (attribute id and IndexRange) plus 6 with `encoding` (namespace and name of the DataEncoding).
+3. Check that the IndexRange and the name are null or empty and the namespace is 0.
+4. Read the attribute id, advance `pos` past everything, return.
 
 ```rust
 pub fn numeric_value_id(&mut self, encoding: bool) -> Option<(NodeId, u32)> {
@@ -319,13 +326,6 @@ pub fn numeric_value_id(&mut self, encoding: bool) -> Option<(NodeId, u32)> {
     Some((id, attribute))
 }
 ```
-
-**Approach, step by step:**
-
-1. Match the start of `buf[pos..]` with three slice patterns (forms 0x00, 0x01, 0x02) to get the NodeId and its encoded length; anything else returns `None`.
-2. Get the tail in one call: 8 bytes (attribute id and IndexRange) plus 6 with `encoding` (namespace and name of the DataEncoding).
-3. Check that the IndexRange and the name are null or empty and the namespace is 0.
-4. Read the attribute id, advance `pos` past everything, return.
 
 How it works:
 

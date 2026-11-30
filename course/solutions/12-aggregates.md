@@ -6,6 +6,12 @@
 
 **Processing intervals** · [`intervals`](../../crates/fastua/src/aggregates.rs#L142), [`interval_count`](../../crates/fastua/src/aggregates.rs#L163)
 
+**Approach, step by step:**
+
+1. Compute `lo`, `hi` and the step in ticks (with the rules for 0 or too large).
+2. `interval_count`: the span divided by the step, rounded up; 0 for an empty span.
+3. `intervals`: for each `k`, compute the bounds forward from `lo` or backward from `hi`, clip at the other end, and mark the clipped one partial.
+
 ```rust
 pub fn intervals(start: i64, end: i64, interval_ms: f64) -> impl Iterator<Item = (i64, i64, bool, i64)> {
     let (lo, hi, reverse) = if start <= end { (start, end, false) } else { (end, start, true) };
@@ -39,12 +45,6 @@ pub fn interval_count(start: i64, end: i64, interval_ms: f64) -> usize {
 }
 ```
 
-**Approach, step by step:**
-
-1. Compute `lo`, `hi` and the step in ticks (with the rules for 0 or too large).
-2. `interval_count`: the span divided by the step, rounded up; 0 for an empty span.
-3. `intervals`: for each `k`, compute the bounds forward from `lo` or backward from `hi`, clip at the other end, and mark the clipped one partial.
-
 How it works:
 
 - **One shape for both directions.** The function always works on `lo ≤ hi`, so every interval has `s < e` and the callers never deal with negative spans. Only the order and the reported timestamp depend on the direction: forward, interval `k` is `[lo + k·step, …)` reported at its start; in reverse, it is `[…, hi - k·step)` reported at its end, which is "the start in the direction of the read".
@@ -60,6 +60,11 @@ How it works:
 ## Solution 12.2
 
 **Configuration and inputs** · [`Config::revise`](../../crates/fastua/src/aggregates.rs#L97), [`accepts`](../../crates/fastua/src/aggregates.rs#L68)
+
+**Approach, step by step:**
+
+1. `revise`: with server defaults, return the defaults; else check both percentages ≤ 100 and their sum ≥ 100, or return `BadAggregateConfigurationRejected`.
+2. `accepts`: a type is usable as a number when `bits_as_f64` knows it or it is Boolean; a non-numeric type is refused for the numeric-only aggregates and for DurationInStateZero/NonZero (11307, 11308).
 
 ```rust
 pub fn revise(self) -> Result<Config, u32> {
@@ -81,11 +86,6 @@ pub fn accepts(agg: u32, kind: u8) -> bool {
 }
 ```
 
-**Approach, step by step:**
-
-1. `revise`: with server defaults, return the defaults; else check both percentages ≤ 100 and their sum ≥ 100, or return `BadAggregateConfigurationRejected`.
-2. `accepts`: a type is usable as a number when `bits_as_f64` knows it or it is Boolean; a non-numeric type is refused for the numeric-only aggregates and for DurationInStateZero/NonZero (11307, 11308).
-
 How it works:
 
 - **Server defaults win.** When the client asks for the server's defaults, the other fields are ignored, whatever they hold, and the returned configuration has `use_server_defaults = true`, so the client can see in the revised configuration which values apply.
@@ -101,6 +101,13 @@ How it works:
 ## Solution 12.3
 
 **The value at a time** · [`Calc::at`](../../crates/fastua/src/aggregates.rs#L482)
+
+**Approach, step by step:**
+
+1. Write `get(i)` over the three parts and `n`.
+2. Binary search the first index with time ≥ `t`; if it is good and exactly at `t`, return it as exact.
+3. Find the next good after `t` and the previous good (and the one before it for sloped extrapolation).
+4. Apply the four cases of §2.4.
 
 ```rust
 fn at(&self, t: i64) -> Option<(Variant, u32, bool)> {
@@ -166,13 +173,6 @@ fn at(&self, t: i64) -> Option<(Variant, u32, bool)> {
 }
 ```
 
-**Approach, step by step:**
-
-1. Write `get(i)` over the three parts and `n`.
-2. Binary search the first index with time ≥ `t`; if it is good and exactly at `t`, return it as exact.
-3. Find the next good after `t` and the previous good (and the one before it for sloped extrapolation).
-4. Apply the four cases of §2.4.
-
 How it works:
 
 - **A virtual array.** `before`, the slice and `after` are sorted by time, one after the other. The closure `get(i)` maps an index of the concatenation to the right sample, so the binary search works on the three without copying. `lo` ends on the first sample at or after `t`.
@@ -189,6 +189,12 @@ How it works:
 ## Solution 12.4
 
 **Time-weighted area** · [`Calc::area`](../../crates/fastua/src/aggregates.rs#L548)
+
+**Approach, step by step:**
+
+1. Walk the points: `at(start)`, the raw values (skipping bad ones without `only_good`, marking them with `only_good`), `at(end)`.
+2. For each consecutive pair, add the trapezoid or rectangle, or nothing for a segment starting at a bad point; track the good duration.
+3. Return area, duration (whole interval or good segments) and the status from the share of good time.
 
 ```rust
 fn area(&self, only_good: bool) -> Option<(f64, f64, u32)> {
@@ -236,12 +242,6 @@ fn area(&self, only_good: bool) -> Option<(f64, f64, u32)> {
 }
 ```
 
-**Approach, step by step:**
-
-1. Walk the points: `at(start)`, the raw values (skipping bad ones without `only_good`, marking them with `only_good`), `at(end)`.
-2. For each consecutive pair, add the trapezoid or rectangle, or nothing for a segment starting at a bad point; track the good duration.
-3. Return area, duration (whole interval or good segments) and the status from the share of good time.
-
 How it works:
 
 - **The points.** `first` and `last` are the values at the interval's bounds from `at`, tagged good or not; between them, the raw values. Without `only_good`, bad raw values are dropped from the walk, so the trapezoid jumps from the good value before to the good value after: the bad period is bridged. With `only_good`, bad values stay in the walk as markers (value 0 when their value is not a number, since it is never used).
@@ -258,6 +258,12 @@ How it works:
 ## Solution 12.5
 
 **Quality and state durations** · [`Calc::share_status`](../../crates/fastua/src/aggregates.rs#L464), [`Calc::quality_durations`](../../crates/fastua/src/aggregates.rs#L595), [`Calc::state_duration`](../../crates/fastua/src/aggregates.rs#L613)
+
+**Approach, step by step:**
+
+1. `share_status(good, total)`: compare the good and bad shares with the configured percentages.
+2. `quality_durations`: walk from the interval start with the status of `before` (or bad), adding each segment to the good or bad total until the next value, then to the end.
+3. `state_duration(pred)`: the same walk over good values, adding segments where `pred` holds.
 
 ```rust
 fn share_status(&self, good: f64, total: f64) -> u32 {
@@ -316,12 +322,6 @@ fn state_duration(&self, pred: impl Fn(f64) -> bool) -> f64 {
 }
 ```
 
-**Approach, step by step:**
-
-1. `share_status(good, total)`: compare the good and bad shares with the configured percentages.
-2. `quality_durations`: walk from the interval start with the status of `before` (or bad), adding each segment to the good or bad total until the next value, then to the end.
-3. `state_duration(pred)`: the same walk over good values, adding segments where `pred` holds.
-
 How it works:
 
 - **`share_status`.** The share of good data, in percent, against the two thresholds of the configuration. With the defaults (100 / 100), only an interval with all good data is Good and only one with all bad data is Bad; anything mixed is Uncertain. An empty total (no values for a count, a zero-length interval for a duration) is Good: there is nothing bad to report, and the aggregates that need data return `BadNoData` on their own.
@@ -336,6 +336,12 @@ How it works:
 ## Solution 12.6
 
 **The dispatch** · [`compute`](../../crates/fastua/src/aggregates.rs#L176)
+
+**Approach, step by step:**
+
+1. Build `Calc` and the two result closures.
+2. Write each family of the table in turn, running `basic_aggregates` after each.
+3. Finish with `_ => BadAggregateNotSupported`.
 
 ```rust
 pub fn compute(
@@ -555,12 +561,6 @@ pub fn compute(
 }
 ```
 
-**Approach, step by step:**
-
-1. Build `Calc` and the two result closures.
-2. Write each family of the table in turn, running `basic_aggregates` after each.
-3. Finish with `_ => BadAggregateNotSupported`.
-
 How it works:
 
 - **One builder.** `out(value, status)` stamps every result with the interval's timestamp and the `PARTIAL` bit; `no_data()` is the `BadNoData` result; `same_type(f)` converts back to the variable's type (Double if impossible). Each arm only decides the value and the status.
@@ -580,6 +580,12 @@ How it works:
 ## Solution 12.7
 
 **Aggregate items** · [`Subscription::aggregate_state`](../../crates/fastua/src/subscription.rs#L1093)
+
+**Approach, step by step:**
+
+1. Resolve the node to its cell; refuse a non-numeric type for a numeric-only aggregate.
+2. Revise the configuration and the interval.
+3. Build the `AggState` and the item parameters described in the statement; return them with the revised filter.
 
 ```rust
 fn aggregate_state(
@@ -629,12 +635,6 @@ fn aggregate_state(
     Ok((state, p2, (start, interval_ms, config)))
 }
 ```
-
-**Approach, step by step:**
-
-1. Resolve the node to its cell; refuse a non-numeric type for a numeric-only aggregate.
-2. Revise the configuration and the interval.
-3. Build the `AggState` and the item parameters described in the statement; return them with the revised filter.
 
 How it works:
 

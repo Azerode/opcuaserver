@@ -8,6 +8,13 @@
 
 The function is one `match` on `(attribute, &node.kind)`:
 
+**Approach, step by step:**
+
+1. `match attribute` on the attribute id.
+2. For the common attributes, build the Variant from the node's fields.
+3. For class-specific ones, `match` on `node.kind` and return `None` when the class lacks the attribute.
+4. Compute UserAccessLevel from AccessLevel and `can_write`; Historizing from `ACCESS_HISTORY_READ`.
+
 ```rust
 Some(match (attribute, &node.kind) {
     (NODE_ID, _) => Variant::NodeId(Box::new(node.id.clone())),
@@ -30,13 +37,6 @@ Some(match (attribute, &node.kind) {
 })
 ```
 
-**Approach, step by step:**
-
-1. `match attribute` on the attribute id.
-2. For the common attributes, build the Variant from the node's fields.
-3. For class-specific ones, `match` on `node.kind` and return `None` when the class lacks the attribute.
-4. Compute UserAccessLevel from AccessLevel and `can_write`; Historizing from `ACCESS_HISTORY_READ`.
-
 How it works:
 
 - Matching on the tuple lets one arm cover several classes with an or-pattern that binds the same field (`is_abstract`) in each: the compiler checks that every alternative binds it with the same type.
@@ -55,6 +55,12 @@ How it works:
 
 The loop body:
 
+**Approach, step by step:**
+
+1. `write_cell`: try the cell's own encoder into a stack buffer; otherwise build mask and fields from `cell.read()`.
+2. `write_attribute`: Value of a variable goes through the `ACCESS_READ` check and `write_value`; other attributes through `attribute_value`.
+3. `read`: session, parameters, count; then per item the fast path (`numeric_value_id`) or the generic decode, the node lookup and the attribute, writing each result immediately.
+
 ```rust
 let (id, attribute, range, enc_name) = match r.numeric_value_id(true) {
     Some((id, attribute)) => (id, attribute, None, None),
@@ -71,12 +77,6 @@ if let Some(range) = range.filter(|s| !s.is_empty()) { read_range(w, space, node
 if enc_name.is_some_and(|s| !s.is_empty()) { /* BadDataEncodingUnsupported / Invalid */ continue; }
 write_attribute(w, space, node, attribute, ts, can_write);
 ```
-
-**Approach, step by step:**
-
-1. `write_cell`: try the cell's own encoder into a stack buffer; otherwise build mask and fields from `cell.read()`.
-2. `write_attribute`: Value of a variable goes through the `ACCESS_READ` check and `write_value`; other attributes through `attribute_value`.
-3. `read`: session, parameters, count; then per item the fast path (`numeric_value_id`) or the generic decode, the node lookup and the attribute, writing each result immediately.
 
 How it works:
 
@@ -96,6 +96,12 @@ How it works:
 **Write** · [`write`](../../crates/fastua/src/services.rs#L1209)
 
 The per-item closure:
+
+**Approach, step by step:**
+
+1. Per item: decode the WriteValue, then apply the checks in the given order, writing the first failing code.
+2. With a range, delegate to `write_range`; otherwise check the scalar type and write the cell with the given status and source timestamp.
+3. If events are active, read the old value before the write and raise the audit event after it.
 
 ```rust
 let code = (|| {
@@ -120,12 +126,6 @@ let code = (|| {
 let code = code.err().unwrap_or(status::GOOD);
 ```
 
-**Approach, step by step:**
-
-1. Per item: decode the WriteValue, then apply the checks in the given order, writing the first failing code.
-2. With a range, delegate to `write_range`; otherwise check the scalar type and write the cell with the given status and source timestamp.
-3. If events are active, read the old value before the write and raise the audit event after it.
-
 How it works:
 
 - An immediately called closure is the idiomatic way to use `?` for a per-item result without a separate function and its long parameter list.
@@ -141,6 +141,12 @@ How it works:
 ## Solution 6.4
 
 **Index ranges** · [`parse_range`](../../crates/fastua/src/services.rs#L968), [`apply_range`](../../crates/fastua/src/services.rs#L992), [`splice_range`](../../crates/fastua/src/services.rs#L1029)
+
+**Approach, step by step:**
+
+1. `parse_range`: split on `:`, require digits only on each side, convert, check `i < j`.
+2. `apply_range`: clip the end to the length; return the sub-array, substring or sub-bytes; an empty result is `BadIndexRangeNoData`.
+3. `splice_range`: check the type, that `hi` is inside and that the new value has exactly `hi - lo + 1` elements; then replace them.
 
 ```rust
 pub fn parse_range(s: &str) -> Result<(usize, usize), bool> {
@@ -163,12 +169,6 @@ pub fn parse_range(s: &str) -> Result<(usize, usize), bool> {
 }
 ```
 
-**Approach, step by step:**
-
-1. `parse_range`: split on `:`, require digits only on each side, convert, check `i < j`.
-2. `apply_range`: clip the end to the length; return the sub-array, substring or sub-bytes; an empty result is `BadIndexRangeNoData`.
-3. `splice_range`: check the type, that `hi` is inside and that the new value has exactly `hi - lo + 1` elements; then replace them.
-
 How it works:
 
 - `str::parse::<usize>` alone would accept `+3`: the explicit digit check refuses it, as the NumericRange grammar does.
@@ -187,6 +187,14 @@ How it works:
 
 **Browse and BrowseNext** · [`BrowseSpec::matches`](../../crates/fastua/src/services.rs#L1319), [`write_reference`](../../crates/fastua/src/services.rs#L1331), [`browse_refs`](../../crates/fastua/src/services.rs#L1362), [`browse_one`](../../crates/fastua/src/services.rs#L1388), [`browse_next`](../../crates/fastua/src/services.rs#L1491)
 
+**Approach, step by step:**
+
+1. `matches`: direction, then type with `ref_type_matches`, then the class mask.
+2. `write_reference`: every field, value or null by mask bit.
+3. `browse_refs`: iterate from `from`, skip non-matching, write up to `max`, return the count and the next matching index if any.
+4. `browse_one`: status, continuation point (stored if needed), count, scratch bytes.
+5. `browse_next`: `swap_remove` each point, release or continue.
+
 ```rust
 fn browse_refs(space: &AddressSpace, node: u32, spec: &BrowseSpec, from: usize, max: usize,
                scratch: &mut Vec<u8>) -> (usize, Option<usize>) {
@@ -202,14 +210,6 @@ fn browse_refs(space: &AddressSpace, node: u32, spec: &BrowseSpec, from: usize, 
     (count, None)
 }
 ```
-
-**Approach, step by step:**
-
-1. `matches`: direction, then type with `ref_type_matches`, then the class mask.
-2. `write_reference`: every field, value or null by mask bit.
-3. `browse_refs`: iterate from `from`, skip non-matching, write up to `max`, return the count and the next matching index if any.
-4. `browse_one`: status, continuation point (stored if needed), count, scratch bytes.
-5. `browse_next`: `swap_remove` each point, release or continue.
 
 How it works:
 
@@ -230,6 +230,12 @@ How it works:
 **TranslateBrowsePaths** · [`translate`](../../crates/fastua/src/services.rs#L1527)
 
 The walk:
+
+**Approach, step by step:**
+
+1. Decode each path completely, then check start node, empty path and empty names.
+2. Walk the elements with two vectors, `current` and `next`.
+3. Write the targets of the final `current`, or the error.
 
 ```rust
 current.clear();
@@ -252,12 +258,6 @@ for (rt, inverse, subtypes, name) in &elements {
     if current.is_empty() { break; }
 }
 ```
-
-**Approach, step by step:**
-
-1. Decode each path completely, then check start node, empty path and empty names.
-2. Walk the elements with two vectors, `current` and `next`.
-3. Write the targets of the final `current`, or the error.
 
 How it works:
 

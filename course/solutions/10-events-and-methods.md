@@ -6,6 +6,12 @@
 
 **Type hierarchy and field lookup** · [`is_subtype`](../../crates/fastua/src/events.rs#L459), [`declared`](../../crates/fastua/src/events.rs#L484), [`field`](../../crates/fastua/src/events.rs#L474)
 
+**Approach, step by step:**
+
+1. `is_subtype`: walk `parent` from `t` until you meet `of` (true) or pass BaseEventType (false).
+2. `declared`: walk up from `t`, searching each type's fields for `name`; return its declaration id.
+3. `field`: try `declared`; if absent, search the subtypes of `t` in the table (a null field for events that lack it).
+
 ```rust
 pub fn is_subtype(mut t: u32, of: u32) -> bool {
     loop {
@@ -42,12 +48,6 @@ fn field(t: u32, name: &str) -> Option<u32> {
 }
 ```
 
-**Approach, step by step:**
-
-1. `is_subtype`: walk `parent` from `t` until you meet `of` (true) or pass BaseEventType (false).
-2. `declared`: walk up from `t`, searching each type's fields for `name`; return its declaration id.
-3. `field`: try `declared`; if absent, search the subtypes of `t` in the table (a null field for events that lack it).
-
 How it works:
 
 - The hierarchy is a tree rooted at `BaseEventType`, whose `parent` is not an event type: both walks stop there explicitly instead of relying on `def` failing, and an unknown type stops them too.
@@ -63,6 +63,11 @@ How it works:
 ## Solution 10.2
 
 **Parsing an EventFilter** · [`read_simple_operand`](../../crates/fastua/src/events.rs#L771), [`parse_filter`](../../crates/fastua/src/events.rs#L811)
+
+**Approach, step by step:**
+
+1. `read_simple_operand`: decode type, path, attribute and range; map the cases of the statement to a field id or an error code.
+2. `parse_filter`: decode select clauses, each through `read_simple_operand`; then the where elements: operator, operands (decoded by their ExtensionObject type), then the element status in the given order.
 
 ```rust
 fn read_simple_operand(r: &mut Reader) -> DResult<Result<Field, u32>> {
@@ -161,11 +166,6 @@ if filter.select.is_empty() {
 Ok((filter, result))
 ```
 
-**Approach, step by step:**
-
-1. `read_simple_operand`: decode type, path, attribute and range; map the cases of the statement to a field id or an error code.
-2. `parse_filter`: decode select clauses, each through `read_simple_operand`; then the where elements: operator, operands (decoded by their ExtensionObject type), then the element status in the given order.
-
 How it works:
 
 - **Two kinds of failure.** `DResult` (the outer `Result`) is for bytes that cannot be decoded: the request is malformed and the item fails with `BadEventFilterInvalid`. The inner `Result<Field, u32>` is a semantic problem with one clause: the clause gets its own status in the EventFilterResult, so the client can tell which of its clauses is wrong. The filter is still built (with a null field or a null literal in place) so that the indices of the other clauses and operands stay right.
@@ -183,6 +183,14 @@ How it works:
 ## Solution 10.3
 
 **Like** · [`like`](../../crates/fastua/src/events.rs#L930)
+
+**Approach, step by step:**
+
+1. Empty pattern: match only an empty string.
+2. `%`: try the rest of the pattern at every position of the string.
+3. `_`: consume one character.
+4. `[`: parse the set up to `]` (negation, ranges), test the current character; unclosed means a literal.
+5. Any other character: must equal the current one.
 
 ```rust
 fn like(s: &[char], p: &[char]) -> bool {
@@ -217,14 +225,6 @@ fn like(s: &[char], p: &[char]) -> bool {
 }
 ```
 
-**Approach, step by step:**
-
-1. Empty pattern: match only an empty string.
-2. `%`: try the rest of the pattern at every position of the string.
-3. `_`: consume one character.
-4. `[`: parse the set up to `]` (negation, ranges), test the current character; unclosed means a literal.
-5. Any other character: must equal the current one.
-
 How it works:
 
 - The function matches the first pattern element and recurses on the rest. An empty pattern matches only an empty string.
@@ -241,6 +241,11 @@ How it works:
 ## Solution 10.4
 
 **Three-valued evaluation** · [`compare`](../../crates/fastua/src/events.rs#L884), [`EventFilter::eval`](../../crates/fastua/src/events.rs#L982)
+
+**Approach, step by step:**
+
+1. `compare`: try numbers (both convertible), then booleans, dates, status codes, strings, else equality; return an `Ordering` or `None`.
+2. `eval(i)`: evaluate element `i` by operator, recursing into element operands; map each operator to its rule from the statement.
 
 ```rust
 fn compare(a: &Variant, b: &Variant) -> Option<Cmp> {
@@ -318,11 +323,6 @@ match e.op {
 }
 ```
 
-**Approach, step by step:**
-
-1. `compare`: try numbers (both convertible), then booleans, dates, status codes, strings, else equality; return an `Ordering` or `None`.
-2. `eval(i)`: evaluate element `i` by operator, recursing into element operands; map each operator to its rule from the statement.
-
 How it works:
 
 - **Null as `None`.** A field the event does not have, a null literal and the result of a comparison with null are all `None`. The `?` operator propagates null through comparisons for free: `Severity > 500` on an event without a severity is null, not false.
@@ -340,6 +340,11 @@ How it works:
 ## Solution 10.5
 
 **The event bus** · [`EventBus::emit`](../../crates/fastua/src/events.rs#L617), [`EventBus::since`](../../crates/fastua/src/events.rs#L645)
+
+**Approach, step by step:**
+
+1. `emit`: return if nobody listens and no history is kept; lock; record in the history if allowed; push into the ring (overwriting the oldest); increment `head` (Release).
+2. `since`: load `head` (Acquire); if equal to the cursor return; lock; compute how many events are still in the ring; call `f` on each after the cursor; return the new cursor and whether some were lost.
 
 ```rust
 pub fn emit(&self, ev: Event) {
@@ -378,11 +383,6 @@ fn since(&self, cursor: u64, mut f: impl FnMut(&Event)) -> (u64, bool) {
 }
 ```
 
-**Approach, step by step:**
-
-1. `emit`: return if nobody listens and no history is kept; lock; record in the history if allowed; push into the ring (overwriting the oldest); increment `head` (Release).
-2. `since`: load `head` (Acquire); if equal to the cursor return; lock; compute how many events are still in the ring; call `f` on each after the cursor; return the new cursor and whether some were lost.
-
 How it works:
 
 - **Free when unused.** Two relaxed loads and a return: a server without event subscribers and without event history pays nothing for raising events. Callers also check `active()` before building an event at all (building one allocates its field list).
@@ -399,6 +399,12 @@ How it works:
 ## Solution 10.6
 
 **Event queues with overflow events** · [`EventItem::poll`](../../crates/fastua/src/events.rs#L1132), [`EventItem::push`](../../crates/fastua/src/events.rs#L1161), [`EventItem::overflow`](../../crates/fastua/src/events.rs#L1187)
+
+**Approach, step by step:**
+
+1. `poll`: compare cursor and head; take the new events; keep those for everyone or for this subscription/item; queue those that pass the filter (refresh markers always); call `overflow` if events were lost.
+2. `push`: implement the two policies as described, keeping at most one overflow event.
+3. `overflow`: add the single overflow event at the policy's end, making room if needed.
 
 ```rust
 pub fn poll(&mut self) -> bool {
@@ -470,12 +476,6 @@ fn overflow(&mut self) {
 }
 ```
 
-**Approach, step by step:**
-
-1. `poll`: compare cursor and head; take the new events; keep those for everyone or for this subscription/item; queue those that pass the filter (refresh markers always); call `overflow` if events were lost.
-2. `push`: implement the two policies as described, keeping at most one overflow event.
-3. `overflow`: add the single overflow event at the policy's end, making room if needed.
-
 How it works:
 
 - **The fast check.** Most passes find `head == cursor` with one atomic load and return. The bus is cloned (an `Arc`) so that the closure can borrow `self` mutably while the bus is borrowed.
@@ -494,6 +494,13 @@ How it works:
 ## Solution 10.7
 
 **Call** · [`call_method`](../../crates/fastua/src/sub_services.rs#L610), [`subscription_argument`](../../crates/fastua/src/sub_services.rs#L683)
+
+**Approach, step by step:**
+
+1. Build the `Caller` with the session's identity, rights and the two closures.
+2. Call `alarms::call`; map its result as described.
+3. Otherwise handle GetMonitoredItems and ResendData with `subscription_argument`.
+4. `subscription_argument`: a slice pattern on the arguments: none is `BadArgumentsMissing`, one UInt32 gives its value, one of another type is `BadInvalidArgument` with `BadTypeMismatch` for that argument, more is `BadTooManyArguments`.
 
 ```rust
 let fail = |code| Err((code, Vec::new()));
@@ -566,13 +573,6 @@ fn subscription_argument(args: &[Variant]) -> Result<u32, (u32, Vec<u32>)> {
     }
 }
 ```
-
-**Approach, step by step:**
-
-1. Build the `Caller` with the session's identity, rights and the two closures.
-2. Call `alarms::call`; map its result as described.
-3. Otherwise handle GetMonitoredItems and ResendData with `subscription_argument`.
-4. `subscription_argument`: a slice pattern on the arguments: none is `BadArgumentsMissing`, one UInt32 gives its value, one of another type is `BadInvalidArgument` with `BadTypeMismatch` for that argument, more is `BadTooManyArguments`.
 
 How it works:
 

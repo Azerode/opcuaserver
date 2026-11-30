@@ -6,6 +6,11 @@
 
 **A sorted, bounded ring** · [`lower`](../../crates/fastua/src/history.rs#L106), [`upper`](../../crates/fastua/src/history.rs#L111), [`Store::insert`](../../crates/fastua/src/history.rs#L116)
 
+**Approach, step by step:**
+
+1. `lower`: `raw.partition_point(|s| s.source_ts < ts)`. `upper`: `partition_point(|s| s.source_ts <= ts)`.
+2. `insert`: if full, pop the oldest; if the new value is not older than the last, push it at the back; otherwise insert at `upper(ts)`.
+
 ```rust
 fn lower(raw: &VecDeque<Sample>, ts: i64) -> usize {
     raw.partition_point(|s| s.source_ts < ts)
@@ -28,11 +33,6 @@ fn insert(&mut self, s: Sample) {
 }
 ```
 
-**Approach, step by step:**
-
-1. `lower`: `raw.partition_point(|s| s.source_ts < ts)`. `upper`: `partition_point(|s| s.source_ts <= ts)`.
-2. `insert`: if full, pop the oldest; if the new value is not older than the last, push it at the back; otherwise insert at `upper(ts)`.
-
 How it works:
 
 - `partition_point` is a binary search on a predicate that is true for a prefix and false after it. `lower` returns the first value at `ts` or later, `upper` the first value strictly after `ts`; `[lower, upper)` holds exactly the values at `ts`. `VecDeque` supports it although its storage may wrap.
@@ -47,6 +47,11 @@ How it works:
 ## Solution 11.2
 
 **Staging and draining** · [`History::stage`](../../crates/fastua/src/history.rs#L251), [`History::drain`](../../crates/fastua/src/history.rs#L203)
+
+**Approach, step by step:**
+
+1. `stage`: if the ring is full, flush first; write the slot with plain stores; move `tail` with Release; return whether half the ring is in use.
+2. `drain`: load `tail` (Acquire); convert slots `head..tail` to samples; if they are in order after the newest stored value, evict once, append (skipping the oldest beyond capacity), copy to the journal; else insert each with `push_new`; store `head` (Release).
 
 ```rust
 pub(crate) fn stage(&self, bits: u64, status: u32, source_ts: i64, server_ts: i64) -> bool {
@@ -103,11 +108,6 @@ fn drain(&self, st: &mut Store) {
 }
 ```
 
-**Approach, step by step:**
-
-1. `stage`: if the ring is full, flush first; write the slot with plain stores; move `tail` with Release; return whether half the ring is in use.
-2. `drain`: load `tail` (Acquire); convert slots `head..tail` to samples; if they are in order after the newest stored value, evict once, append (skipping the oldest beyond capacity), copy to the journal; else insert each with `push_new`; store `head` (Release).
-
 How it works:
 
 - **Single producer, single consumer.** The producer is whoever holds the cell's seqlock (module 4, `ValueCell::write`), so there is never more than one. The consumer is whoever holds the store mutex. Each side owns one index: the producer writes `tail`, the consumer writes `head`. That is the classic SPSC ring, without compare-and-swap.
@@ -130,6 +130,13 @@ How it works:
 The full function is long; here are its parts.
 
 Arguments, direction and the index view:
+
+**Approach, step by step:**
+
+1. Validate the times and choose the direction.
+2. Lock, and prepare the list (raw, or modified through a sorted index vector) behind one `sample(i)` closure.
+3. Compute `[lo, hi)` with `partition_point`, from the resume point when there is one.
+4. Emit the start bound, the values (skipping `resume.skip` duplicates), then the end bound, each through `emit`, which stops at `max` and records the resume point.
 
 ```rust
 let (s_set, e_set) = (q.start != 0, q.end != 0);
@@ -240,13 +247,6 @@ if !stopped && bounds && e_set && s_set && q.start != q.end {
 Ok(more)
 ```
 
-**Approach, step by step:**
-
-1. Validate the times and choose the direction.
-2. Lock, and prepare the list (raw, or modified through a sorted index vector) behind one `sample(i)` closure.
-3. Compute `[lo, hi)` with `partition_point`, from the resume point when there is one.
-4. Emit the start bound, the values (skipping `resume.skip` duplicates), then the end bound, each through `emit`, which stops at `max` and records the resume point.
-
 How it works:
 
 - **Validation.** Both times unspecified is an error; only one of them is allowed only with a `max`, otherwise "everything after start" would be unbounded.
@@ -265,6 +265,12 @@ How it works:
 ## Solution 11.4
 
 **Values at given times** · [`History::read_at_time`](../../crates/fastua/src/history.rs#L499)
+
+**Approach, step by step:**
+
+1. Lock once; for each requested time, find the neighbours with `lower`.
+2. Exact hit: return it. After the last value (no next neighbour): the last value, UncertainDataSubNormal with `INTERPOLATED` (stepped extrapolation). Before the first value: `BadNoData`.
+3. Otherwise compute the value (sloped or stepped) and the status, adding `INTERPOLATED`.
 
 ```rust
 pub fn read_at_time(&self, times: &[i64], stepped: bool) -> Vec<Sample> {
@@ -305,12 +311,6 @@ pub fn read_at_time(&self, times: &[i64], stepped: bool) -> Vec<Sample> {
 }
 ```
 
-**Approach, step by step:**
-
-1. Lock once; for each requested time, find the neighbours with `lower`.
-2. Exact hit: return it. After the last value (no next neighbour): the last value, UncertainDataSubNormal with `INTERPOLATED` (stepped extrapolation). Before the first value: `BadNoData`.
-3. Otherwise compute the value (sloped or stepped) and the status, adding `INTERPOLATED`.
-
 How it works:
 
 - **Exact hit**: `lower` finds the first value at `t` or later; if it is at `t`, it is returned as stored (with its own status, no Interpolated bit).
@@ -326,6 +326,13 @@ How it works:
 ## Solution 11.5
 
 **Updates, deletes and the modification log** · [`Store::log`](../../crates/fastua/src/history.rs#L136), [`History::update`](../../crates/fastua/src/history.rs#L567), [`History::delete_raw`](../../crates/fastua/src/history.rs#L590), [`History::delete_at`](../../crates/fastua/src/history.rs#L610)
+
+**Approach, step by step:**
+
+1. `log`: push the entry, evicting the oldest when full; set `rewrite` when persisting.
+2. `update`: per value, find an existing value with the same timestamp; replace (log old) or insert (log new) according to the requested mode, with the right per-value status.
+3. `delete_raw`: remove the range, logging each deleted value, or remove log entries when `modified`.
+4. `delete_at`: remove the values at the given times, one status each.
 
 ```rust
 fn log(&mut self, sample: Sample, kind: u32, user: &Arc<str>, now: i64) {
@@ -389,13 +396,6 @@ pub fn delete_at(&self, ts: i64, user: &Arc<str>, now: i64) -> u32 {
 }
 ```
 
-**Approach, step by step:**
-
-1. `log`: push the entry, evicting the oldest when full; set `rewrite` when persisting.
-2. `update`: per value, find an existing value with the same timestamp; replace (log old) or insert (log new) according to the requested mode, with the right per-value status.
-3. `delete_raw`: remove the range, logging each deleted value, or remove log entries when `modified`.
-4. `delete_at`: remove the values at the given times, one status each.
-
 How it works:
 
 - **A table of four cases.** Matching on `(mode, exists)` writes the specification's rules as data: Insert needs a free timestamp, Replace an existing one, Update takes either. An unknown mode reaches the last arm.
@@ -413,6 +413,11 @@ How it works:
 ## Solution 11.6
 
 **Stateless continuation points** · [`cp_encode`](../../crates/fastua/src/history.rs#L628), [`cp_decode`](../../crates/fastua/src/history.rs#L638)
+
+**Approach, step by step:**
+
+1. `cp_encode`: `FH`, node hash (u32 LE), kind byte, `ts` (i64 LE), `skip` (u32 LE).
+2. `cp_decode`: check length, prefix, hash and kind; read `ts` and `skip`.
 
 ```rust
 fn cp_encode(node: &NodeId, kind: u8, r: Resume) -> Vec<u8> {
@@ -437,11 +442,6 @@ fn cp_decode(node: &NodeId, kind: u8, b: &[u8]) -> Result<Resume, u32> {
 }
 ```
 
-**Approach, step by step:**
-
-1. `cp_encode`: `FH`, node hash (u32 LE), kind byte, `ts` (i64 LE), `skip` (u32 LE).
-2. `cp_decode`: check length, prefix, hash and kind; read `ts` and `skip`.
-
 How it works:
 
 - **The position is the state.** A raw read resumes from a timestamp and a skip count; a ring position would be invalidated by every write, a timestamp is not. So the whole state fits in the continuation point, and the server stores nothing: no per-session table, no limit to enforce (`MaxHistoryContinuationPoints` is advertised as 0, no limit), no timeout, and `releaseContinuationPoints` is a no-op that answers Good.
@@ -456,6 +456,11 @@ How it works:
 ## Solution 11.7
 
 **History files** · [`read_file`](../../crates/fastua/src/persist.rs#L165), [`Persistence::write`](../../crates/fastua/src/persist.rs#L72)
+
+**Approach, step by step:**
+
+1. `read_file`: open (missing means rewrite); check the header (kind and key); read records until the end or a torn one; return values, modifications and the rewrite flag.
+2. `write`: get the records with `take_for_disk`; for a rewrite, write header and all records to `.tmp`, sync, rename; for an append, open in append mode (header if new), write, sync; count records and request a rewrite past `2 × capacity + 1024`.
 
 ```rust
 fn read_file(path: &Path, kind: u8, key: &str) -> (Vec<Sample>, Vec<Modified>, bool) {
@@ -540,11 +545,6 @@ if *records > 2 * h.capacity() + 1024 {
 }
 Ok(())
 ```
-
-**Approach, step by step:**
-
-1. `read_file`: open (missing means rewrite); check the header (kind and key); read records until the end or a torn one; return values, modifications and the rewrite flag.
-2. `write`: get the records with `take_for_disk`; for a rewrite, write header and all records to `.tmp`, sync, rename; for an append, open in append mode (header if new), write, sync; count records and request a rewrite past `2 × capacity + 1024`.
 
 How it works:
 

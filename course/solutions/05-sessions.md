@@ -6,6 +6,12 @@
 
 **The RequestHeader** · [`RequestHeader::decode`](../../crates/fastua/src/services.rs#L77)
 
+**Approach, step by step:**
+
+1. Peek 46 bytes; if they match the three markers, read the fields from the array with `from_le_bytes`, advance by 46, set `now`, return.
+2. Otherwise decode field by field, in wire order, with the Reader.
+3. For the AdditionalHeader, compare its type with `ADDITIONAL_PARAMETERS_ENCODING` and ask `requests_ecdh(body)`.
+
 ```rust
 if let Some(b) = r.peek::<46>() {
     if b[0] == 0x04 && b[35..39] == [0xFF; 4] && b[43..46] == [0, 0, 0] {
@@ -40,12 +46,6 @@ The offsets, from the field sizes:
 | 39 | 4 | TimeoutHint |
 | 43 | 3 | AdditionalHeader: null NodeId (`00 00`) + encoding `00` |
 
-**Approach, step by step:**
-
-1. Peek 46 bytes; if they match the three markers, read the fields from the array with `from_le_bytes`, advance by 46, set `now`, return.
-2. Otherwise decode field by field, in wire order, with the Reader.
-3. For the AdditionalHeader, compare its type with `ADDITIONAL_PARAMETERS_ENCODING` and ask `requests_ecdh(body)`.
-
 How it works:
 
 - `peek::<46>()` returns `Option<&[u8; 46]>`: after it, every index below 46 is checked at compile time, so the field reads have no bounds checks at all.
@@ -60,6 +60,12 @@ How it works:
 ## Solution 5.2
 
 **Responses and faults** · [`write_response_header`](../../crates/fastua/src/services.rs#L109), [`begin_raw`](../../crates/fastua/src/services.rs#L252), [`write_fault`](../../crates/fastua/src/services.rs#L267)
+
+**Approach, step by step:**
+
+1. `write_response_header`: i64 timestamp, u32 handle, u32 result, byte 0 (DiagnosticInfo), i32 -1 (StringTable), then the null ExtensionObject (NodeId 0 and encoding byte 0).
+2. `begin_raw`: fill a `[u8; 32]` with the four-byte NodeId (4 bytes) and the 24-byte header, then `raw_prefix(&buf[..28])`.
+3. `write_fault`: the ServiceFault NodeId, then `write_response_header` with the code.
 
 ```rust
 pub fn begin_raw(w: &mut Writer, response_type: u32, now: i64, handle: u32) {
@@ -76,12 +82,6 @@ pub fn begin_raw(w: &mut Writer, response_type: u32, now: i64, handle: u32) {
 }
 ```
 
-**Approach, step by step:**
-
-1. `write_response_header`: i64 timestamp, u32 handle, u32 result, byte 0 (DiagnosticInfo), i32 -1 (StringTable), then the null ExtensionObject (NodeId 0 and encoding byte 0).
-2. `begin_raw`: fill a `[u8; 32]` with the four-byte NodeId (4 bytes) and the 24-byte header, then `raw_prefix(&buf[..28])`.
-3. `write_fault`: the ServiceFault NodeId, then `write_response_header` with the code.
-
 How it works:
 
 - 4 + 8 + 4 + 4 + 1 + 4 + 3 = 28 bytes. Zeros are free (the array starts zeroed): Good is 0, an empty DiagnosticInfo is a 0 mask byte, the null ExtensionObject is three zero bytes.
@@ -96,6 +96,13 @@ How it works:
 ## Solution 5.3
 
 **The dispatcher** · [`dispatch`](../../crates/fastua/src/services.rs#L276)
+
+**Approach, step by step:**
+
+1. Decode the type id and the header; on failure write a `BadDecodingError` fault with handle 0.
+2. Remember `w.buf.len()`; `match type_id.as_ns0()` on every request type, calling the handler; `_ => Err(BadServiceUnsupported)`.
+3. Count the request if session diagnostics are on.
+4. On `Err(code)`: record it, truncate the buffer, write the fault. Return the handle.
 
 ```rust
 let start = w.len();
@@ -119,13 +126,6 @@ if let Err(code) = result {
 handle
 ```
 
-**Approach, step by step:**
-
-1. Decode the type id and the header; on failure write a `BadDecodingError` fault with handle 0.
-2. Remember `w.buf.len()`; `match type_id.as_ns0()` on every request type, calling the handler; `_ => Err(BadServiceUnsupported)`.
-3. Count the request if session diagnostics are on.
-4. On `Err(code)`: record it, truncate the buffer, write the fault. Return the handle.
-
 How it works:
 
 - `match` on a `u32` compiles to a jump table or a binary search: the dispatch cost is a few instructions whatever the number of services.
@@ -141,6 +141,13 @@ How it works:
 ## Solution 5.4
 
 **The session of a request** · [`session_ref`](../../crates/fastua/src/services.rs#L364), [`check_count`](../../crates/fastua/src/services.rs#L390)
+
+**Approach, step by step:**
+
+1. If the cached session's token differs from the header's, look it up with `find_session` (`BadSessionIdInvalid` if absent) and cache it.
+2. If it is closed, clear the cache and fail.
+3. With `must_be_active`, require `activated` (`BadSessionNotActivated`) and the same channel (`BadSecureChannelIdInvalid`).
+4. Set `touched` and return it. `check_count`: two comparisons.
 
 ```rust
 if !ctx.session.as_ref().is_some_and(|s| s.token == header.auth_token) {
@@ -160,13 +167,6 @@ s.touched.store(true, Ordering::Relaxed);
 Ok(s)
 ```
 
-**Approach, step by step:**
-
-1. If the cached session's token differs from the header's, look it up with `find_session` (`BadSessionIdInvalid` if absent) and cache it.
-2. If it is closed, clear the cache and fail.
-3. With `must_be_active`, require `activated` (`BadSessionNotActivated`) and the same channel (`BadSecureChannelIdInvalid`).
-4. Set `touched` and return it. `check_count`: two comparisons.
-
 How it works:
 
 - Returning `&'c Arc<Session>` (borrowed from `ctx.session`) instead of a clone avoids an atomic increment and decrement of the reference count on every request: that is the difference between `session_ref` and `session`, which clones for the handlers that need to keep it.
@@ -184,6 +184,12 @@ How it works:
 **The session table and its sweeper** · [`Server::create_session`](../../crates/fastua/src/server.rs#L561), [`Server::remove_session`](../../crates/fastua/src/server.rs#L612), [`Server::expire_sessions`](../../crates/fastua/src/server.rs#L620)
 
 The sweeper is the interesting part:
+
+**Approach, step by step:**
+
+1. `create_session`: lock, check the count, build the session with a random token and the next id, insert, unlock; then diagnostics and counters.
+2. `find_session`: lock and clone the `Arc`. `remove_session`: lock, remove, unlock, mark closed, decrement.
+3. `expire_sessions`: lock; for each session, refresh `last_seen` from `touched`; collect and remove the expired ones; unlock; update counters and raise the audit events; then clean orphaned subscriptions.
 
 ```rust
 pub fn expire_sessions(&self) {
@@ -215,12 +221,6 @@ pub fn expire_sessions(&self) {
 }
 ```
 
-**Approach, step by step:**
-
-1. `create_session`: lock, check the count, build the session with a random token and the next id, insert, unlock; then diagnostics and counters.
-2. `find_session`: lock and clone the `Arc`. `remove_session`: lock, remove, unlock, mark closed, decrement.
-3. `expire_sessions`: lock; for each session, refresh `last_seen` from `touched`; collect and remove the expired ones; unlock; update counters and raise the audit events; then clean orphaned subscriptions.
-
 How it works:
 
 - `touched.swap(false)` reads and clears the flag in one atomic operation: a request that sets it right after the swap is seen at the next sweep, never lost.
@@ -238,6 +238,12 @@ How it works:
 
 **Passwords** · [`hash_password`](../../crates/fastua/src/users.rs#L73), [`Users::load`](../../crates/fastua/src/users.rs#L83), [`Users::authenticate`](../../crates/fastua/src/users.rs#L110)
 
+**Approach, step by step:**
+
+1. `hash_password`: random salt, `derive` into 32 bytes, format the four parts.
+2. `load`: parse JSON; for each user split on `$`, check four parts and the scheme, parse a `NonZeroU32`, decode salt and hash; errors name the file and the user.
+3. `authenticate`: find the user; take their parameters or dummy ones; always run `verify`; return the access only if the user exists and the check passed.
+
 ```rust
 pub fn authenticate(&self, name: &str, password: &[u8]) -> Option<Access> {
     let user = self.users.iter().find(|u| u.name == name);
@@ -252,12 +258,6 @@ pub fn authenticate(&self, name: &str, password: &[u8]) -> Option<Access> {
     }
 }
 ```
-
-**Approach, step by step:**
-
-1. `hash_password`: random salt, `derive` into 32 bytes, format the four parts.
-2. `load`: parse JSON; for each user split on `$`, check four parts and the scheme, parse a `NonZeroU32`, decode salt and hash; errors name the file and the user.
-3. `authenticate`: find the user; take their parameters or dummy ones; always run `verify`; return the access only if the user exists and the check passed.
 
 How it works:
 
@@ -275,6 +275,12 @@ How it works:
 ## Solution 5.7
 
 **Discovery: GetEndpoints and FindServers** · [`get_endpoints`](../../crates/fastua/src/services.rs#L402), [`find_servers`](../../crates/fastua/src/services.rs#L419)
+
+**Approach, step by step:**
+
+1. Read the three request fields of each service.
+2. GetEndpoints: compute the three booleans (empty list or contains the profile), write the header, call `write_endpoints`.
+3. FindServers: write the header, then the encoded description or an empty array.
 
 ```rust
 fn get_endpoints(ctx: &mut Ctx, h: &RequestHeader, r: &mut Reader, w: &mut Writer) -> SResult {
@@ -308,12 +314,6 @@ fn find_servers(ctx: &mut Ctx, h: &RequestHeader, r: &mut Reader, w: &mut Writer
     Ok(())
 }
 ```
-
-**Approach, step by step:**
-
-1. Read the three request fields of each service.
-2. GetEndpoints: compute the three booleans (empty list or contains the profile), write the header, call `write_endpoints`.
-3. FindServers: write the header, then the encoded description or an empty array.
 
 How it works:
 

@@ -6,6 +6,12 @@
 
 **Type names** · [`parse_type`](../../crates/fastua/src/config.rs#L161)
 
+**Approach, step by step:**
+
+1. Trim and lower-case the name once.
+2. Remove an optional `system.` prefix.
+3. `match` on the result, listing each type name and its aliases in one arm with `|`, returning `Some(builtin::…)`; `_ => None`.
+
 ```rust
 pub fn parse_type(name: &str) -> Option<u8> {
     use builtin::*;
@@ -31,12 +37,6 @@ pub fn parse_type(name: &str) -> Option<u8> {
     })
 }
 ```
-
-**Approach, step by step:**
-
-1. Trim and lower-case the name once.
-2. Remove an optional `system.` prefix.
-3. `match` on the result, listing each type name and its aliases in one arm with `|`, returning `Some(builtin::…)`; `_ => None`.
 
 How it works:
 
@@ -113,6 +113,11 @@ Error messages carry the file path and the item name because they are shown to a
 
 **Loading a directory** · [`list_files`](../../crates/fastua/src/config.rs#L340), [`load_dir`](../../crates/fastua/src/config.rs#L361)
 
+**Approach, step by step:**
+
+1. `list_files`: walk the directory recursively (a stack or a recursive function), keep files whose extension equals `json` ignoring case, sort.
+2. `load_dir`: read and parse each file; keep a map from URI to path; on a duplicate, return an error naming both paths.
+
 ```rust
 pub fn list_files(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
     let mut out = Vec::new();
@@ -133,11 +138,6 @@ pub fn list_files(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
 }
 ```
 
-**Approach, step by step:**
-
-1. `list_files`: walk the directory recursively (a stack or a recursive function), keep files whose extension equals `json` ignoring case, sort.
-2. `load_dir`: read and parse each file; keep a map from URI to path; on a duplicate, return an error naming both paths.
-
 How it works:
 
 - An explicit stack instead of recursion: no depth limit to worry about, and the order of traversal does not matter since the result is sorted.
@@ -155,6 +155,11 @@ How it works:
 
 **Stable namespace indexes** · [`NamespaceRegistry::index_of`](../../crates/fastua/src/address_space.rs#L270)
 
+**Approach, step by step:**
+
+1. Search the URI with `iter().position`; if found, return its index.
+2. Otherwise refuse if the registry already holds 65 536 URIs, else push and return the new index.
+
 ```rust
 pub fn index_of(&mut self, uri: &str) -> Result<u16, String> {
     if let Some(i) = self.uris.iter().position(|u| &**u == uri) {
@@ -167,11 +172,6 @@ pub fn index_of(&mut self, uri: &str) -> Result<u16, String> {
     Ok((self.uris.len() - 1) as u16)
 }
 ```
-
-**Approach, step by step:**
-
-1. Search the URI with `iter().position`; if found, return its index.
-2. Otherwise refuse if the registry already holds 65 536 URIs, else push and return the new index.
 
 How it works:
 
@@ -186,6 +186,13 @@ How it works:
 ## Solution 3.5
 
 **Direct lookup tables** · [`AddressSpace::find`](../../crates/fastua/src/address_space.rs#L190), [`dense_tables`](../../crates/fastua/src/address_space.rs#L1249)
+
+**Approach, step by step:**
+
+1. First pass over `nodes`: per namespace, count numeric nodes and track the largest id.
+2. Decide per namespace with the rule; allocate `max + 1` entries of `u32::MAX` for the chosen ones.
+3. Second pass: write each numeric node's position into its namespace's table.
+4. `find`: for a numeric id whose namespace has a table, read the entry (with `get`, since the id may be out of range) and map `u32::MAX` to `None`; otherwise use the hash index.
 
 ```rust
 pub fn find(&self, id: &NodeId) -> Option<u32> {
@@ -216,13 +223,6 @@ for (i, n) in nodes.iter().enumerate() {
 }
 ```
 
-**Approach, step by step:**
-
-1. First pass over `nodes`: per namespace, count numeric nodes and track the largest id.
-2. Decide per namespace with the rule; allocate `max + 1` entries of `u32::MAX` for the chosen ones.
-3. Second pass: write each numeric node's position into its namespace's table.
-4. `find`: for a numeric id whose namespace has a table, read the entry (with `get`, since the id may be out of range) and map `u32::MAX` to `None`; otherwise use the hash index.
-
 How it works:
 
 - The density rule bounds memory: with `len <= 4 × count + 64` and 4 bytes per entry, a table costs at most 16 bytes per numeric node (plus 256 bytes). A namespace with ids 5 and 1 000 000 would need 4 MB for 2 nodes: it keeps the hash table. That is the `S` namespace of the test.
@@ -238,6 +238,11 @@ How it works:
 ## Solution 3.6
 
 **Reference type hierarchy** · [`ref_type_parent`](../../crates/fastua/src/ns0.rs#L97), [`ref_type_matches`](../../crates/fastua/src/address_space.rs#L235)
+
+**Approach, step by step:**
+
+1. `ref_type_parent`: binary search the child in the table by its first element and return the second.
+2. `ref_type_matches`: true if `t == base` or `base == 0`; otherwise, with subtypes, walk up from `t` with `ref_type_parent` until reaching `base` (true) or the top (false).
 
 ```rust
 pub fn ref_type_parent(t: u32) -> Option<u32> {
@@ -256,11 +261,6 @@ pub fn ref_type_matches(t: u32, base: u32, include_subtypes: bool) -> bool {
 }
 ```
 
-**Approach, step by step:**
-
-1. `ref_type_parent`: binary search the child in the table by its first element and return the second.
-2. `ref_type_matches`: true if `t == base` or `base == 0`; otherwise, with subtypes, walk up from `t` with `ref_type_parent` until reaching `base` (true) or the top (false).
-
 How it works:
 
 - `REF_TYPE_PARENT` is generated by `gen_ns0.py`, sorted by child id; the test checks it is sorted (`windows(2)`), since a binary search on unsorted data silently gives wrong answers.
@@ -275,6 +275,14 @@ How it works:
 ## Solution 3.7
 
 **Decoding the compiled nodeset** · [`node`](../../crates/fastua/src/ns0.rs#L33)
+
+**Approach, step by step:**
+
+1. Read the layout from the generator and list the fields in order: id, node class, BrowseName, DisplayName, optional Description, then fields that depend on the class, then the references.
+2. Decode the common fields with the matching `Reader` methods.
+3. `match` on the node class (1 Object, 2 Variable, 4 Method, 8 ObjectType, 16 VariableType, 32 ReferenceType, 64 DataType) and read that class's fields; any other class is a decoding error.
+4. Apply the two overrides: `ACCESS_READ` for variables (the access byte is read and dropped), non-executable for methods.
+5. Read the reference count, then each reference as (type, forward flag, target).
 
 ```rust
 fn node(r: &mut Reader) -> DResult<Ns0Node> {
@@ -306,14 +314,6 @@ fn node(r: &mut Reader) -> DResult<Ns0Node> {
 }
 ```
 
-**Approach, step by step:**
-
-1. Read the layout from the generator and list the fields in order: id, node class, BrowseName, DisplayName, optional Description, then fields that depend on the class, then the references.
-2. Decode the common fields with the matching `Reader` methods.
-3. `match` on the node class (1 Object, 2 Variable, 4 Method, 8 ObjectType, 16 VariableType, 32 ReferenceType, 64 DataType) and read that class's fields; any other class is a decoding error.
-4. Apply the two overrides: `ACCESS_READ` for variables (the access byte is read and dropped), non-executable for methods.
-5. Read the reference count, then each reference as (type, forward flag, target).
-
 How it works:
 
 - The file reuses the UA Binary encoders of module 1 for strings, LocalizedText and Variant (`gen_ns0.py` writes them in that encoding): no second format to maintain.
@@ -328,6 +328,12 @@ How it works:
 ## Solution 3.8
 
 **Merging namespace 0** · [`merge_nodeset`](../../crates/fastua/src/address_space.rs#L786)
+
+**Approach, step by step:**
+
+1. Nodes: for each nodeset node, if the builder has it, copy the missing Description and DataTypeDefinition; otherwise add it.
+2. References: for each forward reference whose two ends exist, check the four rules against the source's existing references; add it if none applies.
+3. Use `ref_type_matches` (3.6) to recognise hierarchical references.
 
 ```rust
 let nodes = crate::ns0::nodes();
@@ -360,12 +366,6 @@ for (s, t, d) in refs {
     if !linked && !second_parent { b.link(si, t, di); }
 }
 ```
-
-**Approach, step by step:**
-
-1. Nodes: for each nodeset node, if the builder has it, copy the missing Description and DataTypeDefinition; otherwise add it.
-2. References: for each forward reference whose two ends exist, check the four rules against the source's existing references; add it if none applies.
-3. Use `ref_type_matches` (3.6) to recognise hierarchical references.
 
 How it works:
 
