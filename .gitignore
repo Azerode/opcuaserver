@@ -23,3 +23,6 @@
 # Interop clients
 node_modules/
 crates/fastua/tests/interop/dotnet/obj/
+
+# Python
+__pycache__/
