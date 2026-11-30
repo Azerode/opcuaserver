@@ -36,6 +36,7 @@ windows-sys = { version = "0.61", features = [
 windows-service = "0.8"
 
 # The aarch64 SHA-2 instructions are behind sha2's "asm" feature (x86 SHA-NI is
-# detected at run time without it).
-[target.'cfg(target_arch = "aarch64")'.dependencies]
+# detected at run time without it). sha2-asm's GNU assembly does not build
+# with MSVC: Windows on ARM uses the portable code.
+[target.'cfg(all(target_arch = "aarch64", not(target_env = "msvc")))'.dependencies]
 sha2 = { version = "0.10", features = ["compress", "asm"] }
