@@ -2,7 +2,7 @@
 
 This course turns the fastua repository into a guided rebuild of an OPC UA server in Rust. Each module explains one part of the specification and how fastua implements it, then asks you to rewrite the functions that do it. The repository's own tests check your work, and the reference solution of every exercise is the repository's code.
 
-- **16 modules, 109 exercises**, from a module of foundations for beginners, through the binary encoding, to alarms, aggregates and busy polling.
+- **17 modules, 117 exercises**, from an introduction to Rust and a module of foundations for beginners, through the binary encoding, to alarms, aggregates and busy polling.
 - **Statements and solutions are separate**: each module has a statement page in [`modules/`](modules/) and a solution page in [`solutions/`](solutions/), with the reference code, a detailed explanation, and links to the code.
 - **Everything is checked**: every exercise names the tests that validate it, and CI checks that the exercise list, the targets and the code links stay in line with the code.
 
@@ -11,7 +11,7 @@ This course turns the fastua repository into a guided rebuild of an OPC UA serve
 You need:
 
 - a recent stable Rust toolchain and the build dependencies of the [README](../README.md);
-- some Rust: ownership, traits, iterators, `Result`. The course explains the OPC UA side and the performance choices, not the language; [module 0](modules/00-foundations.md) lists the chapters of the Rust Book to read for each notion.
+- to know how to program, in any language. If you do not know Rust, start with [module R, Rust for this course](modules/R-rust.md): it teaches the Rust the course uses (ownership, enums, `Result`, traits, iterators, threads) with the repository's own code and eight exercises, so you do not need to read a book first.
 
 You do not need to know OPC UA, networking or cryptography. [Module 0, Foundations](modules/00-foundations.md) gives what the other modules take for granted: reading bytes (hexadecimal, little-endian, UTF-8, base64), TCP and threads, the building blocks of cryptography, OPC UA in ten minutes and a map of the code, with five warm-up exercises. Together with the [Glossary and OPC UA primer](../docs/glossary.md), it is enough to start module 1. Each module then links the sections of the specification it covers (the [OPC Foundation reference](https://reference.opcfoundation.org/), version 1.05).
 
@@ -51,7 +51,8 @@ Every solution page gives, for each exercise, links to the functions in the repo
 
 | # | Module | Exercises | Prerequisite | Statements | Solutions |
 |---|---|---|---|---|---|
-| 0 | Foundations: Rust, bytes, networking, cryptography, OPC UA | 5 | none | [statements](modules/00-foundations.md) | [solutions](solutions/00-foundations.md) |
+| R | Rust for this course | 8 | programming in another language | [statements](modules/R-rust.md) | [solutions](solutions/R-rust.md) |
+| 0 | Foundations: Rust, bytes, networking, cryptography, OPC UA | 5 | R (or some Rust) | [statements](modules/00-foundations.md) | [solutions](solutions/00-foundations.md) |
 | 1 | UA Binary encoding | 6 | 0 (or equivalent knowledge) | [statements](modules/01-binary-encoding.md) | [solutions](solutions/01-binary-encoding.md) |
 | 2 | UA TCP, secure channel framing and chunks | 7 | 1 | [statements](modules/02-ua-tcp.md) | [solutions](solutions/02-ua-tcp.md) |
 | 3 | Configuration and address space | 8 | 1 | [statements](modules/03-address-space.md) | [solutions](solutions/03-address-space.md) |
@@ -70,6 +71,7 @@ Every solution page gives, for each exercise, links to the functions in the repo
 
 ### Suggested paths
 
+- **New to Rust**: module R first, then module 0.
 - **New to OPC UA, networking or cryptography**: module 0 first, then any path below.
 - **The core server** (a client can connect, browse, read and write): modules 1 to 6.
 - **Secure communication**: add modules 7 and 8.

@@ -8,7 +8,7 @@ This module is for readers who know some programming but have never met OPC UA, 
 | **Code** | [`codec.rs`](../../crates/fastua/src/codec.rs), [`types.rs`](../../crates/fastua/src/types.rs), [`json.rs`](../../crates/fastua/src/json.rs) |
 | **Documentation** | [Glossary and OPC UA primer](../../docs/glossary.md), [Architecture](../../docs/architecture.md) |
 | **Exercises** | 0.1 to 0.5 · [solutions](../solutions/00-foundations.md) |
-| **Prerequisite** | Some programming in any language |
+| **Prerequisite** | [Module R](R-rust.md), or some Rust |
 
 ## Learning goals
 
@@ -22,7 +22,7 @@ After this module you can:
 
 ## 1. The Rust you need
 
-The course explains the OPC UA side and the performance choices, not the language. You do not need to be an expert, but you should be able to read and write the following. Each point names the chapter of [The Rust Programming Language](https://doc.rust-lang.org/book/) (the "Rust Book") where it is taught.
+If you do not know Rust yet, do [module R, Rust for this course](R-rust.md) first: it teaches all of the following with the repository's code. Otherwise, check that you can read and write the following. Each point names the chapter of [The Rust Programming Language](https://doc.rust-lang.org/book/) (the "Rust Book") where it is taught.
 
 | Notion | Where fastua uses it | Rust Book chapter |
 |---|---|---|

@@ -8,7 +8,7 @@ fastua is an OPC UA server written from scratch in Rust, designed for the lowest
 
 📖 **Full documentation: [docs/](docs/README.md)**
 
-🎓 **Course: [course/](course/README.md)**, 16 modules and 109 exercises to rebuild the server function by function, with separate detailed solutions; module 0 starts from the basics.
+🎓 **Course: [course/](course/README.md)**, 17 modules and 117 exercises to rebuild the server function by function, with separate detailed solutions; modules R (Rust) and 0 (foundations) start from the basics.
 
 ## Quick start
 
