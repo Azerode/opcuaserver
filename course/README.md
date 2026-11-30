@@ -1,0 +1,82 @@
+# fastua course: build an OPC UA server
+
+This course turns the fastua repository into a guided rebuild of an OPC UA server in Rust. Each module explains one part of the specification and how fastua implements it, then asks you to rewrite the functions that do it. The repository's own tests check your work, and the reference solution of every exercise is the repository's code.
+
+- **15 modules, 104 exercises**, from the binary encoding to alarms, aggregates and busy polling.
+- **Statements and solutions are separate**: each module has a statement page in [`modules/`](modules/) and a solution page in [`solutions/`](solutions/), with the reference code, a detailed explanation, and links to the code.
+- **Everything is checked**: every exercise names the tests that validate it, and CI checks that the exercise list, the targets and the code links stay in line with the code.
+
+## Before you start
+
+You need:
+
+- a recent stable Rust toolchain and the build dependencies of the [README](../README.md);
+- Python 3 for the exercise runner;
+- some Rust: ownership, traits, iterators, `Result`. The course explains the OPC UA side and the performance choices, not the language.
+
+You do not need to know OPC UA. Start with the [Glossary and OPC UA primer](../docs/glossary.md); each module then links the sections of the specification it covers (the [OPC Foundation reference](https://reference.opcfoundation.org/), version 1.05).
+
+## How an exercise works
+
+```sh
+python3 course/tools/exercise.py list 9        # exercises of module 9
+python3 course/tools/exercise.py start 9.3     # replaces the functions of 9.3 with todo!()
+# ... read the statement in course/modules/09-subscriptions.md, write the code ...
+python3 course/tools/exercise.py check 9.3     # runs the tests that validate 9.3
+python3 course/tools/exercise.py solution 9.3  # prints the reference code
+python3 course/tools/exercise.py reset 9.3     # puts the original code back
+```
+
+`start` replaces the **body** of each listed function with `todo!()`: signatures, types, constants and the rest of the file stay, so the crate still compiles and you work inside the real code base, with its helpers. It keeps a copy of each file in `target/course-backup`, and `reset` puts it back (or the committed version). `reset` restores whole files, so it also undoes other exercises started in the same files; finish or reset one exercise before starting another in the same file.
+
+`check` runs the tests listed under "Validate" in the statement. While a function is still `todo!()`, the tests that reach it fail; when they all pass, the exercise is done. Then compare with the solution page: the explanation often discusses choices (an ordering, an allocation avoided, an edge case of the specification) that the tests do not force.
+
+Some exercises are easier with the documentation open: each module links the page of [`docs/`](../docs/README.md) it builds on.
+
+## Reading a module
+
+Every module page has the same structure:
+
+1. a header table: the sections of the specification, the source files, the documentation page, the exercises and the prerequisite modules;
+2. **learning goals**;
+3. **what the specification says**: the rules, in plain words, with links to the specification;
+4. **how fastua does it**: the design, with links to the code;
+5. **exercises**: the functions to write, a difficulty (★☆☆ to ★★★), the file, the statement and the tests that validate it;
+6. **going further**: open questions with no single answer, for discussion or further work.
+
+Every solution page gives, for each exercise, links to the functions in the repository, the reference code, and a **How it works** section that explains it line by line where it matters: why the code is written this way, which rule of the specification each branch implements, which test checks what.
+
+## The modules
+
+| # | Module | Exercises | Prerequisite | Statements | Solutions |
+|---|---|---|---|---|---|
+| 1 | UA Binary encoding | 6 | none | [statements](modules/01-binary-encoding.md) | [solutions](solutions/01-binary-encoding.md) |
+| 2 | UA TCP, secure channel framing and chunks | 7 | 1 | [statements](modules/02-ua-tcp.md) | [solutions](solutions/02-ua-tcp.md) |
+| 3 | Configuration and address space | 8 | 1 | [statements](modules/03-address-space.md) | [solutions](solutions/03-address-space.md) |
+| 4 | Values and hot reload | 6 | 1, 3 | [statements](modules/04-values-and-reload.md) | [solutions](solutions/04-values-and-reload.md) |
+| 5 | Service dispatch, discovery and sessions | 6 | 1, 2 | [statements](modules/05-sessions.md) | [solutions](solutions/05-sessions.md) |
+| 6 | Attribute and View services | 6 | 3, 4, 5 | [statements](modules/06-attribute-and-view.md) | [solutions](solutions/06-attribute-and-view.md) |
+| 7 | Security: RSA policies and certificates | 8 | 2 | [statements](modules/07-security-rsa-pki.md) | [solutions](solutions/07-security-rsa-pki.md) |
+| 8 | Security: elliptic curve policies | 7 | 7 | [statements](modules/08-security-ecc.md) | [solutions](solutions/08-security-ecc.md) |
+| 9 | Subscriptions and monitored items | 9 | 4, 5 | [statements](modules/09-subscriptions.md) | [solutions](solutions/09-subscriptions.md) |
+| 10 | Events and methods | 7 | 9 | [statements](modules/10-events-and-methods.md) | [solutions](solutions/10-events-and-methods.md) |
+| 11 | Historical data and persistence | 7 | 4, 6 | [statements](modules/11-history.md) | [solutions](solutions/11-history.md) |
+| 12 | Aggregates | 7 | 9, 11 | [statements](modules/12-aggregates.md) | [solutions](solutions/12-aggregates.md) |
+| 13 | Alarms and conditions | 7 | 10 | [statements](modules/13-alarms.md) | [solutions](solutions/13-alarms.md) |
+| 14 | HTTPS and the JSON encoding | 8 | 2, 3, 9 | [statements](modules/14-https-and-json.md) | [solutions](solutions/14-https-and-json.md) |
+| 15 | Performance and operations | 5 | 3, 9 | [statements](modules/15-performance-and-operations.md) | [solutions](solutions/15-performance-and-operations.md) |
+
+### Suggested paths
+
+- **The core server** (a client can connect, browse, read and write): modules 1 to 6.
+- **Secure communication**: add modules 7 and 8.
+- **Live data**: add module 9, then 10 and 13 for events and alarms.
+- **Process history**: add modules 11 and 12.
+- **Web clients**: module 14 after the core.
+- **Performance work**: module 15 at any point after 9, then the [Performance](../docs/performance.md) page.
+
+## For maintainers
+
+The exercises are listed in [`exercises.json`](exercises.json): an id, a title, the statement and solution pages, the functions to blank (`path::Type::function`) and the test filters (`--lib module::tests::name` or `--test file name`). Statements and solutions link to functions and types with the item's name as link text and a `#L<line>` anchor on the source file; `python3 course/tools/exercise.py links` rewrites the line numbers after the code moves.
+
+`python3 course/tools/exercise.py verify` (run by CI) checks that every target function exists, that every test filter names an existing test, that the code links point to the right lines, and that the crate still compiles with every exercise blanked at once. When you rename, move or delete a function or a test, run `links` and `verify`, and update the course where they fail.

@@ -85,7 +85,7 @@ Validate: `cargo test -p fastua --lib history::tests::ring_keeps_order_and_capac
 
 Write `History::stage(bits, status, source_ts, server_ts)` and `History::drain(st)`, following §2.2. In `stage`, a full buffer (`STAGE` slots in use) is flushed first. In `drain`, convert slots with `value::from_bits`; when every staged timestamp is at or after the previous one (starting from the newest stored value), evict what the capacity requires once, append the batch (skipping the oldest staged values if there are more than the capacity), and copy it to the journal if there is one; otherwise insert them one by one with `push_new`. Release `head` at the end.
 
-Validate: `cargo test -p fastua --lib value::tests::concurrent_history_writes`, `history::tests::ring_keeps_order_and_capacity` and `cargo test -p fastua --test history writes_are_recorded_and_read_back`
+Validate: `cargo test -p fastua --lib value::staging_tests::concurrent_history_writes`, `history::tests::ring_keeps_order_and_capacity` and `cargo test -p fastua --test history writes_are_recorded_and_read_back`
 
 ### Exercise 11.3
 

@@ -23,6 +23,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
       - run: cargo clippy --all-targets --locked
+      - name: Course exercises, tests and code links
+        run: python3 course/tools/exercise.py verify
       - name: Namespace 0 and data type tables match the official nodeset
         run: |
           tag=$(sed -n 's/^NODESET_TAG = "\(.*\)"/\1/p' crates/fastua/tools/gen_ns0.py)

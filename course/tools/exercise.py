@@ -241,6 +241,11 @@ def blank(e, quiet=False):
             line_start = src.rfind("\n", 0, a) + 1
             indent = re.match(r"[ \t]*", src[line_start:]).group(0)
             body = '{\n%s    todo!("%s %s")\n%s}' % (indent, MARK, e["id"], indent)
+            if re.search(r"->\s*impl\s+Iterator\b", src[src.rfind("fn ", 0, a):a]):
+                # `todo!()` has no concrete type to stand for `impl Iterator`:
+                # give the compiler one after it.
+                body = '{\n%s    if true {\n%s        todo!("%s %s")\n%s    }\n%s    std::iter::empty()\n%s}' % (
+                    indent, indent, MARK, e["id"], indent, indent, indent)
             src = src[:a] + body + src[b + 1:]
             if not quiet:
                 print("  blanked %s" % t)
