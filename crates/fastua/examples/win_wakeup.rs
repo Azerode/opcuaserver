@@ -19,8 +19,8 @@ mod imp {
     use std::os::windows::io::{AsRawSocket, FromRawSocket};
     use std::time::{Duration, Instant};
     use windows_sys::Win32::Networking::WinSock as ws;
-    use windows_sys::Win32::System::IO as wio;
     use windows_sys::Win32::System::Threading as th;
+    use windows_sys::Win32::System::IO as wio;
 
     const MSG: usize = 64;
 
@@ -35,6 +35,12 @@ mod imp {
         /// Non-blocking socket (FIONBIO): spin on `recv` for this many µs,
         /// then `WSAPoll(-1)`.
         SpinNb(u64),
+        /// Blocking socket: spin on `ioctlsocket(FIONREAD)` for this many
+        /// µs, then blocking `recv`.
+        SpinIoctl(u64),
+        /// Blocking socket switched to non-blocking for each wait (two
+        /// FIONBIO calls per message), spin on `recv`, then `WSAPoll(-1)`.
+        SpinNbToggle(u64),
         /// Overlapped `WSARecv` + `GetQueuedCompletionStatus(INFINITE)`.
         Iocp,
     }
@@ -143,20 +149,56 @@ mod imp {
                             std::hint::spin_loop();
                         }
                     }
+                    Wait::SpinIoctl(us) => {
+                        let end = Instant::now() + Duration::from_micros(us);
+                        let mut avail = 0u32;
+                        loop {
+                            unsafe { ws::ioctlsocket(s, ws::FIONREAD, &mut avail) };
+                            if avail > 0 {
+                                break;
+                            }
+                            if Instant::now() >= end {
+                                self.fallbacks += 1;
+                                break;
+                            }
+                            std::hint::spin_loop();
+                        }
+                        raw_recv(s, &mut buf[at..])
+                    }
+                    Wait::SpinNbToggle(us) => {
+                        let mut on = 1u32;
+                        unsafe { ws::ioctlsocket(s, ws::FIONBIO, &mut on) };
+                        let end = Instant::now() + Duration::from_micros(us);
+                        let n = loop {
+                            let n = raw_recv(s, &mut buf[at..]);
+                            if n >= 0 || !would_block() {
+                                break n;
+                            }
+                            if Instant::now() >= end {
+                                self.fallbacks += 1;
+                                poll(s, -1);
+                                break raw_recv(s, &mut buf[at..]);
+                            }
+                            std::hint::spin_loop();
+                        };
+                        let mut off = 0u32;
+                        unsafe { ws::ioctlsocket(s, ws::FIONBIO, &mut off) };
+                        n
+                    }
                     Wait::Iocp => {
                         let mut ov: wio::OVERLAPPED = unsafe { std::mem::zeroed() };
                         let wb = ws::WSABUF { len: (buf.len() - at) as u32, buf: buf[at..].as_mut_ptr() };
                         let mut flags = 0u32;
-                        let r = unsafe {
-                            ws::WSARecv(s, &wb, 1, std::ptr::null_mut(), &mut flags, &mut ov, None)
-                        };
+                        let r = unsafe { ws::WSARecv(s, &wb, 1, std::ptr::null_mut(), &mut flags, &mut ov, None) };
                         if r != 0 && unsafe { ws::WSAGetLastError() } != ws::WSA_IO_PENDING {
                             return false;
                         }
                         let mut bytes = 0u32;
                         let mut key = 0usize;
                         let mut pov = std::ptr::null_mut();
-                        let ok = unsafe { wio::GetQueuedCompletionStatus(self.port, &mut bytes, &mut key, &mut pov, u32::MAX) };
+                        let ok = unsafe {
+                            wio::GetQueuedCompletionStatus(self.port, &mut bytes, &mut key, &mut pov, u32::MAX)
+                        };
                         if ok == 0 {
                             return false;
                         }
@@ -214,7 +256,14 @@ mod imp {
 
     fn new_socket(fp: bool) -> ws::SOCKET {
         let s = unsafe {
-            ws::WSASocketW(ws::AF_INET as i32, ws::SOCK_STREAM, ws::IPPROTO_TCP, std::ptr::null(), 0, ws::WSA_FLAG_OVERLAPPED)
+            ws::WSASocketW(
+                ws::AF_INET as i32,
+                ws::SOCK_STREAM,
+                ws::IPPROTO_TCP,
+                std::ptr::null(),
+                0,
+                ws::WSA_FLAG_OVERLAPPED,
+            )
         };
         assert!(s != ws::INVALID_SOCKET);
         if fp {
@@ -339,7 +388,13 @@ mod imp {
         for us in [10, 20, 50, 100] {
             run(&format!("server spin-nb {us} us / client block"), SpinNb(us), Block, d);
         }
+        for us in [20, 50] {
+            run(&format!("server spin-ioctl {us} us / client block"), SpinIoctl(us), Block, d);
+            run(&format!("server spin-nb-toggle {us} us / client block"), SpinNbToggle(us), Block, d);
+        }
         run("both spin 50 us", Spin(50), Spin(50), d);
+        run("both spin-ioctl 50 us", SpinIoctl(50), SpinIoctl(50), d);
+        run("both spin-nb-toggle 50 us", SpinNbToggle(50), SpinNbToggle(50), d);
         run("both spin-nb 50 us", SpinNb(50), SpinNb(50), d);
         run("both spin 200 us", Spin(200), Spin(200), d);
         run("both spin-nb 200 us", SpinNb(200), SpinNb(200), d);
