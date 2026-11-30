@@ -1,6 +1,6 @@
 # Solutions — Module 12, aggregates
 
-[Statements](../modules/12-aggregates.md) · `python3 course/tools/exercise.py solution <id>` prints the reference code.
+[Statements](../modules/12-aggregates.md) · `cargo course solution <id>` prints the reference code.
 
 ## Solution 12.1
 

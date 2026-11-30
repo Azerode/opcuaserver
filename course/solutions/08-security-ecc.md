@@ -1,6 +1,6 @@
 # Solutions — Module 8, security: elliptic curve policies
 
-[Statements](../modules/08-security-ecc.md) · `python3 course/tools/exercise.py solution <id>` prints the reference code.
+[Statements](../modules/08-security-ecc.md) · `cargo course solution <id>` prints the reference code.
 
 ## Solution 8.1
 

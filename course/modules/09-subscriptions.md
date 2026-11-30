@@ -106,7 +106,7 @@ Queues grow once to their size, `dirty` and the retransmission buffers are reuse
 
 ## 3. Exercises
 
-Start one with `python3 course/tools/exercise.py start <id>`, then check with `python3 course/tools/exercise.py check <id>`.
+Start one with `cargo course start <id>`, then check with `cargo course check <id>`.
 
 ### Exercise 9.1
 

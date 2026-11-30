@@ -137,10 +137,10 @@ The rule for a fast path is that it must accept a subset of what the generic dec
 Start each exercise with the runner, which blanks the functions you have to write (their bodies become `todo!()`), and check it with the tests named in the exercise:
 
 ```bash
-python3 course/tools/exercise.py start 1.1
+cargo course start 1.1
 # … write the code …
-python3 course/tools/exercise.py check 1.1
-python3 course/tools/exercise.py reset 1.1   # put the original back
+cargo course check 1.1
+cargo course reset 1.1   # put the original back
 ```
 
 ### Exercise 1.1

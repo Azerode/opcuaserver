@@ -1,6 +1,6 @@
 # Solutions — Module 3, configuration and address space
 
-[Statements](../modules/03-address-space.md) · `python3 course/tools/exercise.py solution <id>` prints the reference code.
+[Statements](../modules/03-address-space.md) · `cargo course solution <id>` prints the reference code.
 
 ## Solution 3.1
 

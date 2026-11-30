@@ -1,6 +1,6 @@
 # Solutions — Module 5, dispatch, discovery and sessions
 
-[Statements](../modules/05-sessions.md) · `python3 course/tools/exercise.py solution <id>` prints the reference code.
+[Statements](../modules/05-sessions.md) · `cargo course solution <id>` prints the reference code.
 
 ## Solution 5.1
 

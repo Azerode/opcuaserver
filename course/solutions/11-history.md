@@ -1,6 +1,6 @@
 # Solutions — Module 11, historical data and persistence
 
-[Statements](../modules/11-history.md) · `python3 course/tools/exercise.py solution <id>` prints the reference code.
+[Statements](../modules/11-history.md) · `cargo course solution <id>` prints the reference code.
 
 ## Solution 11.1
 

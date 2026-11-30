@@ -1,6 +1,6 @@
 # Solutions — Module 7, security: RSA policies and certificates
 
-[Statements](../modules/07-security-rsa-pki.md) · `python3 course/tools/exercise.py solution <id>` prints the reference code.
+[Statements](../modules/07-security-rsa-pki.md) · `cargo course solution <id>` prints the reference code.
 
 ## Solution 7.1
 

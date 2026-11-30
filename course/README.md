@@ -11,7 +11,6 @@ This course turns the fastua repository into a guided rebuild of an OPC UA serve
 You need:
 
 - a recent stable Rust toolchain and the build dependencies of the [README](../README.md);
-- Python 3 for the exercise runner;
 - some Rust: ownership, traits, iterators, `Result`. The course explains the OPC UA side and the performance choices, not the language.
 
 You do not need to know OPC UA. Start with the [Glossary and OPC UA primer](../docs/glossary.md); each module then links the sections of the specification it covers (the [OPC Foundation reference](https://reference.opcfoundation.org/), version 1.05).
@@ -19,13 +18,15 @@ You do not need to know OPC UA. Start with the [Glossary and OPC UA primer](../d
 ## How an exercise works
 
 ```sh
-python3 course/tools/exercise.py list 9        # exercises of module 9
-python3 course/tools/exercise.py start 9.3     # replaces the functions of 9.3 with todo!()
+cargo course list 9         # exercises of module 9
+cargo course start 9.3      # replaces the functions of 9.3 with todo!()
 # ... read the statement in course/modules/09-subscriptions.md, write the code ...
-python3 course/tools/exercise.py check 9.3     # runs the tests that validate 9.3
-python3 course/tools/exercise.py solution 9.3  # prints the reference code
-python3 course/tools/exercise.py reset 9.3     # puts the original code back
+cargo course check 9.3      # runs the tests that validate 9.3
+cargo course solution 9.3   # prints the reference code
+cargo course reset 9.3      # puts the original code back
 ```
+
+`cargo course` is an alias (in [`.cargo/config.toml`](../.cargo/config.toml)) for the runner in [`course/tool`](tool/src/main.rs), a small Rust program of the workspace: the course needs nothing but cargo.
 
 `start` replaces the **body** of each listed function with `todo!()`: signatures, types, constants and the rest of the file stay, so the crate still compiles and you work inside the real code base, with its helpers. It keeps a copy of each file in `target/course-backup`, and `reset` puts it back (or the committed version). `reset` restores whole files, so it also undoes other exercises started in the same files; finish or reset one exercise before starting another in the same file.
 
@@ -77,6 +78,6 @@ Every solution page gives, for each exercise, links to the functions in the repo
 
 ## For maintainers
 
-The exercises are listed in [`exercises.json`](exercises.json): an id, a title, the statement and solution pages, the functions to blank (`path::Type::function`) and the test filters (`--lib module::tests::name` or `--test file name`). Statements and solutions link to functions and types with the item's name as link text and a `#L<line>` anchor on the source file; `python3 course/tools/exercise.py links` rewrites the line numbers after the code moves.
+The exercises are listed in [`exercises.json`](exercises.json): an id, a title, the statement and solution pages, the functions to blank (`path::Type::function`) and the test filters (`--lib module::tests::name` or `--test file name`). Statements and solutions link to functions and types with the item's name as link text and a `#L<line>` anchor on the source file; `cargo course links` rewrites the line numbers after the code moves.
 
-`python3 course/tools/exercise.py verify` (run by CI) checks that every target function exists, that every test filter names an existing test, that the code links point to the right lines, and that the crate still compiles with every exercise blanked at once. When you rename, move or delete a function or a test, run `links` and `verify`, and update the course where they fail.
+`cargo course verify` (run by CI) checks that every target function exists, that every test filter names an existing test, that the code links point to the right lines, and that the crate still compiles with every exercise blanked at once. When you rename, move or delete a function or a test, run `links` and `verify`, and update the course where they fail.

@@ -1,6 +1,6 @@
 # Solutions — Module 10, events and methods
 
-[Statements](../modules/10-events-and-methods.md) · `python3 course/tools/exercise.py solution <id>` prints the reference code.
+[Statements](../modules/10-events-and-methods.md) · `cargo course solution <id>` prints the reference code.
 
 ## Solution 10.1
 

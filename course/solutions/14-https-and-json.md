@@ -1,6 +1,6 @@
 # Solutions — Module 14, HTTPS and the JSON encoding
 
-[Statements](../modules/14-https-and-json.md) · `python3 course/tools/exercise.py solution <id>` prints the reference code.
+[Statements](../modules/14-https-and-json.md) · `cargo course solution <id>` prints the reference code.
 
 ## Solution 14.1
 

@@ -1,6 +1,6 @@
 # Solutions — Module 2, UA TCP, framing and chunks
 
-[Statements](../modules/02-ua-tcp.md) · `python3 course/tools/exercise.py solution <id>` prints the reference code.
+[Statements](../modules/02-ua-tcp.md) · `cargo course solution <id>` prints the reference code.
 
 ## Solution 2.1
 

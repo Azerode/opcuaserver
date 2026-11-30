@@ -1,6 +1,6 @@
 # Solutions — Module 6, Attribute and View services
 
-[Statements](../modules/06-attribute-and-view.md) · `python3 course/tools/exercise.py solution <id>` prints the reference code.
+[Statements](../modules/06-attribute-and-view.md) · `cargo course solution <id>` prints the reference code.
 
 ## Solution 6.1
 

@@ -1,6 +1,6 @@
 # Solutions — Module 9, subscriptions and monitored items
 
-[Statements](../modules/09-subscriptions.md) · `python3 course/tools/exercise.py solution <id>` prints the reference code.
+[Statements](../modules/09-subscriptions.md) · `cargo course solution <id>` prints the reference code.
 
 ## Solution 9.1
 

@@ -1,6 +1,6 @@
 # Solutions — Module 1, UA Binary encoding
 
-[Statements](../modules/01-binary-encoding.md) · The reference code is the repository's: `python3 course/tools/exercise.py solution <id>` prints it.
+[Statements](../modules/01-binary-encoding.md) · The reference code is the repository's: `cargo course solution <id>` prints it.
 
 ## Solution 1.1
 

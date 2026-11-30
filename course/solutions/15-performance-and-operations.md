@@ -1,6 +1,6 @@
 # Solutions — Module 15, performance and operations
 
-[Statements](../modules/15-performance-and-operations.md) · `python3 course/tools/exercise.py solution <id>` prints the reference code.
+[Statements](../modules/15-performance-and-operations.md) · `cargo course solution <id>` prints the reference code.
 
 ## Solution 15.1
 

@@ -146,7 +146,7 @@ SHA-1 and MD5 signatures on certificates are refused ([`verification_alg`](../..
 
 ## 3. Exercises
 
-Start one with `python3 course/tools/exercise.py start <id>`, read the hints in the blanked code, then check with `python3 course/tools/exercise.py check <id>`.
+Start one with `cargo course start <id>`, read the hints in the blanked code, then check with `cargo course check <id>`.
 
 ### Exercise 7.1
 

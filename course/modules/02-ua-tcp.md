@@ -129,7 +129,7 @@ The requested lifetime is clamped between `Limits::min_token_lifetime_ms` (10 s)
 
 ## 3. Exercises
 
-Start, check and reset each exercise with `python3 course/tools/exercise.py start|check|reset <id>`. Most tests of this module are end-to-end: they start a real server on a loopback port and talk to it with fastua's test client ([`client.rs`](../../crates/fastua/src/client.rs)), which has its own, independent implementation of the protocol.
+Start, check and reset each exercise with `cargo course start|check|reset <id>`. Most tests of this module are end-to-end: they start a real server on a loopback port and talk to it with fastua's test client ([`client.rs`](../../crates/fastua/src/client.rs)), which has its own, independent implementation of the protocol.
 
 ### Exercise 2.1
 

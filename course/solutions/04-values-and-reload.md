@@ -1,6 +1,6 @@
 # Solutions — Module 4, values and hot reload
 
-[Statements](../modules/04-values-and-reload.md) · `python3 course/tools/exercise.py solution <id>` prints the reference code.
+[Statements](../modules/04-values-and-reload.md) · `cargo course solution <id>` prints the reference code.
 
 ## Solution 4.1
 

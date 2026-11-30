@@ -1,6 +1,6 @@
 # Solutions — Module 13, alarms and conditions
 
-[Statements](../modules/13-alarms.md) · `python3 course/tools/exercise.py solution <id>` prints the reference code.
+[Statements](../modules/13-alarms.md) · `cargo course solution <id>` prints the reference code.
 
 ## Solution 13.1
 

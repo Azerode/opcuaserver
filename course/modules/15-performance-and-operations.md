@@ -76,7 +76,7 @@ On Windows, `fastua service install|uninstall|start|stop` registers the server w
 
 ## 3. Exercises
 
-Start an exercise with `python3 course/tools/exercise.py start <id>`; it replaces the listed functions with `todo!()`.
+Start an exercise with `cargo course start <id>`; it replaces the listed functions with `todo!()`.
 
 ### Exercise 15.1
 
