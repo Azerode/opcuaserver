@@ -238,12 +238,13 @@ fn report(state: ServiceState, exit: u32) {
 
 fn service_main(_start_args: Vec<OsString>) {
     let Some((name, options)) = OPTIONS.get() else { return };
-    let handler = |control| match control {
+    // The handler must return promptly (the SCM waits for its answer): it
+    // only signals this thread, which reports the stop.
+    let (stop_tx, stop_rx) = std::sync::mpsc::channel();
+    let handler = move |control| match control {
         ServiceControl::Stop | ServiceControl::Shutdown => {
-            fastua::log!("stopping (service control request)");
-            report(ServiceState::StopPending, 0);
-            report(ServiceState::Stopped, 0);
-            std::process::exit(0)
+            let _ = stop_tx.send(());
+            ServiceControlHandlerResult::NoError
         }
         ServiceControl::Interrogate => ServiceControlHandlerResult::NoError,
         _ => ServiceControlHandlerResult::NotImplemented,
@@ -255,8 +256,14 @@ fn service_main(_start_args: Vec<OsString>) {
     std::panic::set_hook(Box::new(|p| fastua::log!("panic: {p}")));
     report(ServiceState::Running, 0);
     fastua::log!("service '{name}' starting");
-    // Never returns: the server runs until the handler above exits the
-    // process, or exits with code 2 on a fatal error (the SCM then applies
-    // the restart policy set at install time).
-    super::run(options.clone(), false);
+    // The server never returns; on a fatal error it exits with code 2 and
+    // the SCM applies the restart policy set at install time.
+    let options = options.clone();
+    std::thread::spawn(move || super::run(options, false));
+    let _ = stop_rx.recv();
+    fastua::log!("stopping (service control request)");
+    report(ServiceState::StopPending, 0);
+    report(ServiceState::Stopped, 0);
+    // Returning ends the dispatcher, then main: the process exits with the
+    // server threads.
 }
