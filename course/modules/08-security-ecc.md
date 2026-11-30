@@ -1,0 +1,165 @@
+# Module 8 — Security: elliptic curve policies
+
+OPC UA 1.05 adds SecurityPolicies based on elliptic curves. Nothing is encrypted with a long-term key any more: each OpenSecureChannel carries **ephemeral** public keys, both sides compute a shared secret, and the channel keys come from HKDF. Messages are protected by an AEAD cipher (AES-GCM or ChaCha20-Poly1305) instead of AES-CBC plus HMAC. This module builds those pieces on top of the channel of modules 2 and 7.
+
+| | |
+|---|---|
+| **Specification** | [Part 6 §6.8](https://reference.opcfoundation.org/Core/Part6/v105/docs/6.8) (ECC: key agreement, key derivation, EccEncryptedSecret), [Part 7](https://reference.opcfoundation.org/Core/Part7/v105/docs/) (ECC_* SecurityPolicy profiles), [Part 4 §7.41](https://reference.opcfoundation.org/Core/Part4/v105/docs/7.41) (user identity tokens), [RFC 5869](https://www.rfc-editor.org/rfc/rfc5869) (HKDF), [RFC 7748](https://www.rfc-editor.org/rfc/rfc7748) (X25519) |
+| **Code** | [`ecc.rs`](../../crates/fastua/src/ecc.rs), [`channel.rs`](../../crates/fastua/src/channel.rs), [`services.rs`](../../crates/fastua/src/services.rs) |
+| **Documentation** | [Security, ECC policies](../../docs/security.md#ecc-policies) |
+| **Exercises** | 8.1 to 8.7 · [solutions](../solutions/08-security-ecc.md) |
+| **Prerequisite** | Module 7 |
+
+## Learning goals
+
+- run an ephemeral ECDH or X25519 exchange inside the OpenSecureChannel nonces;
+- derive directional keys with HKDF, the way Part 6 lays out its salt and info;
+- chain key material across token renewals;
+- build a per-message AEAD nonce from the token and the sequence number, and say why it is never reused;
+- check an ECC OpenSecureChannel (signed, never encrypted);
+- decrypt a password sent as an EccEncryptedSecret.
+
+## 1. What the specification says
+
+### 1.1 Policies
+
+| Policy | Curve | Key agreement | Signature | HKDF | Symmetric |
+|---|---|---|---|---|---|
+| ECC_nistP256_AesGcm | P-256 | ECDH | ECDSA SHA-256 | SHA-256 | AES-128-GCM |
+| ECC_nistP256_ChaChaPoly | P-256 | ECDH | ECDSA SHA-256 | SHA-256 | ChaCha20-Poly1305 |
+| ECC_nistP384_AesGcm | P-384 | ECDH | ECDSA SHA-384 | SHA-384 | AES-256-GCM |
+| ECC_nistP384_ChaChaPoly | P-384 | ECDH | ECDSA SHA-384 | SHA-384 | ChaCha20-Poly1305 |
+| ECC_curve25519_AesGcm | Curve25519 | X25519 | Ed25519 | SHA-256 | AES-128-GCM |
+| ECC_curve25519_ChaChaPoly | Curve25519 | X25519 | Ed25519 | SHA-256 | ChaCha20-Poly1305 |
+| ECC_nistP256 (deprecated) | P-256 | ECDH | ECDSA SHA-256 | SHA-256 | AES-128-CBC + HMAC-SHA256 |
+| ECC_nistP384 (deprecated) | P-384 | ECDH | ECDSA SHA-384 | SHA-384 | AES-256-CBC + HMAC-SHA384 |
+
+The application certificate must have a key on the policy's curve. ECDSA signatures travel as raw `r | s` (64 bytes for P-256, 96 for P-384), not in their ASN.1 form; Ed25519 signatures are 64 bytes.
+
+### 1.2 The OpenSecureChannel
+
+The OPN chunk has the layout of module 7, but it is **signed only**: the body is followed by one padding byte (0, no padding) and the signature. There is nothing to hide, because the nonces are now public keys: the `ClientNonce` is the client's ephemeral public key, the `ServerNonce` the server's. For P-256 and P-384, it is the uncompressed point **without** its leading `0x04` byte (x | y, 64 or 96 bytes); for Curve25519, the 32-byte X25519 key. Both sides compute the same shared secret from their own private key and the other's public key; nobody else can.
+
+### 1.3 Key derivation
+
+Each direction derives its material with HKDF:
+
+```
+salt = info = L (UInt16, little endian) | label | sender nonce | receiver nonce
+material = HKDF-Expand(HKDF-Extract(salt, IKM), info, L)
+```
+
+with the label `opcua-client` for what the client sends, `opcua-server` for what the server sends, and L the number of bytes wanted: key and 12-byte IV for the AEAD policies; signing key, encryption key and 16-byte IV for the deprecated ones (the signing key alone in Sign mode). The "sender nonce" is the nonce of the side that will **use** the keys to send.
+
+With the SecureChannelEnhancements of the AEAD policies, the IKM is not the shared secret itself but an accumulator: it starts at zero, and each OpenSecureChannel (the first one and each renewal) XORs the new shared secret into it. Renewed keys depend on every earlier exchange.
+
+### 1.4 AEAD messages
+
+A MSG chunk is `header (clear) | sequence header | body | tag (16)`. In SignAndEncrypt, the sequence header and body are encrypted and the 16 clear bytes (message header, channel id, token id) are additional authenticated data; in Sign, nothing is encrypted and the whole chunk is authenticated. There is no padding: AEAD ciphers work on any length.
+
+The 12-byte nonce of each message is the derived IV, with the TokenId XORed into bytes 0 to 3 and the sequence number of the **previous** message in that direction XORed into bytes 4 to 7 (both little endian). The receiver knows that number without reading the chunk, so a reordered or replayed chunk fails the tag check. Within a token, the sequence number never repeats; with a new token, the keys change.
+
+### 1.5 Channel-bound session signatures
+
+In the AEAD policies, the first OpenSecureChannel response signs the client's request signature too, and that response signature becomes the **ChannelThumbprint**. CreateSession and ActivateSession signatures cover `ChannelThumbprint | nonce | certificate hashes | nonce` instead of a certificate and a nonce, so a signature cannot be replayed on another channel.
+
+### 1.6 EccEncryptedSecret
+
+A password cannot be RSA-encrypted any more. The client asks for an ephemeral server key (by putting `ECDHPolicyUri` in the request's AdditionalHeader); the server returns one, signed with its certificate key, in the response's AdditionalHeader. The client then sends its password as an **EccEncryptedSecret**: a header (type, policy URI, its certificate, signing time, key data length), the key data (client ephemeral key, server ephemeral key), the payload `serverNonce | password | padding | paddingSize`, encrypted with keys derived from the ECDH of the two ephemeral keys (label `opcua-secret`), the AEAD tag, and a signature with the client's application key over everything before it.
+
+## 2. How fastua does it
+
+### 2.1 Suites
+
+[`Suite`](../../crates/fastua/src/ecc.rs#L42) is a `{ curve, cipher }` pair; every length and algorithm is a method ([`nonce_len`](../../crates/fastua/src/ecc.rs#L109), `secret_len`, `signature_len`, `sym_key_len`, `agreement`, `hkdf`, `aead`). `Policy::Ecc(suite)` (module 7) wraps it, so the channel code asks `policy.is_aead()` or `policy.sym_signature_len()` without matching on curves.
+
+### 2.2 Ephemeral keys
+
+[`Ephemeral::generate`](../../crates/fastua/src/ecc.rs#L243) creates an aws-lc `EphemeralPrivateKey` and its public key, with the `0x04` stripped for the NIST curves. [`Ephemeral::agree`](../../crates/fastua/src/ecc.rs#L252) puts the `0x04` back, lets aws-lc check that the point is on the curve, and returns the shared secret. `agree` takes `self` by value: aws-lc's `agree_ephemeral` consumes the private key, so the type system guarantees that an ephemeral key is used once.
+
+### 2.3 HKDF
+
+[`derive`](../../crates/fastua/src/ecc.rs#L287) builds the salt once and passes it both as the HKDF-Extract salt and as the HKDF-Expand info. aws-lc's `hkdf` API wants the output length as a type implementing `KeyType`; a local `struct Len(usize)` does it.
+
+### 2.4 Channel keys and renewal
+
+[`EccKeys::derive`](../../crates/fastua/src/ecc.rs#L365) XORs the new secret into the channel's IKM (kept in `Channel::ikm`, zero for a new channel), then derives `local` (label `opcua-server`, server nonce first) and `remote` (label `opcua-client`, client nonce first). [`LegacyKeys::derive`](../../crates/fastua/src/ecc.rs#L488) does the same for the deprecated policies, from the secret itself (no chaining), and gets only the signing key in Sign mode. Both are called from [`Connection::open_channel_inner`](../../crates/fastua/src/channel.rs#L617).
+
+### 2.5 Sealing and opening
+
+[`AeadKeys`](../../crates/fastua/src/ecc.rs#L306) holds an aws-lc `LessSafeKey` (the API that takes an explicit nonce) and the base IV. `nonce(token, prev_seq)` masks the IV; `seal` encrypts in place and returns the tag, `open` checks the tag and decrypts in place. In Sign mode the data is empty and the whole chunk is the AAD. On the channel, `unprotect` and `finish_chunk` call them with the last sequence number received, or the one before the one being sent. The measured cost of a Read in SignAndEncrypt is about 135 ns with AES-GCM ([Performance](../../docs/performance.md)), less than the RSA policies' 410 ns: one AEAD pass instead of an AES-CBC pass plus an HMAC.
+
+### 2.6 Checking the OpenSecureChannel
+
+[`Connection::unprotect_ecc`](../../crates/fastua/src/channel.rs#L579) mirrors `unprotect_asymmetric` (exercise 7.6): certificate present and valid, its key on the suite's curve, the thumbprint of the server's certificate **for that curve** (fastua has one ECC certificate per curve, [`Pki::ecc_own`](../../crates/fastua/src/pki.rs#L369)), the same certificate on renewal, then the signature over the message header and everything before the signature. It also returns the signature: for the first exchange of an AEAD policy, the server's response signature covers it, and becomes the ChannelThumbprint.
+
+### 2.7 Session signatures and secrets
+
+[`ecc_signature_data`](../../crates/fastua/src/services.rs#L591) concatenates the ChannelThumbprint, a nonce, the hashes of the given certificates (SHA-256, or SHA-384 for P-384) and another nonce; CreateSession and ActivateSession call it with the certificates and nonces each signature needs. [`write_ecdh_key`](../../crates/fastua/src/services.rs#L142) answers an `ECDHPolicyUri` request with a fresh signed ephemeral key and keeps it in the session. [`decrypt_ecc_secret`](../../crates/fastua/src/services.rs#L181) takes that key back (one secret per key), parses the header, verifies the signature, checks that the receiver key is the one it issued, opens the payload with [`Ephemeral::secret_keys`](../../crates/fastua/src/ecc.rs#L270) and checks the nonce and the padding.
+
+## 3. Exercises
+
+Start one with `python3 course/tools/exercise.py start <id>`, then check with `python3 course/tools/exercise.py check <id>`.
+
+### Exercise 8.1
+
+**Ephemeral key agreement** · ★★☆ · `ecc.rs`
+
+Write `Ephemeral::generate(suite)` and `Ephemeral::agree(self, suite, peer_nonce)` with `aws_lc_rs::agreement` (`EphemeralPrivateKey::generate`, `compute_public_key`, `UnparsedPublicKey`, `agree_ephemeral`), following §1.2 and §2.2. `agree` refuses a nonce of the wrong length.
+
+Validate: `cargo test -p fastua --lib ecc::tests::both_sides_agree_and_roundtrip` and `ecc::tests::rejects_bad_peer_keys`
+
+### Exercise 8.2
+
+**HKDF as Part 6 lays it out** · ★★☆ · `ecc.rs`
+
+Write the free function `derive(suite, ikm, label, sender, receiver, len)`, following §1.3 and §2.3, with `hkdf::Salt::new(suite.hkdf(), …).extract(ikm)` and `expand`.
+
+Validate: `cargo test -p fastua --lib ecc::tests::hkdf_rfc5869_case1`, `ecc::tests::both_sides_agree_and_roundtrip` and `ecc::tests::legacy_keys_roundtrip`
+
+### Exercise 8.3
+
+**Channel keys with IKM chaining** · ★★☆ · `ecc.rs`
+
+Write `EccKeys::derive(suite, ikm, secret, client_nonce, server_nonce)` and `LegacyKeys::derive(suite, secret, client_nonce, server_nonce, encrypt)`, following §2.4. `EccKeys::derive` refuses an IKM whose length differs from the secret's; `LegacyKeys::derive` refuses an AEAD suite. Key material of length `sym_key_len() + IV_LEN` for AEAD, `sym_signature_len() [+ sym_key_len() + CBC_BLOCK]` for the deprecated policies. Build the halves with `AeadKeys::new` and `CbcKeys::new`.
+
+Validate: `cargo test -p fastua --lib ecc::tests::both_sides_agree_and_roundtrip`, `ecc::tests::legacy_keys_roundtrip` and `cargo test -p fastua --test end_to_end ecc_channels_end_to_end`
+
+### Exercise 8.4
+
+**Per-message nonce, seal and open** · ★★☆ · `ecc.rs`
+
+Write `AeadKeys::nonce(token, prev_seq)`, `AeadKeys::seal(token, prev_seq, aad, data)` and `AeadKeys::open(token, prev_seq, aad, data, tag)`, following §1.4 and §2.5, with `aead::Nonce::assume_unique_for_key`, `seal_in_place_separate_tag` and `open_in_place_separate_tag`.
+
+Validate: `cargo test -p fastua --lib ecc::tests::both_sides_agree_and_roundtrip` and `cargo test -p fastua --test end_to_end ecc_channels_end_to_end`
+
+### Exercise 8.5
+
+**Checking an ECC OpenSecureChannel** · ★★☆ · `channel.rs`
+
+Write `Connection::unprotect_ecc(suite, rx, asym_end, sender_cert, thumbprint)`, following §2.6. It returns the plain text from the sequence header to the signature (the padding byte can stay: the decoder stops at the end of the request), the certificate, and the signature. A key on another curve is `BadSecurityPolicyRejected`; the other failures are `checks_failed`.
+
+Validate: `cargo test -p fastua --test end_to_end ecc_channels_end_to_end`
+
+### Exercise 8.6
+
+**Channel-bound signature data** · ★☆☆ · `services.rs`
+
+Write `ecc_signature_data(security, first, certs, last)`, following §2.7. A channel without a ChannelThumbprint is `BadSecurityChecksFailed`.
+
+Validate: `cargo test -p fastua --test end_to_end ecc_channels_end_to_end` and `ecc_user_name_login`
+
+### Exercise 8.7
+
+**EccEncryptedSecret** · ★★★ · `services.rs`
+
+Write `decrypt_ecc_secret(ctx, s, data, nonce)`, following §1.6 and §2.7. Every failure is `BadIdentityTokenInvalid`, except a wrong server nonce inside the payload (`BadSecurityChecksFailed`). Check that the type id is `ECC_ENCRYPTED_SECRET` with a binary body, that the policy URI is the channel's, that the length fields are consistent with the data, and that the padding is `n` bytes of value `n` followed by `n` as a UInt16. The AEAD tag check uses token 0 and sequence 0 (the IV is used unmasked) and the bytes before the payload as AAD; the deprecated policies decrypt with AES-CBC and have no tag.
+
+Validate: `cargo test -p fastua --test end_to_end ecc_user_name_login`
+
+## Going further
+
+- `AeadKeys::nonce` uses `assume_unique_for_key`. What exactly must the channel guarantee for that promise to hold, and which check in module 2 enforces it on the receiving side?
+- Why would chaining the IKM across renewals matter if one ephemeral private key leaked?
+- The ECC OpenSecureChannel is not encrypted. What does a passive observer learn from it that it does not learn from an RSA one?
+- `unprotect_ecc` returns a copy of the plain text. Could it return a range of `rx` instead? What would `open_channel_inner` need to change?
