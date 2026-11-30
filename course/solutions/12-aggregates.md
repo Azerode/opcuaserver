@@ -80,7 +80,7 @@ How it works:
 
 ## Solution 12.3
 
-**The value at a time** · [`Calc::at`](../../crates/fastua/src/aggregates.rs#L478)
+**The value at a time** · [`Calc::at`](../../crates/fastua/src/aggregates.rs#L482)
 
 ```rust
 fn at(&self, t: i64) -> Option<(Variant, u32, bool)> {
@@ -157,7 +157,7 @@ How it works:
 
 ## Solution 12.4
 
-**Time-weighted area** · [`Calc::area`](../../crates/fastua/src/aggregates.rs#L544)
+**Time-weighted area** · [`Calc::area`](../../crates/fastua/src/aggregates.rs#L548)
 
 ```rust
 fn area(&self, only_good: bool) -> Option<(f64, f64, u32)> {
@@ -216,7 +216,7 @@ How it works:
 
 ## Solution 12.5
 
-**Quality and state durations** · [`Calc::share_status`](../../crates/fastua/src/aggregates.rs#L460), [`Calc::quality_durations`](../../crates/fastua/src/aggregates.rs#L591), [`Calc::state_duration`](../../crates/fastua/src/aggregates.rs#L609)
+**Quality and state durations** · [`Calc::share_status`](../../crates/fastua/src/aggregates.rs#L464), [`Calc::quality_durations`](../../crates/fastua/src/aggregates.rs#L595), [`Calc::state_duration`](../../crates/fastua/src/aggregates.rs#L613)
 
 ```rust
 fn share_status(&self, good: f64, total: f64) -> u32 {
@@ -395,21 +395,25 @@ pub fn compute(
             }
         }
         2351 => out(Variant::Int32(0), status::GOOD | CALCULATED),
-        2352 => out(Variant::Int32(c.good_values().count() as i32), c.count_status_or_good() | CALCULATED),
+        // Count and NumberOfTransitions accept every type (`accepts`): they
+        // look at the raw values, not at their numeric form.
+        2352 => {
+            let n = c.w.values.iter().filter(|s| c.counts_as_good(s.status)).count();
+            out(Variant::Int32(n as i32), c.count_status_or_good() | CALCULATED)
+        }
         11307 | 11308 => {
             let zero = agg == 11307;
             let d = c.state_duration(|f| (f == 0.0) == zero);
             out(dbl(d), c.duration_status() | CALCULATED)
         }
         2355 => {
-            let mut last =
-                c.w.before.filter(|s| c.counts_as_good(s.status)).and_then(|s| value::variant_as_f64(&s.value));
+            let mut last = c.w.before.filter(|s| c.counts_as_good(s.status)).map(|s| &s.value);
             let mut n = 0;
-            for (_, f, _) in c.good_values() {
-                if last.is_some_and(|l| l != f) {
+            for s in c.w.values.iter().filter(|s| c.counts_as_good(s.status)) {
+                if last.is_some_and(|l| *l != s.value) {
                     n += 1;
                 }
-                last = Some(f);
+                last = Some(&s.value);
             }
             out(Variant::Int32(n), c.count_status_or_good() | CALCULATED)
         }
@@ -503,10 +507,10 @@ pub fn compute(
 How it works:
 
 - **One builder.** `out(value, status)` stamps every result with the interval's timestamp and the `PARTIAL` bit; `no_data()` is the `BadNoData` result; `same_type(f)` converts back to the variable's type (Double if impossible). Each arm only decides the value and the status.
-- **Average, Count, statistics** use `good_values()` and the status by count. Count of an empty interval is 0 and Good (`count_status_or_good`): zero is a real answer, unlike an average of nothing. The sample variance needs two values, the population variance one; `good` is cloned to iterate twice (sum, then squares) without collecting.
+- **Average and the statistics** use `good_values()` and the status by count. **Count** counts the good raw values directly, not `good_values()`, which keeps only values with a numeric form: Count is accepted on a String variable, and must count its values. Count of an empty interval is 0 and Good (`count_status_or_good`): zero is a real answer, unlike an average of nothing. (The course's dry run found that an earlier version counted through `good_values()` and returned 0 for strings; `count_and_transitions_on_strings` now checks it.) The sample variance needs two values, the population variance one; `good` is cloned to iterate twice (sum, then squares) without collecting.
 - **Minimum and Maximum without bounds** scan once, keeping the extreme, its first time and how many times it occurs. `MULTI_VALUE` is set when the extreme occurs more than once; the ActualTime variants move the timestamps to the first occurrence. `basic_aggregates` checks Maximum = 20 (at 4 s and 6 s) with MultipleValues and MaximumActualTime at 4 s.
 - **The "2" extremes** also consider the interpolated bound values, which only exist when not exact (an exact bound is already a raw value) and good. They collect a small vector because the bounds must be merged in time order; `Minimum2` over `[1, 5)` is 5, the interpolated start, below the raw 10 and 20.
-- **Start / End** keep the raw value, its status and its time; **Delta** is last minus first good value; **NumberOfTransitions** counts changes, starting from the good value before the interval so a change right at the start counts.
+- **Start / End** keep the raw value, its status and its time; **Delta** is last minus first good value; **NumberOfTransitions** counts changes, starting from the good value before the interval so a change right at the start counts. It compares the `Variant`s themselves, so it works on strings too.
 - **Bounds.** StartBound and EndBound are `at(start)` and `at(end)`; DeltaBounds is their difference with the worse status.
 - **Quality.** DurationGood / Bad are milliseconds; PercentGood / Bad divide by the interval in ms; their own status is Good, since they describe quality rather than depend on it. WorstQuality returns the worst status code as the value (WorstQuality2 includes the value before the interval).
 - **AnnotationCount** is always 0: fastua stores no annotations.

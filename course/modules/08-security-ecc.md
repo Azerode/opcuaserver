@@ -121,7 +121,7 @@ Validate: `cargo test -p fastua --lib ecc::tests::hkdf_rfc5869_case1`, `ecc::tes
 
 **Channel keys with IKM chaining** · ★★☆ · `ecc.rs`
 
-Write `EccKeys::derive(suite, ikm, secret, client_nonce, server_nonce)` and `LegacyKeys::derive(suite, secret, client_nonce, server_nonce, encrypt)`, following §2.4. `EccKeys::derive` refuses an IKM whose length differs from the secret's; `LegacyKeys::derive` refuses an AEAD suite. Key material of length `sym_key_len() + IV_LEN` for AEAD, `sym_signature_len() [+ sym_key_len() + CBC_BLOCK]` for the deprecated policies. Build the halves with `AeadKeys::new` and `CbcKeys::new`.
+Write `EccKeys::derive(suite, ikm, secret, client_nonce, server_nonce)` and `LegacyKeys::derive(suite, secret, client_nonce, server_nonce, encrypt)`, following §2.4. `EccKeys::derive` XORs the new secret into `ikm` in place (that IKM is kept for the next renewal), then derives from it; it returns `Err(CryptoError)` when the IKM's length differs from the secret's. `LegacyKeys::derive` derives from the secret alone and returns `Err(CryptoError)` for an AEAD suite. The key material is `sym_key_len() + IV_LEN` bytes for AEAD; for the deprecated policies it is `sym_signature_len()`, plus `sym_key_len() + CBC_BLOCK` when `encrypt`. The keys of a direction are derived with the sender's nonce first: the server's keys from (server nonce, client nonce), the client's from (client nonce, server nonce). Build the halves with `AeadKeys::new` and `CbcKeys::new`.
 
 Validate: `cargo test -p fastua --lib ecc::tests::both_sides_agree_and_roundtrip`, `ecc::tests::legacy_keys_roundtrip` and `cargo test -p fastua --test end_to_end ecc_channels_end_to_end`
 

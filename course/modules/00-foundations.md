@@ -214,8 +214,8 @@ Validate: `cargo test -p fastua --lib codec::tests::variants_roundtrip` and `cod
 
 Write `parse_guid(text: &str) -> Option<[u8; 16]>` and `format_guid(g: &[u8; 16]) -> String` (section 2.6).
 
-- `parse_guid` accepts the 36-character form with dashes (`09087e75-8e5e-499b-954f-f2a9603db28a`), upper or lower case hex, and returns the 16 bytes in **wire order**: the first three groups reversed byte by byte, the last two as written. A text that is not 36 characters long, with 32 hex digits once the dashes are removed, is `None`.
-- `format_guid` does the reverse, in lower case.
+- `parse_guid` accepts the 36-character form with dashes (`09087e75-8e5e-499b-954f-f2a9603db28a`), upper or lower case hex, and returns the 16 bytes in **wire order**: the first three groups reversed byte by byte, the last two as written. Return `None` unless the text is 36 characters long and has exactly 32 hex digits once the dashes are removed. Braces (`{…}`) and the form without dashes are not accepted; you do not need to check where the dashes are.
+- `format_guid` does the reverse: lower-case hex in groups of 8-4-4-4-12 separated by dashes.
 
 Validate: `cargo test -p fastua --lib types::tests::parse_node_ids` and `json::tests::builtins_round_trip`
 

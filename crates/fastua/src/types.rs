@@ -730,6 +730,9 @@ mod tests {
         assert_eq!(NodeId::parse("ns=2;s=Pump.Speed").unwrap(), NodeId::String(2, "Pump.Speed".into()));
         let g = NodeId::parse("ns=1;g=09087e75-8e5e-499b-954f-f2a9603db28a").unwrap();
         assert_eq!(g.to_string(), "ns=1;g=09087e75-8e5e-499b-954f-f2a9603db28a");
+        // Stored in wire order: Data1, Data2 and Data3 little-endian.
+        let wire = [0x75, 0x7e, 0x08, 0x09, 0x5e, 0x8e, 0x9b, 0x49, 0x95, 0x4f, 0xf2, 0xa9, 0x60, 0x3d, 0xb2, 0x8a];
+        assert_eq!(g, NodeId::Guid(1, wire));
         assert_eq!(NodeId::parse("b=AQID").unwrap(), NodeId::Opaque(0, vec![1, 2, 3].into()));
         assert!(NodeId::parse("ns=x;i=1").is_err());
         assert!(NodeId::parse("i=abc").is_err());

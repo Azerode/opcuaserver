@@ -161,10 +161,10 @@ A missing object, or `UaType` 0, is the empty Variant (encoding byte 0). A DataV
 
 **How to proceed:**
 
-1. `write_variant`: the encoding byte (type, `| 0x80` for a JSON array, `| 0x40` with `Dimensions`), then the scalar, or the count, the elements and the dimensions. A null array element is passed as `None`.
+1. `write_variant`: the encoding byte (type, `| 0x80` for a JSON array, and `| 0x40` when that array has `Dimensions`; `Dimensions` on a scalar is ignored), then the scalar, or the count, the elements, and the dimensions as an array of Int32 (their own count, then the values). A null array element is passed as `None`. A `UaType` above 25 is an error. Pass `depth + 1` to `write_builtin`, and to `read_builtin` on the way back.
 2. `read_variant`: the reverse. Check the depth first. Check the array count against `r.remaining()` before the loop (each element is at least one byte). A scalar whose value decodes as `None` (null) is written with `default_value`: a Variant always has a value.
-3. `write_data_value`: the mask from the members that are present and not null, then the fields **in wire order**: value, status, source timestamp, source picoseconds, server timestamp, server picoseconds. Note that the wire order is not the order of the mask bits.
-4. `read_data_value`: the reverse, merging the Variant's members into the same object. An empty DataValue is `None`.
+3. `write_data_value`: the mask from the members that are present and not null (`UaType` sets the value bit; the picoseconds are UInt16 numbers, built-in type 5), then the fields **in wire order**: value, status, source timestamp, source picoseconds, server timestamp, server picoseconds. Note that the wire order is not the order of the mask bits.
+4. `read_data_value`: the reverse, merging the Variant's members into the same object. When no member came out (whatever the mask), the result is `None`.
 
 Run `json::tests::builtins_round_trip` first (a Variant of every built-in type through JSON → binary → JSON); `--test https json_encoding` then sends real requests over HTTPS.
 

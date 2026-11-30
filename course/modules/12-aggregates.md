@@ -84,9 +84,9 @@ Each interval is computed from a [`Window`](../../crates/fastua/src/aggregates.r
 - `counts_as_good(status)`: Good, or Uncertain when uncertain is not treated as bad.
 - `good_values()`: an iterator over `(time, f64, status)` of the good values (Booleans as 0 / 1).
 - `count_status()` (share of good values by count), `duration_status()` (share of good time), both through `share_status(good, total)`, which applies the rule of §1.3. An empty total is Good.
-- [`Calc::at`](../../crates/fastua/src/aggregates.rs#L478)`(t)`: the value at `t` with its status and whether it was exact.
-- [`Calc::area`](../../crates/fastua/src/aggregates.rs#L544)`(only_good)`: the time-weighted integral.
-- [`Calc::quality_durations`](../../crates/fastua/src/aggregates.rs#L591) and [`Calc::state_duration`](../../crates/fastua/src/aggregates.rs#L609): milliseconds of good / bad quality, and milliseconds during which a predicate held.
+- [`Calc::at`](../../crates/fastua/src/aggregates.rs#L482)`(t)`: the value at `t` with its status and whether it was exact.
+- [`Calc::area`](../../crates/fastua/src/aggregates.rs#L548)`(only_good)`: the time-weighted integral.
+- [`Calc::quality_durations`](../../crates/fastua/src/aggregates.rs#L595) and [`Calc::state_duration`](../../crates/fastua/src/aggregates.rs#L613): milliseconds of good / bad quality, and milliseconds during which a predicate held.
 
 `stepped` is forced for types that are not numbers. The services always pass `stepped = false`: numeric values are interpolated with slopes.
 
@@ -169,13 +169,13 @@ Write `compute(agg, kind, stepped, cfg, start, end, partial, ts, w)`, the match 
 |---|---|---|---|---|
 | 2341 | Interpolative | value at `start` | `at` | the value's, `INTERPOLATED` unless exact |
 | 2342 | Average | Double, mean of the good values | `good_values` | `count_status` + `CALCULATED` |
-| 2343, 2344, 11285, 11304 | TimeAverage, Total, TimeAverage2, Total2 | Double, area ÷ duration (Total: × the interval in seconds, or × the good duration for Total2) | `area`, `span_s` | from `area` + `CALCULATED` |
-| 2346–2350 | Minimum, Maximum, …ActualTime, Range | the variable's type | `good_values`, one pass | `count_status` + `CALCULATED`, `MULTI_VALUE` when the extreme occurs twice |
+| 2343, 2344, 11285, 11304 | TimeAverage, Total, TimeAverage2, Total2 | Double. `area` returns (area, duration, status): the averages are area ÷ duration; Total is the average × the whole interval in seconds (`span_s`), Total2 the average × the duration, which is the area itself. A duration of 0 is `BadNoData` | `area`, `span_s` | from `area` + `CALCULATED` |
+| 2346–2350 | Minimum, Maximum, …ActualTime, Range | the variable's type | `good_values`, one pass | `count_status` + `CALCULATED`; Minimum and Maximum (and their ActualTime) add `MULTI_VALUE` when the extreme occurs more than once, Range does not. ActualTime reports the first occurrence |
 | 11286–11288, 11305, 11306 | the same "2" variants | the variable's type | `good_values` plus the interpolated bounds (`at`) | same |
 | 2351 | AnnotationCount | Int32 0 | | Good + `CALCULATED` |
-| 2352 | Count | Int32 | `good_values` | `count_status_or_good` + `CALCULATED` |
+| 2352 | Count | Int32, the number of good raw values of any type (not `good_values`, which drops non-numeric values: Count is accepted on strings) | `c.w.values`, `counts_as_good` | `count_status_or_good` + `CALCULATED` |
 | 11307, 11308 | DurationInStateZero / NonZero | Double, ms | `state_duration` | `duration_status` + `CALCULATED` |
-| 2355 | NumberOfTransitions | Int32, changes of value, counting from the last good value before the interval (`c.w.before`) | `good_values` | `count_status_or_good` + `CALCULATED` |
+| 2355 | NumberOfTransitions | Int32, changes of value between consecutive good raw values (compare the `Variant`s: strings are accepted too), counting from the last good value before the interval (`c.w.before`) | `c.w.values`, `counts_as_good` | `count_status_or_good` + `CALCULATED` |
 | 2357, 2358 | Start, End | first or last good raw value, with **its** timestamp | `c.w.values`, `counts_as_good` | the raw value's |
 | 2359 | Delta | last − first good value | `good_values` | `count_status` + `CALCULATED` |
 | 11505–11507 | StartBound, EndBound, DeltaBounds | value at `start`, at `end`, or their difference | `at` | Bound: like Interpolative; DeltaBounds: the worse of the two (`worse`), `CALCULATED` |
@@ -183,7 +183,7 @@ Write `compute(agg, kind, stepped, cfg, start, end, partial, ts, w)`, the match 
 | 2364, 11292 | WorstQuality, WorstQuality2 (also counts the bound before) | StatusCode, severity and sub-code only | `worse` | Good + `CALCULATED` |
 | 11426–11429 | StandardDeviation / Variance, Sample / Population | Double; a sample needs two values | `good_values` (it is `Clone`: two passes) | `count_status` + `CALCULATED` |
 
-"The variable's type" means `value::variant_from_f64(kind, f)`, falling back to a Double. An id that is not in the table: `BadAggregateNotSupported`.
+"The variable's type" means `value::variant_from_f64(kind, f)`, falling back to a Double. A result has `source_ts` and `server_ts` both set to `ts`, except where the table says otherwise (then both take the raw value's time). When there is nothing to compute from (no good value for an average, an extreme, Start, End, Delta or a statistic; no value at all for WorstQuality; `at` returning `None` for Interpolative and the bounds), the result is `Variant::Empty` with `BadNoData`. An id that is not in the table: `Variant::Empty` with `BadAggregateNotSupported`.
 
 **How to proceed:** write the families in the order of the table and run `cargo test -p fastua --lib aggregates::tests::basic_aggregates` after each: it checks one or two aggregates of nearly every family on five values, with the expected numbers in comments. `quality_aggregates` checks the quality family. The two `--test history` tests then go through the HistoryRead service and the monitored items.
 

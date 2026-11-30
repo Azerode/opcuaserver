@@ -172,16 +172,18 @@ Write `SessionSubs::write_next(l, now, channel_id, max_bytes, w, keep_later)`, f
 | `notificationMessage` | `sequenceNumber` UInt32, `publishTime` DateTime, `notificationData` array of ExtensionObject |
 | `results`, `diagnosticInfos` | the acknowledgement results: `write_acks` writes both |
 
-**Helpers that already exist:** `services::write_fault` (a ServiceFault for one request), `begin_raw`, `self.done(r)` (recycles the request and returns the `Ready` to send), `recycle_acks`, `Subscription::build_message(ticks, limit, w)` (encodes the notifications in place, returns whether more remain), `Subscription::keep` (stores a sent message for republish), `next_seq`, `has_notifications`, `CANCELLED`.
+**Helpers that already exist:** `services::write_fault` (a ServiceFault for one request), `begin_raw`, `self.done(r)` (recycles the request and returns the `Ready` to send), `recycle_acks`, `Subscription::build_message(ticks, limit, w)` (encodes the NotificationMessage in place and returns `(count, more)`; `more` says whether notifications remain), `Subscription::keep` (stores a sent message for republish), `next_seq`, `has_notifications`, `CANCELLED`.
 
 **How to proceed:**
 
 1. Clear `self.unkept`; drop the requests of other channels at the front (recycling their acknowledgements). No request left: return `None`.
 2. The front request expired (`deadline <= now`): a fault, `BadRequestCancelledByClient` if its deadline is `CANCELLED`, else `BadTimeout`.
-3. A queued StatusChangeNotification (`status_msgs`) goes before any data, in one ExtensionObject (`begin_extension_object` / `end_extension_object`).
-4. No subscription at all: a `BadNoSubscription` fault. No subscription pending: return `None` and keep the request queued.
-5. Data message: if the retransmission queue is full, drop its oldest message (its buffer goes back to `s.pool`). Write the available numbers (the queued ones plus the new `seq`), `false` for `moreNotifications` at a position you remember, then `build_message` with the limit `start + max_bytes`, and patch the boolean. Advance `s.seq` with `next_seq` (it skips 0), and keep the message: in `self.unkept` when `keep_later`, otherwise with `s.keep`.
-6. Keep-alive: the queued numbers, `false`, the **current** `s.seq` (not advanced), the time, and an empty `notificationData`.
+3. A queued StatusChangeNotification (`status_msgs.pop_front()`) goes before any data: subscriptionId `m.sub_id`, an empty available array, `false`, sequence number `m.seq`, the time, then one ExtensionObject (`begin_extension_object(ids::STATUS_CHANGE_NOTIFICATION_ENCODING)` … `end_extension_object`) whose body is the status (UInt32) and an empty DiagnosticInfo (`empty_diagnostic_info`).
+4. No subscription at all: a `BadNoSubscription` fault (`codes::BAD_NO_SUBSCRIPTION`). Otherwise pick the pending subscription (`s.pending`) with the highest `params.priority`, the first one on a tie. None pending: return `None` and keep the request queued.
+
+A pending subscription sends a data message when `s.publishing_enabled && s.has_notifications()`, a keep-alive otherwise. Take the time with `now_ticks()`.
+5. Data message: if the retransmission queue is full, drop its oldest message (its buffer goes back to `s.pool`). Write the available numbers (the queued ones plus the new `seq`), then `false` for `moreNotifications` at a position you remember (`w.len()`). The NotificationMessage starts right after it: call that position `start`, call `build_message` with the limit `start + max_bytes`, call `end` the position after it, and patch the boolean (`w.buf[at] = more as u8`). Advance `s.seq` with `next_seq` (it skips 0) and set `s.pending = more`. Keep the bytes `start..end`: in `self.unkept = Some(Unkept { sub_id, seq, start, end })` when `keep_later`, otherwise with `s.keep(seq, w.buf, start, end, false)`.
+6. Keep-alive: the queued numbers, `false`, the **current** `s.seq` (not advanced), the time, and an empty `notificationData`; set `s.pending = false`.
 7. In both cases reset `keepalive_counter` and `lifetime_counter`, set `message_sent`, and write the acknowledgement results.
 
 Run `data_changes_keep_alive_ack_and_republish` first. `delete_lifetime_and_publish_errors` covers steps 2 and 4. `--test no_alloc` fails if the steady state allocates: reuse the buffers of the pool and the acknowledgement vectors.

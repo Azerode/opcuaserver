@@ -161,8 +161,11 @@ Validate: `cargo test -p fastua --test end_to_end pipelined_requests_and_busy_po
 
 Write `Connection::check_sequence(seq)` and `Connection::next_sequence()`.
 
-- Receiving: the first number after a new channel is free (`last_client_seq` is `None`). After that, the only valid value is `last + 1` (wrapping), or, with `legacy_seq` (RSA policies), any value below 1 024 once `last` is above `u32::MAX − 1024`. Anything else: `BadSequenceNumberInvalid`.
-- Sending: return the current `next_seq` and advance it; with `legacy_seq`, wrap to 1 instead of entering the last 1 024 values.
+- Receiving: the first number after a new channel is free (`last_client_seq` is `None`). After that, the only valid value is `last + 1` (wrapping), or, with `legacy_seq` (RSA policies), any value below 1 024 once `last > u32::MAX − 1024`. Anything else is `Err(Fatal::Protocol(status::BAD_SEQUENCE_NUMBER_INVALID, …))` (§2.1). On success, record `seq` in `last_client_seq`: nothing else updates it, and the ECC code reads it too.
+- Sending: return the current `next_seq` and advance it. With `legacy_seq`, when the value just returned is `>= u32::MAX − 1024`, the next one is 1; otherwise add 1, wrapping. The two boundaries differ by one on purpose: the receiver accepts the wrap from any value past the limit, the sender wraps as soon as it reaches it.
+- The starting values are not your concern: opening a channel resets `last_client_seq` and `legacy_seq`; `next_seq` starts at 1, and is set to 0 for an ECC channel.
+
+The validation tests do not reach the wrap-around (it needs four billion messages). Check those branches by reasoning, then against the solution.
 
 Validate: `cargo test -p fastua --test end_to_end renew_channel_keeps_session` and `ecc_channels_end_to_end`
 

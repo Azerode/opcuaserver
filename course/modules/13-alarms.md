@@ -171,18 +171,18 @@ Write `call(alarms, bus, object, method, args, caller)` and `Condition::respond(
 
 | Family | Methods | Called on | Arguments | Then |
 |---|---|---|---|---|
-| Shelving | `TimedShelve`, `OneShotShelve`, `Unshelve`, their "2" variants and the `ALARM_…` variants | the condition, or its `…/ShelvingState` object (strip `SHELVING_STATE_SUFFIX` from a string NodeId) | Timed: a Double (ms); the "2" variants add a comment last | `Condition::shelve` with a `ShelveRequest` |
-| Refresh | `ConditionRefresh`, `ConditionRefresh2` | `ConditionType` itself (else `BadMethodInvalid`) | a UInt32 subscription id; Refresh2 adds a UInt32 monitored item id | `caller.refresh(sub, item)` checks ownership, then `Alarms::refresh` |
+| Shelving | `TimedShelve`, `OneShotShelve`, `Unshelve`, their "2" variants and the `ALARM_…` variants | the condition, or its `…/ShelvingState` object (strip `SHELVING_STATE_SUFFIX` from a string NodeId) | Timed: a Double (ms); the "2" variants add a comment last; the `ALARM_…` variants take no comment | `Condition::shelve` with a `ShelveRequest` |
+| Refresh | `ConditionRefresh`, `ConditionRefresh2` | `ConditionType` itself (else `BadMethodInvalid`) | a UInt32 subscription id; Refresh2 adds a UInt32 monitored item id | `(caller.refresh)(sub, item)` checks ownership, then `alarms.refresh(bus, (sub, item))`, with item 0 (the whole subscription) for ConditionRefresh |
 | Dialog | `Respond`, `Respond2` | the dialog | an Int32 option; Respond2 adds a comment | `Condition::respond`, then `caller.write(&c.source, Int32(selected))` |
-| States | `Silence`, `Suppress`, `Unsuppress`, `RemoveFromService`, `PlaceInService`, `Reset`, and the "2" variants | the condition | the "2" variants take a comment | write rights, except Silence and Reset; then `Condition::set_state` |
-| Enable | `Enable`, `Disable` | the condition | none | write rights; `Condition::enable` |
+| States | `Silence`, `Suppress`, `Unsuppress`, `RemoveFromService`, `PlaceInService`, `Reset`, and the "2" variants | the condition | the "2" variants take a comment | write rights (`can_write`, else `BadUserAccessDenied`), except Silence and Reset; then `Condition::set_state` |
+| Enable | `Enable`, `Disable` | the condition | none | write rights (else `BadUserAccessDenied`); `Condition::enable` |
 | Operator | `Acknowledge`, `Confirm`, `AddComment` | the condition | an EventId (non-null ByteString) and a comment | `acknowledge`, `confirm` or `add_comment` |
 
-Any other method: return `None` (not a condition method; the Call service looks elsewhere).
+Any other method, including any method outside namespace 0: return `None` (not a condition method; the Call service looks elsewhere). A method that succeeds returns `Some(Ok(Vec::new()))`: none has output arguments. "A namespace-0 node" is a test on the NodeId (`object.as_ns0().is_some()`), not a lookup. `CONDITION_TYPE` is in `crate::events::types`.
 
 **Argument errors**, the same for every family: too few is `BadArgumentsMissing`, too many `BadTooManyArguments`, both with no per-argument results. A wrong type is `BadInvalidArgument` with one result per expected argument: `BadTypeMismatch` for the wrong one, Good for the others. A condition that is not found: `BadMethodInvalid` if the object is a namespace-0 node, `BadNodeIdUnknown` otherwise.
 
-**How to proceed:** write `Condition::respond` first (four checks, then record the user and the comment), and the Respond branch of `call`; run `cargo test -p fastua --test alarms dialog_condition`. Then the states and Enable (`suppression_and_out_of_service`), shelving (`shelving_and_branches`), and the operator methods with ConditionRefresh (`limit_alarm_acknowledge_and_refresh`, which also checks the error codes above).
+**How to proceed:** write `Condition::respond` first. Its checks, in order: a condition that is not a dialog is `BadMethodInvalid`; disabled, `BadConditionDisabled`; no question pending (the dialog's level is not `Level::Off`), `BadDialogNotActive`; an option outside `0..options.len()`, `BadDialogResponseInvalid`. Then record the user and, if not empty, the comment. Do not emit an event: `call` then writes the answer into the source variable, and that write runs `evaluate`, which closes the dialog and emits. Then write, and the Respond branch of `call`; run `cargo test -p fastua --test alarms dialog_condition`. Then the states and Enable (`suppression_and_out_of_service`), shelving (`shelving_and_branches`), and the operator methods with ConditionRefresh (`limit_alarm_acknowledge_and_refresh`, which also checks the error codes above).
 
 Hint: write a closure `fail(code)` for the errors without per-argument results, and a small helper that reads a comment (LocalizedText or Empty); the comment is read the same way in four families.
 

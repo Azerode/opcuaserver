@@ -38,7 +38,7 @@ An IndexRange is a NumericRange string ([Part 4 §7](https://reference.opcfounda
 
 A Browse ([§5.9.2](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.9.2)) lists, for each `BrowseDescription` (node, direction Forward 0 / Inverse 1 / Both 2, reference type and whether to include its subtypes, NodeClass mask, result mask), the references of the node that match. The result mask selects which fields of each `ReferenceDescription` are filled: ReferenceType (0x01), IsForward (0x02), NodeClass (0x04), BrowseName (0x08), DisplayName (0x10), TypeDefinition (0x20). When there are more references than `requestedMaxReferencesPerNode`, the server returns a **continuation point**; `BrowseNext` continues from it, or releases it.
 
-`TranslateBrowsePathsToNodeIds` ([§5.9.4](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.9.4)) follows a relative path, element by element: from each current node, the references of the given type (null = any hierarchical) and direction whose target has the given BrowseName.
+`TranslateBrowsePathsToNodeIds` ([§5.9.4](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.9.4)) follows a relative path, element by element: from each current node, the references of the given type (null = any reference; `includeSubtypes` is then ignored) and direction whose target has the given BrowseName.
 
 ## 2. How fastua does it
 
@@ -184,9 +184,10 @@ The response ends with an empty `diagnosticInfos` array. A failed path is its st
 
 **How to proceed:**
 
+0. Like `browse` just above: `session(ctx, h, true)`, the item count with `length(6)` (the smallest BrowsePath) and `check_count`, the snapshot with `ctx.server.store.cached(ctx.space)`, then `begin(w, ids::TRANSLATE_BROWSE_PATHS_RESPONSE, h)` and the count. Decode the elements with `r.array(10, …)` (the smallest RelativePathElement); `Reader::qualified_name` reads a null name as empty.
 1. Decode the whole path of an item first, then check it in the order of the statement: start node, empty path, empty name. Each failure writes its code and moves on to the next item: the other paths of the request still get an answer.
-2. Walk the path. `current` holds the positions reached so far (the start node at first). For each element, fill `next` with the targets of the references of every node of `current` that go in the right direction (`rf.forward != inverse`), have a matching type and the right BrowseName; skip duplicates. Swap the two vectors. If `current` becomes empty, stop: `BadNoMatch`.
-3. A null `referenceTypeId` means "any reference": `References` (`ids::REFERENCES`) with subtypes. A type that is not a known reference type stops the walk with `BadReferenceTypeIdInvalid`.
+2. Walk the path. `current` holds the positions reached so far (the start node at first). For each element, fill `next` with the targets of the references of every node of `current` that go in the right direction (`rf.forward != inverse`), have a matching type and the right BrowseName (compare the whole `QualifiedName`, namespace and name); skip duplicates. Swap the two vectors. If `current` becomes empty, stop: `BadNoMatch`.
+3. A null `referenceTypeId` means "any reference": `References` (`ids::REFERENCES`) with subtypes. The reference type is checked when its element is reached: a type that is not a known reference type stops the walk with `BadReferenceTypeIdInvalid`.
 4. Write every node of `current` as a target with `remainingPathIndex` = `u32::MAX` (the path was fully resolved).
 
 Hint: allocate `current` and `next` once, outside the loop over the paths, and `clear()` them for each path.

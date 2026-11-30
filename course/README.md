@@ -30,7 +30,7 @@ cargo course reset 9.3      # puts the original code back
 
 `start` replaces the **body** of each listed function with `todo!()`: signatures, types, constants and the rest of the file stay, so the crate still compiles and you work inside the real code base, with its helpers. It keeps a copy of each file in `target/course-backup`, and `reset` puts it back (or the committed version). `reset` restores whole files, so it also undoes other exercises started in the same files; finish or reset one exercise before starting another in the same file.
 
-`check` runs the tests listed under "Validate" in the statement. While a function is still `todo!()`, the tests that reach it fail; when they all pass, the exercise is done. Then compare with the solution page: the explanation often discusses choices (an ordering, an allocation avoided, an edge case of the specification) that the tests do not force.
+`check` runs the tests listed under "Validate" in the statement (on that line, a bare test name such as `codec::tests::data_value_roundtrip` is one more filter for the same `cargo test` command; `check` runs them all for you). While a function is still `todo!()`, the tests that reach it fail; when they all pass, the exercise is done. Then compare with the solution page: the explanation often discusses choices (an ordering, an allocation avoided, an edge case of the specification) that the tests do not force.
 
 Some exercises are easier with the documentation open: each module links the page of [`docs/`](../docs/README.md) it builds on.
 
