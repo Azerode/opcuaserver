@@ -28,6 +28,13 @@ mod unix {
         recv_flags(stream, buf, libc::MSG_DONTWAIT | libc::MSG_PEEK)
     }
 
+    /// Receive after [`wait_readable`] said the socket is readable: the
+    /// same call as [`try_recv`] here.
+    #[inline(always)]
+    pub fn recv_ready(stream: &TcpStream, buf: &mut [u8]) -> io::Result<Option<usize>> {
+        try_recv(stream, buf)
+    }
+
     #[inline]
     fn recv_flags(stream: &TcpStream, buf: &mut [u8], flags: libc::c_int) -> io::Result<Option<usize>> {
         loop {
@@ -105,36 +112,70 @@ mod windows {
     use windows_sys::Win32::Networking::WinSock as ws;
 
     /// Non-blocking receive into `buf`: `Ok(None)` when no data is waiting.
-    /// Winsock has no per-call MSG_DONTWAIT: a zero-timeout `WSAPoll` says
-    /// whether `recv` would block (it reports a closed peer as readable, so
-    /// end of stream still comes back as `Some(0)`).
+    /// Winsock has no per-call MSG_DONTWAIT. `ioctlsocket(FIONREAD)` says
+    /// whether bytes are waiting (~0.3 µs on the CI runners) without
+    /// changing the socket mode, where a zero-timeout `WSAPoll` costs
+    /// ~1.1 µs and makes a spinning receiver see the data several µs later
+    /// (`examples/win_wakeup.rs`). FIONREAD reports a closed peer as "no
+    /// data": the callers spin for a bounded time, then a blocking `recv`
+    /// returns the end of stream.
     #[inline]
     pub fn try_recv(stream: &TcpStream, buf: &mut [u8]) -> io::Result<Option<usize>> {
-        recv_flags(stream, buf, 0)
-    }
-
-    /// Like [`try_recv`] but leaves the data in the socket.
-    #[inline]
-    pub fn try_peek(stream: &TcpStream, buf: &mut [u8]) -> io::Result<Option<usize>> {
-        recv_flags(stream, buf, ws::MSG_PEEK)
-    }
-
-    fn recv_flags(stream: &TcpStream, buf: &mut [u8], flags: i32) -> io::Result<Option<usize>> {
-        if !poll(stream, 0)? {
+        if available(stream)? == 0 {
             return Ok(None);
         }
+        recv_flags(stream, buf, 0).map(Some)
+    }
+
+    /// Like [`try_recv`] but leaves the data in the socket. Used by the
+    /// client's unbounded spin: one call in 64 that finds no data also asks
+    /// `WSAPoll`, which reports a closed peer or an error as readable, so
+    /// the end of stream is still returned (as `Some(0)`).
+    #[inline]
+    pub fn try_peek(stream: &TcpStream, buf: &mut [u8]) -> io::Result<Option<usize>> {
+        thread_local!(static MISSES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) });
+        if available(stream)? == 0 {
+            let m = MISSES.with(|c| {
+                let m = c.get().wrapping_add(1);
+                c.set(m);
+                m
+            });
+            if m % 64 != 0 || !poll(stream, 0)? {
+                return Ok(None);
+            }
+        }
+        recv_flags(stream, buf, ws::MSG_PEEK).map(Some)
+    }
+
+    /// Receive after [`wait_readable`] said the socket is readable (data,
+    /// end of stream or error): this blocking-mode `recv` returns at once.
+    #[inline]
+    pub fn recv_ready(stream: &TcpStream, buf: &mut [u8]) -> io::Result<Option<usize>> {
+        recv_flags(stream, buf, 0).map(Some)
+    }
+
+    /// Bytes waiting in the receive buffer.
+    #[inline]
+    fn available(stream: &TcpStream) -> io::Result<u32> {
+        let mut n = 0u32;
+        // SAFETY: valid socket and output pointer.
+        if unsafe { ws::ioctlsocket(stream.as_raw_socket() as ws::SOCKET, ws::FIONREAD, &mut n) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(n)
+    }
+
+    /// `recv` on a socket known to be readable.
+    #[inline]
+    fn recv_flags(stream: &TcpStream, buf: &mut [u8], flags: i32) -> io::Result<usize> {
         let len = buf.len().min(i32::MAX as usize) as i32;
         // SAFETY: `buf` is valid for `len` writable bytes; the socket is
         // readable (or closed), so this blocking-mode recv returns at once.
         let n = unsafe { ws::recv(stream.as_raw_socket() as ws::SOCKET, buf.as_mut_ptr(), len, flags) };
         if n >= 0 {
-            return Ok(Some(n as usize));
+            return Ok(n as usize);
         }
-        let e = io::Error::last_os_error();
-        match e.kind() {
-            io::ErrorKind::WouldBlock => Ok(None),
-            _ => Err(e),
-        }
+        Err(io::Error::last_os_error())
     }
 
     /// `WSAPoll` for input on one socket, `timeout_ms` (0: just check).

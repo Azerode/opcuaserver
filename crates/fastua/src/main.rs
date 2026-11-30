@@ -38,7 +38,9 @@ const USAGE: &str = "usage: fastua [options]
   --x509-users read|write      rights of users with a trusted certificate (default: write)
   --trust-all-clients     accept any client certificate (development only)
   --busy-poll US          poll each connection for US microseconds before sleeping
-                          (lower latency, one busy core per active connection; default: off)
+                          (lower latency, one busy core per active connection;
+                          default: off on Linux, 50 on Windows, where waking a
+                          sleeping thread costs 20 to 50 us; 0 turns it off)
   --busy-poll-threads N   at most N connections busy-poll at once, the others sleep
                           (default: cores - 1); fewer when the CPUs are busy
   --min-publishing-interval MS   fastest subscription publishing interval (default: 1, minimum 0.05)
@@ -138,7 +140,10 @@ fn run(args: Vec<String>, check_only: bool) {
     let mut anonymous = Some(Access::ReadOnly);
     let mut x509_users = Access::ReadWrite;
     let mut trust_all = false;
-    let mut busy_poll = std::time::Duration::ZERO;
+    // Windows wakes a thread blocked in recv 20 to 50 us after the data
+    // arrives (CI runners, docs/performance.md#windows): a short spin
+    // catches back-to-back requests. Linux keeps the opt-in default.
+    let mut busy_poll = std::time::Duration::from_micros(if cfg!(windows) { 50 } else { 0 });
     let mut busy_poll_threads = 0;
     let mut min_publishing: Option<f64> = None;
     let mut min_sampling: Option<f64> = None;

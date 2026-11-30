@@ -156,7 +156,7 @@ How it works inside: [Architecture](architecture.md#hot-reload).
 |---|---|---|
 | `--min-publishing-interval MS` | 1 | Fastest accepted publishing interval (at least 0.05 ms). |
 | `--min-sampling-interval MS` | 1 | Fastest accepted sampling interval (at least 0.05 ms). |
-| `--busy-poll US` | off | Each connection spins on its socket for `US` µs before sleeping. Lowest latency, at the cost of busy cores. See [Performance](performance.md#adaptive-busy-polling). |
+| `--busy-poll US` | off (Windows: 50) | Each connection spins on its socket for `US` µs before sleeping. Lowest latency, at the cost of busy cores. See [Performance](performance.md#adaptive-busy-polling). |
 | `--busy-poll-threads N` | cores − 1 | Maximum number of connections spinning at once. |
 
 ### History and diagnostics

@@ -39,22 +39,47 @@ All numbers come from CI (GitHub runners) and can be reproduced with `cargo run 
 
 ### Windows
 
-Since PR #28 the CI runs the same benchmark on Windows x86_64 (`windows-2022`) and Windows on ARM (`windows-11-arm`), next to the Linux jobs; each job writes its results in the run summary. One run (2026-11-30, PR #29, the four jobs of the same commit, on different runner hardware):
+Since PR #28 the CI runs the same benchmark on Windows x86_64 (`windows-2022`) and Windows on ARM (`windows-11-arm`), next to the Linux jobs; each job writes its results in the run summary. One run (2026-11-30, PR #30, the four jobs of the same commit, on different runner hardware):
 
 | Measure | Linux x86_64 | Windows x86_64 | Linux aarch64 | Windows aarch64 |
 |---|---|---|---|---|
-| Read of 1 value, service layer | 39 ns | 52 ns | 60 ns | 52 ns |
-| Read of 100 values, per value | 11 ns | 18 ns | 16 ns | 16 ns |
-| Loopback round trip p50 / p99, blocking | 10 / 43 µs | 47 / 70 µs | 26 / 31 µs | 60 / 71 µs |
-| Loopback round trip p50 / p99, server `--busy-poll` | 8.7 / 15 µs | 29 / 47 µs | 18 / 22 µs | 41 / 54 µs |
-| Loopback round trip p50 / p99, both busy-poll | 7.4 / 10 µs | 15 / 19 µs | 9.0 / 11 µs | 29 / 42 µs |
-| Server crypto per Read, Basic256Sha256 Sign | 309 ns | 396 ns | 282 ns | 265 ns |
-| Server crypto per Read, Basic256Sha256 SignAndEncrypt | 445 ns | 581 ns | 423 ns | 401 ns |
-| Wall clock read (precise / coarse) | 23 / 3.8 ns | 30 / 6.7 ns | 32 / 8.1 ns | 30 / 1.2 ns |
+| Read of 1 value, service layer | 35 ns | 36 ns | 61 ns | 52 ns |
+| Read of 100 values, per value | 10 ns | 9.9 ns | 16 ns | 17 ns |
+| Loopback round trip p50 / p99, blocking | 26 / 52 µs | 25 / 33 µs | 26 / 42 µs | 60 / 72 µs |
+| Loopback round trip p50 / p99, server `--busy-poll` | 17 / 25 µs | 13 / 14 µs | 19 / 25 µs | 37 / 47 µs |
+| Loopback round trip p50 / p99, both busy-poll | 8.0 / 12 µs | 6.7 / 8.4 µs | 9.2 / 12 µs | 25 / 32 µs |
+| Server crypto per Read, Basic256Sha256 Sign | 287 ns | 280 ns | 282 ns | 264 ns |
+| Server crypto per Read, Basic256Sha256 SignAndEncrypt | 417 ns | 427 ns | 428 ns | 403 ns |
+| Wall clock read (precise / coarse) | 17 / 4.1 ns | 26 / 4.0 ns | 31 / 8.1 ns | 30 / 1.0 ns |
+
+The "blocking" rows use the library default (no spin) on both sides; the `fastua` command busy-polls for 50 µs by default on Windows, which gives the "server `--busy-poll`" row to a client that blocks.
 
 - The service layer is the same code: the gaps there come from the runner hardware and the MSVC toolchain, not from Windows.
-- The network gap is Windows' loopback and wake-up path: a blocking round trip is 47 to 60 µs, and there is no `SO_BUSY_POLL`. With `--busy-poll` on both sides, x86_64 gets to 15 µs (Linux 7.4 µs).
+- The network gap is the wake-up of a thread blocked on a socket, and there is no `SO_BUSY_POLL` ([Windows wake-up](#windows-wake-up) below). Since PR #30 the spin loop checks the socket with `ioctlsocket(FIONREAD)` instead of `WSAPoll`: with busy-polling on both sides, x86_64 is at the Linux level (6.7 µs; 15 µs in the PR #29 run). The Windows ARM runner stays slower on every loopback measure, spinning or not.
 - Message signing uses the ARMv8 SHA-2 instructions on Windows on ARM too. The `sha2` crate's own aarch64 backend is behind its `asm` feature, whose assembly does not build with MSVC, so fastua has its own intrinsics backend for that target (`crypto.rs`, `sha256_arm`), chosen at run time. Before PR #29 the portable code ran there: 1 120 ns per Read in Sign mode instead of 265 ns.
+
+### Windows wake-up
+
+`examples/win_wakeup.rs` measures the bare socket and scheduler cost on Windows: a 64-byte ping-pong between two threads over loopback, with each way of waiting for data. The CI Windows jobs run it twice, the second time with the processor idle states disabled (`powercfg ... IDLEDISABLE 1`), and write both results in the run summary. One run (2026-11-30, the two jobs of the same commit), p50:
+
+| Variant | Windows x86_64 | Windows aarch64 |
+|---|---|---|
+| Cost of one check: zero-timeout `WSAPoll` | 1 100 ns | 1 200 ns |
+| Cost of one check: `ioctlsocket(FIONREAD)` / non-blocking `recv` | 320 / 340 ns | 400 / 400 ns |
+| Blocking `recv` on both sides | 21.6 µs | 47.0 µs |
+| Same, `SIO_LOOPBACK_FAST_PATH` / thread priority `HIGHEST` / IOCP / `WSAPoll(-1)` | within 10 % | within 10 % |
+| Same, processor idle states disabled | 8.2 µs | 28.8 µs |
+| Server spins 50 µs on `WSAPoll`, client blocks | 12.2 µs | 34.7 µs |
+| Server spins 50 µs on `FIONREAD`, client blocks | 5.4 µs | 32.2 µs |
+| Both spin on `WSAPoll` | 7.5 µs | 23.2 µs |
+| Both spin on `FIONREAD` | 4.7 µs | 18.0 µs |
+
+What this means for fastua:
+
+- **The wake-up is the cost.** Loopback TCP itself is cheap: two threads that spin exchange a message in under 5 µs on x86_64. A thread blocked in `recv` is woken 10 to 25 µs after the data arrives, and most of that is the idle processor coming back (disabling the idle states saves 10 to 18 µs per round trip). Thread priority, I/O completion ports and the loopback fast path (deprecated by Microsoft) do not change it.
+- **Spin with `FIONREAD`, not `WSAPoll`.** Winsock has no `MSG_DONTWAIT`. Until PR #30 the spin loop asked a zero-timeout `WSAPoll` before each `recv`: 1.1 µs per check, and the spinning side saw the data several microseconds late. `ioctlsocket(FIONREAD)` costs a third and keeps the socket in blocking mode (switching to non-blocking mode for each wait, two `FIONBIO` calls, was slower on x86_64). In the OPC UA benchmark (`examples/bench`), both sides busy-polling went from 15 µs (PR #29) to 6.7 µs on x86_64, the Linux level, and from 29 to 24.5 µs on ARM64 (different runners between the runs; the A/B above is within one run).
+- **Busy-poll is on by default on Windows: 50 µs.** A client that sends its next request within 50 µs of a response finds the server spinning, which removes the server's wake-up from its round trip. The cost is at most 50 µs of CPU per wait, for at most cores − 1 connections at once (`--busy-poll-threads`); `--busy-poll 0` restores the plain blocking behaviour. Linux keeps busy-polling opt-in.
+- **Deployment tip.** On a dedicated machine, disabling the processor idle states (elevated prompt: `powercfg /setacvalueindex scheme_current sub_processor IDLEDISABLE 1` then `powercfg /setactive scheme_current`) halves the blocking round trip for every client, at the cost of power and heat. It is a machine setting, fastua does not change it.
 
 ## Comparison with open62541
 
