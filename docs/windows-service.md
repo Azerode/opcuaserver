@@ -96,10 +96,10 @@ The Windows support lives behind `#[cfg(windows)]`; the Linux build compiles exa
 
 | Concern | Linux | Windows |
 |---|---|---|
-| Non-blocking receive ([`net.rs`](../crates/fastua/src/net.rs)) | `recv(MSG_DONTWAIT)` | zero-timeout `WSAPoll`, then `recv` |
+| Non-blocking receive ([`net.rs`](../crates/fastua/src/net.rs)) | `recv(MSG_DONTWAIT)` | `ioctlsocket(FIONREAD)`, then `recv` (a zero-timeout `WSAPoll` is 3 times dearer and sees the data later, see [Performance, Windows wake-up](performance.md#windows-wake-up)) |
 | Waiting for data or a timer | `ppoll`, nanoseconds | `WSAPoll`, milliseconds rounded up |
 | Timer precision for subscriptions | `PR_SET_TIMERSLACK` 1 ns | `timeBeginPeriod(1)` once, when the first connection drives subscription timers |
-| `--busy-poll` | user-space spin + `SO_BUSY_POLL` | user-space spin only (no `SO_BUSY_POLL`); the adaptive limit stays at the static ceiling (no `/proc/loadavg`) |
+| `--busy-poll` | off by default; user-space spin + `SO_BUSY_POLL` | **50 µs by default** (`--busy-poll 0` turns it off); user-space spin only (no `SO_BUSY_POLL`); the adaptive limit stays at the static ceiling (no `/proc/loadavg`) |
 | Wall clock ([`types.rs`](../crates/fastua/src/types.rs)) | `CLOCK_REALTIME(_COARSE)` + epoch shift | `GetSystemTimePreciseAsFileTime` / `GetSystemTimeAsFileTime`: already 100 ns ticks since 1601, the OPC UA DateTime |
 | Monotonic clock ([`subscription.rs`](../crates/fastua/src/subscription.rs)) | `CLOCK_MONOTONIC` | `QueryPerformanceCounter` (×100 at the usual 10 MHz, no division) |
 | Coarse millisecond clock ([`server.rs`](../crates/fastua/src/server.rs)) | `CLOCK_MONOTONIC_COARSE` | `GetTickCount64` |
@@ -114,13 +114,12 @@ The service itself is [`winservice.rs`](../crates/fastua/src/winservice.rs), bui
 ## Limits
 
 - Built and tested in CI on Windows **x86_64** and **ARM64**; the artifacts are `fastua-windows-x86_64` and `fastua-windows-aarch64`.
-- Latency is higher than on Linux: Windows has no `SO_BUSY_POLL`, a blocking loopback round trip is 40 to 61 µs (8 to 25 µs on Linux), and timer waits have a 1 ms granularity, so sampling and publishing intervals below 1 ms are not met accurately unless `--busy-poll` is on. Measured figures side by side with Linux: [Performance, Windows](performance.md#windows).
-- On Windows ARM64, message signing (HMAC-SHA256) uses portable code (the SHA-2 assembly does not build with MSVC): about 1.1 µs per secured Read instead of 0.3 µs.
+- Waking a thread blocked on a socket costs Windows 10 to 25 µs per side on the CI runners (most of it is the processor leaving its idle state), and there is no `SO_BUSY_POLL`. fastua therefore busy-polls each connection for 50 µs by default on Windows (at most cores − 1 connections at once), which catches back-to-back requests; a client that sleeps between requests still pays its own wake-up. Timer waits have a 1 ms granularity, so sampling and publishing intervals below 1 ms are not met accurately unless the spin covers them (`--busy-poll` above the interval). Measured figures side by side with Linux: [Performance, Windows](performance.md#windows).
 - Hot reload reacts within about 300 ms (polling) instead of 50 ms.
 - No Windows Event Log entries: the log is a text file.
 - Stopping the service ends the process right away (open connections are closed by the system, clients reconnect).
 
 ## Tests
 
-- The CI jobs `windows-x86_64` (`windows-2022`) and `windows-aarch64` (`windows-11-arm`) run `cargo clippy`, the whole `cargo test` suite (unit tests and end-to-end client/server tests over loopback), builds the release binary, then installs the service in a temporary folder, starts it, checks that it answers an OPC UA `Hello` with an `Acknowledge`, that `logs\fastua.log` and `pki` were created beside the executable and that a wrong option is refused at install time, then stops and removes it. They also run `examples/bench` and write the results in the run summary.
+- The CI jobs `windows-x86_64` (`windows-2022`) and `windows-aarch64` (`windows-11-arm`) run `cargo clippy`, the whole `cargo test` suite (unit tests and end-to-end client/server tests over loopback), builds the release binary, then installs the service in a temporary folder, starts it, checks that it answers an OPC UA `Hello` with an `Acknowledge`, that `logs\fastua.log` and `pki` were created beside the executable and that a wrong option is refused at install time, then stops and removes it. They also run `examples/bench` and `examples/win_wakeup` (socket wake-up variants, see [Performance, Windows wake-up](performance.md#windows-wake-up)) and write the results in the run summary.
 - The third-party interoperability suites (node-opcua, .NET, open62541, asyncua) run on Linux only; the protocol code is the same on both systems.
