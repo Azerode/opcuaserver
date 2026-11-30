@@ -63,6 +63,7 @@ fn main() {
         c.busy_poll = std::time::Duration::from_micros(200);
         c
     };
+    let config_many = config.clone();
     let server = Server::new(store.clone(), config, pki.clone(), Users::default());
 
     // ---- 0. clock costs (one precise read per request is unavoidable)
@@ -167,6 +168,28 @@ fn main() {
     loopback("server blocking, client blocking ", &addr, false);
     loopback("server busy-poll, client blocking", &spin_addr, false);
     loopback("server busy-poll, client busy-poll", &spin_addr, true);
+
+    // Many blocking clients (more than cores): busy-polling must not steal
+    // the CPU from the connections doing work. 50 us is the Windows default.
+    {
+        let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
+        let mut servers = vec![("blocking", addr.clone())];
+        for (label, adaptive) in [("busy-poll 50 us, static limit", false), ("busy-poll 50 us, adaptive", true)] {
+            let mut c = config_many.clone();
+            c.busy_poll = std::time::Duration::from_micros(50);
+            c.adaptive_busy_poll = adaptive;
+            let l = TcpListener::bind("127.0.0.1:0").unwrap();
+            servers.push((label, l.local_addr().unwrap().to_string()));
+            let server = Server::new(store.clone(), c, pki.clone(), Users::default());
+            std::thread::spawn(move || server.serve(l));
+        }
+        for clients in [cores, 4 * cores] {
+            for (label, a) in &servers {
+                let rate = many_clients(a, clients);
+                println!("{clients:>3} clients    Read x1  server {label:<30} {:>8.0} req/s", rate);
+            }
+        }
+    }
 
     // ---- 3. secure channels (mutual certificate authentication)
     let (client_cert, client_key) = fastua::pki::generate_self_signed("urn:fastua:test-client", "localhost").unwrap();
@@ -668,4 +691,31 @@ fn loopback(label: &str, addr: &str, client_spin: bool) {
         percentile(&samples, 0.99) as f64 / 1000.0,
         percentile(&samples, 0.999) as f64 / 1000.0
     );
+}
+
+/// Total Read rate of `clients` blocking clients, one connection each, 1 s.
+fn many_clients(addr: &str, clients: usize) -> f64 {
+    let node = [(NodeId::Numeric(2, 42), 13)];
+    let start = std::sync::Barrier::new(clients);
+    let total: u64 = std::thread::scope(|sc| {
+        let hs: Vec<_> = (0..clients)
+            .map(|_| {
+                let (node, start) = (&node, &start);
+                sc.spawn(move || {
+                    let mut c = Client::connect(addr, &format!("opc.tcp://{addr}")).unwrap();
+                    c.create_session("bench").unwrap();
+                    start.wait();
+                    let t = Instant::now();
+                    let mut n = 0u64;
+                    while t.elapsed() < std::time::Duration::from_secs(1) {
+                        black_box(c.read(node).unwrap());
+                        n += 1;
+                    }
+                    n
+                })
+            })
+            .collect();
+        hs.into_iter().map(|h| h.join().unwrap()).sum()
+    });
+    total as f64
 }

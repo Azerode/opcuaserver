@@ -108,6 +108,10 @@ pub struct ServerConfig {
     /// half the cores). The others sleep in `recv`: spinning on more threads
     /// than free cores steals CPU from the threads doing the work.
     pub busy_poll_threads: usize,
+    /// Sample the CPU load every 2 ms and let fewer connections spin when
+    /// the cores are busy (default). Off: the `busy_poll_threads` ceiling
+    /// only.
+    pub adaptive_busy_poll: bool,
     /// URL of the HTTPS endpoint (`opc.https://host:port`) when HTTPS is
     /// served (see [`crate::https`]).
     pub https_url: Option<String>,
@@ -135,6 +139,7 @@ impl ServerConfig {
             x509_users: Access::ReadWrite,
             busy_poll: Duration::ZERO,
             busy_poll_threads: 0,
+            adaptive_busy_poll: true,
             https_url: None,
             session_diagnostics: false,
         }
@@ -328,6 +333,7 @@ impl Server {
     /// it reads the number of runnable threads (/proc/loadavg), smooths it,
     /// and sets how many connections may spin: the current spinners plus the
     /// idle cores (fewer when threads wait for a CPU), within the ceiling.
+    #[cfg(not(windows))]
     fn sample_load(&self) {
         let cores = std::thread::available_parallelism().map_or(1, |n| n.get()) as f64;
         let mut running = 0.0f64;
@@ -345,6 +351,50 @@ impl Server {
             let spinners = self.spinners.load(Ordering::Relaxed) as f64;
             let limit = (spinners + (cores - running).floor()).clamp(0.0, self.spin_cap as f64);
             self.spin_limit.store(limit as usize, Ordering::Relaxed);
+        }
+    }
+
+    /// Windows load sampler: no run queue length is available cheaply, so
+    /// it measures the idle share of all cores (`GetSystemTimes`) every
+    /// 2 ms, smooths it, and lets the current spinners plus the idle cores
+    /// spin, within the ceiling. Spinners count as busy, as on Linux. With
+    /// less than a quarter of a core idle, threads may be waiting for a CPU:
+    /// one spinner is shed per sample until some idle time comes back.
+    #[cfg(windows)]
+    fn sample_load(&self) {
+        use windows_sys::Win32::Foundation::FILETIME;
+        fn times() -> Option<(u64, u64)> {
+            let z = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
+            let (mut idle, mut kernel, mut user) = (z, z, z);
+            // SAFETY: three valid output pointers.
+            if unsafe { windows_sys::Win32::System::Threading::GetSystemTimes(&mut idle, &mut kernel, &mut user) } == 0
+            {
+                return None;
+            }
+            let v = |t: FILETIME| (t.dwHighDateTime as u64) << 32 | t.dwLowDateTime as u64;
+            // Kernel time includes idle time.
+            Some((v(idle), v(kernel) + v(user)))
+        }
+        let cores = std::thread::available_parallelism().map_or(1, |n| n.get()) as f64;
+        let Some((mut idle0, mut total0)) = times() else {
+            return; // keep the static ceiling
+        };
+        let mut free = cores;
+        loop {
+            std::thread::sleep(Duration::from_millis(2));
+            let Some((idle, total)) = times() else {
+                return;
+            };
+            // The counters move at the system tick: wait for a change.
+            if total <= total0 {
+                continue;
+            }
+            let now = cores * (idle.saturating_sub(idle0)) as f64 / (total - total0) as f64;
+            (idle0, total0) = (idle, total);
+            free = 0.75 * free + 0.25 * now;
+            let spinners = self.spinners.load(Ordering::Relaxed);
+            let limit = if free < 0.25 { spinners.saturating_sub(1) } else { spinners + free as usize };
+            self.spin_limit.store(limit.min(self.spin_cap), Ordering::Relaxed);
         }
     }
 
@@ -679,7 +729,7 @@ impl Server {
                 server.store.load().alarms.tick(crate::types::now_ticks());
             })?;
         }
-        if !self.config.busy_poll.is_zero() {
+        if !self.config.busy_poll.is_zero() && self.config.adaptive_busy_poll {
             let server = self.clone();
             std::thread::Builder::new().name("fastua-load".into()).spawn(move || server.sample_load())?;
         }
@@ -711,12 +761,9 @@ impl Server {
 }
 
 /// Runnable threads system-wide: 4th field of /proc/loadavg ("1/123").
+#[cfg(not(windows))]
 fn runnable_threads(file: &std::fs::File, buf: &mut [u8; 128]) -> Option<usize> {
-    #[cfg(unix)]
     let n = std::os::unix::fs::FileExt::read_at(file, buf, 0).ok()?;
-    // Never reached on Windows (no /proc: the static ceiling is kept).
-    #[cfg(windows)]
-    let n = std::os::windows::fs::FileExt::seek_read(file, buf, 0).ok()?;
     let text = std::str::from_utf8(&buf[..n]).ok()?;
     text.split(' ').nth(3)?.split('/').next()?.parse().ok()
 }

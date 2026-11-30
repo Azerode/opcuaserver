@@ -106,10 +106,21 @@ Without busy polling, a thread waiting for a request sleeps in the kernel; when 
 
 The risk: with more active clients than cores, spinning threads take CPU from the threads doing the work. fastua bounds this with **permits**:
 
-- a `fastua-load` thread reads the number of runnable threads (`/proc/loadavg`) every 2 ms and allows as many spinners as there are free cores, within `--busy-poll-threads` (default: cores − 1);
+- a `fastua-load` thread reads the number of runnable threads (`/proc/loadavg`) every 2 ms and allows as many spinners as there are free cores, within `--busy-poll-threads` (default: cores − 1). Windows has no cheap run-queue length: there the thread reads the idle share of all cores (`GetSystemTimes`) and allows the current spinners plus the idle cores; with less than a quarter of a core idle it sheds one spinner per sample (since PR #31);
 - a thread keeps its permit while requests keep arriving (no atomic operation per request) and gives it back when it sleeps or when the CPUs fill up.
 
-Result: 16 clients on 4 cores went from 0.5 to about 0.95 times the blocking throughput, while single-client latency stays at about 7 µs. For best results, pin the server to dedicated cores (`taskset`, `isolcpus`).
+Result: 16 clients on 4 cores went from 0.5 to about 0.95 times the blocking throughput, while single-client latency stays at about 7 µs. The benchmark measures it with blocking clients against three servers: blocking, `--busy-poll 50` with the static limit only (`ServerConfig::adaptive_busy_poll = false`), and `--busy-poll 50` adaptive. One CI run (2026-11-30, 4 cores, Read requests per second, all clients together):
+
+| Clients | Server | Linux x86_64 | Windows x86_64 | Linux aarch64 | Windows aarch64 |
+|---|---|---|---|---|---|
+| 4 | blocking | 448 k | 108 k | 433 k | 72 k |
+| 4 | busy-poll, static limit | 341 k | 90 k | 311 k | 64 k |
+| 4 | busy-poll, adaptive | 448 k | 108 k | 436 k | 69 k |
+| 16 | blocking | 405 k | 128 k | 396 k | 74 k |
+| 16 | busy-poll, static limit | 262 k | 78 k | 252 k | 70 k |
+| 16 | busy-poll, adaptive | 407 k | 128 k | 396 k | 74 k |
+
+With the sampler, busy polling no longer costs throughput when every core is taken, on either system. This matters most on Windows, where busy polling is on by default. For best results, pin the server to dedicated cores (`taskset`, `isolcpus`).
 
 ### Lookups and decoding
 
