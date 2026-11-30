@@ -132,6 +132,19 @@ Each concept of this module and the exercises where you write its code.
 
 Write `SubParams::revise(l, interval_ms, lifetime, keepalive, max_notifications, priority)`, following §1.1: an interval that is not finite or not above `l.min_publishing_interval_ms` becomes the minimum, otherwise it is capped at the maximum; keep-alive clamped to `1..=l.max_keep_alive_count`; lifetime at least three keep-alives and at most `l.max_lifetime_count` (unless three keep-alives need more); `max_notifications` 0 or above `l.max_notifications_per_publish` becomes that cap.
 
+**Why it matters.** A client asks for publishing intervals, keep-alives and lifetimes; the server revises them to what it can sustain. The revised values are returned to the client, which then times its Publish requests on them, so they must follow the rules exactly (in particular lifetime ≥ 3 × keep-alive, which guarantees a keep-alive arrives well before the subscription expires).
+
+**Before you start**, read:
+
+- §1.1 (subscription parameters);
+- the `Limits` struct (`l`) and the `SubParams` fields.
+
+**Pitfalls:**
+
+- Letting a NaN interval through: `NaN <= min` is false, so test `is_finite()` explicitly.
+- Clamping the lifetime before the keep-alive: the lifetime depends on the revised keep-alive.
+- Capping a lifetime below 3 × keep-alive at `max_lifetime_count`: the 3 × rule wins.
+
 Validate: `cargo test -p fastua --lib subscription::tests::revision_rules` and `cargo test -p fastua --test subscriptions data_changes_keep_alive_ack_and_republish`
 
 ### Exercise 9.2
@@ -139,6 +152,18 @@ Validate: `cargo test -p fastua --lib subscription::tests::revision_rules` and `
 **A queue that stays inline** · ★★☆ · `subscription.rs`
 
 Write `Queue::push_back`, `Queue::pop_front` and `Queue::pop_back`, following §2.3. Keep the invariant (`one` only while `many` is empty): the second push moves `one` into `many`. A `TAG_VAR` entry's payload goes to, and comes from, the right end of `vars`.
+
+**Why it matters.** Most monitored items have a queue of one value. Keeping that one value inline in the item, and allocating a `VecDeque` only when a second value is queued, means a subscription with thousands of items allocates nothing in the steady state.
+
+**Before you start**, read:
+
+- §2.3 (the sample queue and its invariant);
+- the `Queue` fields (`one`, `has_one`, `many`, `vars`) and `Entry` with its `tag`.
+
+**Pitfalls:**
+
+- Breaking the invariant: once `many` holds entries, `one` must be empty; on the second push, move `one` into `many` first.
+- Taking a `TAG_VAR` payload from the wrong end of `vars`: `pop_front` takes the oldest payload (front), `pop_back` the newest (back).
 
 Validate: `cargo test -p fastua --lib subscription::tests::variable_length_payloads_stay_in_order` and `subscription::tests::overflow_policies`
 
@@ -148,6 +173,19 @@ Validate: `cargo test -p fastua --lib subscription::tests::variable_length_paylo
 
 Write `Item::push` (the fast path: queue size 1, no payload, no `many` buffer and an inline entry that is not `TAG_VAR`: overwrite) and `Item::push_slow` (§1.3, with `OVERFLOW_BITS` set only when the queue size is above 1).
 
+**Why it matters.** When values change faster than the client publishes, the queue fills. The overflow rules decide which values the client still sees, and the Overflow bit tells it that some were lost: a client that draws a trend needs to know there is a gap.
+
+**Before you start**, read:
+
+- §1.3 (overflow rules and the Overflow bit) and §2.3;
+- your `Queue` methods (9.2), `OVERFLOW_BITS`, and the `Item` fields `queue_size` and `discard_oldest`.
+
+**Pitfalls:**
+
+- Setting the Overflow bit with a queue of one: the specification says no bit in that case.
+- With `discardOldest`, marking the new value: the bit goes on the **new oldest** entry after the drop.
+- Taking the fast path for a `TAG_VAR` entry: its payload lives in `vars` and must be replaced too.
+
 Validate: `cargo test -p fastua --lib subscription::tests::overflow_policies` and `cargo test -p fastua --test subscriptions queue_overflow_and_deadband`
 
 ### Exercise 9.4
@@ -155,6 +193,19 @@ Validate: `cargo test -p fastua --lib subscription::tests::overflow_policies` an
 **Triggers and deadbands** · ★★☆ · `subscription.rs`
 
 Write `Item::changed_bits(bits, st, src)`, `percent_to_absolute(percent, (low, high))` and `Subscription::check_filter(space, node, attribute, kind, src, p)`, following §1.4 and §2.4. `changed_bits` compares with `last_status`, `last_bits` and `last_src`, using `value::bits_as_f64` for deadbands. `check_filter` returns the filter unchanged when none was sent; a filter on another attribute than Value, or a percent deadband on a node without `eu_range`, is `BadFilterNotAllowed`; a trigger above 2 is `BadMonitoredItemFilterInvalid`; a deadband that is not positive and finite is `BadDeadbandFilterInvalid`; a deadband on a non-numeric source is `BadFilterNotAllowed`.
+
+**Why it matters.** A monitored item reports only changes. What counts as a change (status only, value, timestamp, or a value that moved more than a deadband) decides how much traffic a subscription generates: a deadband can cut a noisy sensor's notifications by a factor of a hundred.
+
+**Before you start**, read:
+
+- §1.4 (DataChangeFilter) and §2.4;
+- `value::bits_as_f64`, the `Item` fields `last_status`, `last_bits`, `last_src`, the filter struct, and `Node::eu_range` (which uses R.7's `property`).
+
+**Pitfalls:**
+
+- Comparing floats bit for bit with a deadband: compare the absolute difference of the `f64` values.
+- Treating a status change as no change when the value is equal: a status change is always a change.
+- Accepting a percent deadband above 100.
 
 Validate: `cargo test -p fastua --test subscriptions queue_overflow_and_deadband` and `percent_deadband_uses_eu_range`
 
@@ -164,6 +215,19 @@ Validate: `cargo test -p fastua --test subscriptions queue_overflow_and_deadband
 
 Write `Group::reindex` and `Subscription::sample_due(now, space)`, following §2.5. `reindex` sorts the `Hot` entries by the address of their cell's stamp (items without a cell last), records where those start in `always`, and builds one `Block` per run of equal stamps with `seen = u64::MAX`. In `sample_due`, read each block's stamp with `Acquire` and the cells' versions with `version_relaxed`.
 
+**Why it matters.** A subscription may watch tens of thousands of values that rarely change. Checking each one at every sampling interval would cost more than the changes themselves. Change stamps let one load tell that none of up to 64 cells changed, so a quiet subscription costs almost nothing.
+
+**Before you start**, read:
+
+- §2.5 (groups, blocks and change stamps) and module 4 §2.3;
+- the `Group`, `Hot` and `Block` structs, `version_relaxed` and the stamp field of a cell.
+
+**Pitfalls:**
+
+- Sorting by the stamp's value instead of its address: blocks group cells that share the same stamp object.
+- Skipping items without a cell: they must be sampled on every pass.
+- Catching up missed deadlines with several samples: move the deadline to `now + interval` instead.
+
 Validate: `cargo test -p fastua --test subscriptions data_changes_keep_alive_ack_and_republish`, `notifications_follow_hot_reload` and `cargo test -p fastua --test no_alloc`
 
 ### Exercise 9.6
@@ -171,6 +235,18 @@ Validate: `cargo test -p fastua --test subscriptions data_changes_keep_alive_ack
 **The publishing timer** · ★★☆ · `subscription.rs`
 
 Write `Subscription::publish_timer(now, has_requests)`, following §1.1. Return false when the lifetime expires. Advance `next_publish` like a sampling group (no catch-up). Count a lifetime period only when no Publish request is queued. When a message is already pending, do nothing more. Otherwise a message is due if publishing is enabled and there are notifications, or if nothing was ever sent; else count a keep-alive period.
+
+**Why it matters.** The publishing timer is the heartbeat of a subscription: it decides when a message is due, when a keep-alive must be sent so the client knows the server is alive, and when an abandoned subscription must die. Getting the counters wrong either floods the client with keep-alives or keeps dead subscriptions forever.
+
+**Before you start**, read:
+
+- §1.1 (publishing interval, keep-alive and lifetime counts);
+- the `Subscription` fields `next_publish`, `lifetime_counter`, `keepalive_counter`, `pending`, `message_sent`, `publishing_enabled`.
+
+**Pitfalls:**
+
+- Counting a lifetime period while a Publish request is waiting: the client is alive, it just has nothing to receive.
+- Sending the first message only when there are notifications: the first publishing cycle always sends something (data or keep-alive).
 
 Validate: `cargo test -p fastua --test subscriptions data_changes_keep_alive_ack_and_republish` and `delete_lifetime_and_publish_errors`
 
@@ -206,6 +282,14 @@ A pending subscription sends a data message when `s.publishing_enabled && s.has_
 
 Run `data_changes_keep_alive_ack_and_republish` first. `delete_lifetime_and_publish_errors` covers steps 2 and 4. `--test no_alloc` fails if the steady state allocates: reuse the buffers of the pool and the acknowledgement vectors.
 
+**Why it matters.** This is where a queued Publish request becomes a response: the one place where priority, retransmission, status changes and timeouts all meet. Every subscription message a client receives is written by this function.
+
+**Pitfalls:**
+
+- Advancing the sequence number for a keep-alive: a keep-alive carries the current number, not a new one.
+- Forgetting to drop requests of other channels first: after a reconnection the old channel's requests are dead.
+- Allocating the retransmission buffer each time: take it from the pool.
+
 Validate: `cargo test -p fastua --test subscriptions data_changes_keep_alive_ack_and_republish`, `delete_lifetime_and_publish_errors` and `cargo test -p fastua --test no_alloc`
 
 ### Exercise 9.8
@@ -214,6 +298,18 @@ Validate: `cargo test -p fastua --test subscriptions data_changes_keep_alive_ack
 
 Write `Subscription::keep(seq, buf, start, end, take)`, `Subscription::acknowledge(seq)` and `Subscription::republish(seq)`. `keep` takes a buffer from `pool` and either copies `buf[start..end]` into it or, with `take`, swaps it with `buf`; `acknowledge` returns the buffer to `pool` (`BadSequenceNumberUnknown` if the number is not kept).
 
+**Why it matters.** A client that lost a response can ask for it again (Republish), as long as it has not acknowledged it. The server keeps the bytes of each unacknowledged message, and recycles the buffers once acknowledged, so the steady state allocates nothing.
+
+**Before you start**, read:
+
+- §1.2 (acknowledgements and Republish);
+- the `Subscription` fields `retrans` and `pool`, and `std::mem::swap`.
+
+**Pitfalls:**
+
+- Allocating a new `Vec` in `keep`: take one from `pool`.
+- Keeping the buffer in `retrans` after acknowledgement: return it to `pool`.
+
 Validate: `cargo test -p fastua --test subscriptions data_changes_keep_alive_ack_and_republish` and `cargo test -p fastua --test no_alloc`
 
 ### Exercise 9.9
@@ -221,6 +317,18 @@ Validate: `cargo test -p fastua --test subscriptions data_changes_keep_alive_ack
 **Triggering links** · ★★☆ · `subscription.rs`
 
 Write `Subscription::link(trigger, target, add)` and `Subscription::fire_links(slot)`, following §1.5. `link` validates both ids (`BadMonitoredItemIdInvalid`), adding an existing link is Good, removing a missing one is an error; keep `self.links` (the total) and `linked` up to date. `fire_links` marks dirty every linked item in Sampling mode with a non-empty queue.
+
+**Why it matters.** Triggering lets a client sample a value only when another changes (record the speed when the alarm flag rises). Items in Sampling mode collect values silently; a triggering item's report makes them report too.
+
+**Before you start**, read:
+
+- §1.5 (triggering);
+- the `Item` field `linked` and the `Subscription` counter `links`.
+
+**Pitfalls:**
+
+- Counting a duplicate link twice: adding an existing link is Good but changes nothing.
+- Firing links of items in Reporting or Disabled mode: only Sampling items with queued values are marked dirty.
 
 Validate: `cargo test -p fastua --test subscriptions triggering_and_monitoring_mode`
 

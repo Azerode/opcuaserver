@@ -91,6 +91,19 @@ Each concept of this module and the exercises where you write its code.
 
 Write `lower(raw, ts)`, `upper(raw, ts)` and `Store::insert(s)`, following §2.1.
 
+**Why it matters.** A history read asks for a time range. Keeping the values sorted by source timestamp in a bounded ring lets both ends of the range be found by binary search, and keeps memory fixed whatever the write rate.
+
+**Before you start**, read:
+
+- §2.1 (storage);
+- `slice::partition_point` (and `VecDeque::partition_point`), and the `Store` fields `raw` and `cap`.
+
+**Pitfalls:**
+
+- Mixing up `lower` and `upper`: `lower` is the first value **at or after** a time, `upper` the first **after** it.
+- Inserting an out-of-order value at `lower`: values with equal timestamps keep arrival order, so insert at `upper`.
+- Evicting after inserting: the ring would briefly exceed its capacity; evict first when full.
+
 Validate: `cargo test -p fastua --lib history::tests::ring_keeps_order_and_capacity` and `cargo test -p fastua --test history writes_are_recorded_and_read_back`
 
 ### Exercise 11.2
@@ -98,6 +111,19 @@ Validate: `cargo test -p fastua --lib history::tests::ring_keeps_order_and_capac
 **Staging and draining** · ★★★ · `history.rs`
 
 Write `History::stage(bits, status, source_ts, server_ts)` and `History::drain(st)`, following §2.2. In `stage`, a full buffer (`STAGE` slots in use) is flushed first. In `drain`, convert slots with `value::from_bits`; when every staged timestamp is at or after the previous one (starting from the newest stored value), evict what the capacity requires once, append the batch (skipping the oldest staged values if there are more than the capacity), and copy it to the journal if there is one; otherwise insert them one by one with `push_new`. Release `head` at the end.
+
+**Why it matters.** Historized variables can be written thousands of times a second. Taking the history mutex on each write would make writers wait for readers. Staging writes in a lock-free ring and moving them in batches when someone reads takes the mutex once per batch instead of once per write.
+
+**Before you start**, read:
+
+- §2.2 (staging) and module 4 §2.2 (why there is a single producer);
+- the staging ring fields (`slots`, `head`, `tail`, `STAGE`), `value::from_bits`, `push_new`, and the journal.
+
+**Pitfalls:**
+
+- Reading the slots before loading `tail` with Acquire: the values written by the producer might not be visible.
+- Evicting once per value in the batch path: evict once for the whole batch, as the statement says.
+- Forgetting the journal: persisted histories would miss the drained values.
 
 Validate: `cargo test -p fastua --lib value::staging_tests::concurrent_history_writes`, `history::tests::ring_keeps_order_and_capacity` and `cargo test -p fastua --test history writes_are_recorded_and_read_back`
 
@@ -122,6 +148,8 @@ For a modified value, `f` also gets `Some((m.time, m.kind, &m.user))` from the `
 
 Run `history::tests::raw_ranges_bounds_and_paging` first (ranges in both directions, bounds and pages), then `paging_over_equal_timestamps`, which pages over many values with the same timestamp: it fails if `skip` is wrong. The `--test history` test goes through the HistoryRead service, with modified values.
 
+**Why it matters.** HistoryReadRaw is the most used history request: a trend display asks for a range, possibly backwards, possibly with the values just outside it (bounds), possibly in pages. Each of those options changes which indexes to read, and paging must never lose or repeat a value, even when many values share a timestamp.
+
 Validate: `cargo test -p fastua --lib history::tests::raw_ranges_bounds_and_paging`, `history::tests::paging_over_equal_timestamps` and `cargo test -p fastua --test history update_delete_paging_and_at_time`
 
 ### Exercise 11.4
@@ -129,6 +157,19 @@ Validate: `cargo test -p fastua --lib history::tests::raw_ranges_bounds_and_pagi
 **Values at given times** · ★★☆ · `history.rs`
 
 Write `History::read_at_time(times, stepped)`, following §1.2. An interpolated status is `Good` when both neighbours are Good, `UncertainDataSubNormal` otherwise, plus `INTERPOLATED`; sloped interpolation only for numeric kinds when not `stepped`, else the previous value. (The service always passes `stepped = false`: `useSimpleBounds` only matters for aggregates.)
+
+**Why it matters.** A client that wants values at precise times (every minute on the minute) asks for them with ReadAtTime. Values rarely fall exactly on those times, so the server interpolates between neighbours and marks the result with a status that tells the client it is computed.
+
+**Before you start**, read:
+
+- §1.2 (reading at given times);
+- your `lower`/`upper`, `value::bits_as_f64` (numeric kinds) and the `INTERPOLATED` bit.
+
+**Pitfalls:**
+
+- Interpolating strings or Booleans: only numeric kinds slope; others take the previous value.
+- Returning Good for a value interpolated from a Bad or Uncertain neighbour: it is UncertainDataSubNormal.
+- Forgetting the edge cases: a value exactly at the time is returned as is; after the last stored value there is no next neighbour, so the last value is repeated with UncertainDataSubNormal and `INTERPOLATED` (stepped extrapolation); before the first stored value the answer is `BadNoData`.
 
 Validate: `cargo test -p fastua --lib history::tests::at_time_interpolates` and `cargo test -p fastua --test history update_delete_paging_and_at_time`
 
@@ -138,6 +179,19 @@ Validate: `cargo test -p fastua --lib history::tests::at_time_interpolates` and 
 
 Write `Store::log`, `History::update`, `History::delete_raw` and `History::delete_at`, following §1.3 and §2.5. The log is bounded by the capacity like `raw`, and sets `rewrite` when persistence is on. A replaced value is logged as `UPDATE_REPLACE` with its old value, an insert as `UPDATE_INSERT` with the new value, a deletion as `UPDATE_DELETE` with the deleted value. `delete_raw` with `modified` removes log entries instead, without logging.
 
+**Why it matters.** HistoryUpdate lets a client correct the past: insert a missing value, replace a wrong one, delete a range. The server must keep a record of each change (the modification log) so that a client can read what was changed, when and by whom.
+
+**Before you start**, read:
+
+- §1.3 (updating) and §2.5;
+- the `Modified` entry, the update kind constants, and `rewrite` (persistence).
+
+**Pitfalls:**
+
+- Logging the new value for a replace: a replace logs the **old** value.
+- Logging when deleting from the modification log itself (`delete_raw` with `modified`).
+- Letting the log grow without bound: it shares the capacity rule of `raw`.
+
 Validate: `cargo test -p fastua --lib history::tests::updates_and_deletes` and `cargo test -p fastua --test history update_delete_paging_and_at_time`
 
 ### Exercise 11.6
@@ -146,6 +200,18 @@ Validate: `cargo test -p fastua --lib history::tests::updates_and_deletes` and `
 
 Write `cp_encode(node, kind, r)` and `cp_decode(node, kind, b)`: 19 bytes, `"FH"`, the node hash (`node_hash`) as a little-endian u32, the kind byte, the timestamp (i64) and the skip count (u32).
 
+**Why it matters.** A continuation point lets a client fetch the next page of a long history read. fastua encodes all it needs in the continuation point itself (19 bytes), so the server keeps no state per paged read and a client cannot make it allocate by starting reads it never finishes.
+
+**Before you start**, read:
+
+- §2.4 (continuation points);
+- `node_hash` and the `Resume` struct (`ts`, `skip`).
+
+**Pitfalls:**
+
+- Accepting a continuation point for another node or another kind of read: check the hash and the kind byte.
+- Decoding without checking the length: anything but exactly 19 bytes starting with `FH` is invalid.
+
 Validate: `cargo test -p fastua --test history update_delete_paging_and_at_time` and `event_history_on_the_server_object`
 
 ### Exercise 11.7
@@ -153,6 +219,19 @@ Validate: `cargo test -p fastua --test history update_delete_paging_and_at_time`
 **History files** · ★★☆ · `persist.rs`
 
 Write `read_file(path, kind, key)` and `Persistence::write(h, path, key)`, following §2.6. `read_file` returns the values, the modifications, and whether the file must be rewritten: missing, another header (kind or key), or a torn last record (keep what was read before it). `write` encodes the records with `take_for_disk`; a rewrite goes through `path.with_extension("tmp")`, `sync_data` and `rename`; an append opens the file in append mode (creating it with its header if needed) and syncs it. Count the records per file and request a rewrite when there are more than `2 × capacity + 1024`.
+
+**Why it matters.** With `--history-dir`, history survives a restart. The file format must survive a crash too: a record half-written when the power went off must not make the whole file unreadable, and a rewrite must never leave the file empty.
+
+**Before you start**, read:
+
+- §2.6 (persistence);
+- `take_for_disk`, the record format in `persist.rs`, `File::sync_data`, `fs::rename`.
+
+**Pitfalls:**
+
+- Rewriting in place: a crash in the middle would lose everything; write a temporary file, sync it, then rename over.
+- Treating a torn last record as an error: keep what was read before it and request a rewrite.
+- Appending without syncing: the data might still be in the OS cache at a crash.
 
 Validate: `cargo test -p fastua --lib persist::tests::file_round_trip_and_torn_record` and `cargo test -p fastua --test history history_survives_a_restart`
 

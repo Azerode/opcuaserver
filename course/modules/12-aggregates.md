@@ -137,6 +137,19 @@ Each concept of this module and the exercises where you write its code.
 
 Write `intervals(start, end, interval_ms)` and `interval_count(start, end, interval_ms)`, following §1.1 and §2.1. Work on `lo = min`, `hi = max`; a step of 0 or less, or at least the span, becomes the span (at least 1 tick); an empty span has no interval. Forward, interval `k` starts at `lo + k × step` and is reported at its start; in reverse, it ends at `hi - k × step` and is reported at its end. The last interval is clipped to the range and marked partial.
 
+**Why it matters.** Every aggregate is computed per processing interval: "the average of each hour between 8:00 and 18:00". The intervals must tile the requested range exactly, in the requested direction, with the last one clipped and marked partial so the client knows it covers less time.
+
+**Before you start**, read:
+
+- §1.1 (intervals) and §2.1;
+- the return type of `intervals` (start, end, reported time, partial flag) in `aggregates.rs`.
+
+**Pitfalls:**
+
+- Producing an interval past the end when the span is not a multiple of the step: clip it and mark it partial.
+- Reporting a reverse interval at its start: in reverse, it is reported at its end.
+- Dividing by zero with a step of 0: replace it by the span (at least 1 tick).
+
 Validate: `cargo test -p fastua --lib aggregates::tests::intervals_cover_the_range` and `cargo test -p fastua --test history processed_history_and_aggregate_functions`
 
 ### Exercise 12.2
@@ -144,6 +157,19 @@ Validate: `cargo test -p fastua --lib aggregates::tests::intervals_cover_the_ran
 **Configuration and inputs** · ★☆☆ · `aggregates.rs`
 
 Write `Config::revise(self)` and `accepts(agg, kind)`, following §1.2 and §2.2. `value::bits_as_f64(kind, 0).is_some()` tells whether a type is numeric; `numeric_only(agg)` lists the aggregates that compute with the value.
+
+**Why it matters.** A client can override how aggregates judge quality. The server must reject inconsistent settings (percentages that do not add up) instead of computing nonsense, and refuse to average a String variable at item creation instead of returning errors forever after.
+
+**Before you start**, read:
+
+- §1.2 (configuration) and §2.2;
+- `numeric_only(agg)` and `value::bits_as_f64`.
+
+**Pitfalls:**
+
+- Checking the percentages when `useServerCapabilitiesDefaults` is set: the other fields are then ignored.
+- Refusing Count or Start on a String variable: only the aggregates that compute with the value need a number.
+- Treating Boolean as non-numeric: for aggregates a Boolean counts as 0 or 1, so it is accepted. DurationInStateZero and DurationInStateNonZero (11307, 11308) need a numeric (or Boolean) value too, although they are not in `numeric_only`.
 
 Validate: `cargo test -p fastua --lib aggregates::tests::config_rules`
 
@@ -153,6 +179,19 @@ Validate: `cargo test -p fastua --lib aggregates::tests::config_rules`
 
 Write `Calc::at(t)`, following §1.4 and §2.4. Do not build a vector: index `before`, `values`, `after` through a closure. Use `value::variant_as_f64` and `value::variant_from_f64(self.kind, f)` for the arithmetic, `worse` for the status, and `self.cfg.sloped_extrapolation` for extrapolation.
 
+**Why it matters.** Half the aggregates need the value at an exact time (the interval's start or end) where there is usually no raw value. `at` is the single place that interpolates or extrapolates, so every aggregate that uses a bound agrees with every other.
+
+**Before you start**, read:
+
+- §1.4 and §2.4 (the four cases);
+- the `Window` struct (`before`, `values`, `after`), `value::variant_as_f64`, `variant_from_f64`, `worse`, and `counts_as_good`.
+
+**Pitfalls:**
+
+- Copying `before`, `values` and `after` into a vector: the statement asks for an index closure.
+- Interpolating from a bad neighbour: only good samples are used as neighbours.
+- Keeping info bits in the status: take only the top 16 bits.
+
 Validate: `cargo test -p fastua --lib aggregates::tests::basic_aggregates`
 
 ### Exercise 12.4
@@ -161,6 +200,19 @@ Validate: `cargo test -p fastua --lib aggregates::tests::basic_aggregates`
 
 Write `Calc::area(only_good)`, returning `(area in value × seconds, duration in seconds, status)`, following §2.5. Chain the points without collecting them. A bad raw value whose value is not a number still marks a bad point (value 0) in the `only_good` walk.
 
+**Why it matters.** Time-weighted averages are what engineers expect from a sensor: a value held for 50 minutes weighs more than one held for 10. The area under the curve gives that, and how bad values are treated is exactly the difference between TimeAverage and TimeAverage2.
+
+**Before you start**, read:
+
+- §2.5 (the area, and the two treatments of bad values);
+- your `at` (12.3), and the duration units (ticks to seconds).
+
+**Pitfalls:**
+
+- Skipping bad values in the `only_good` walk: they must stay as markers that cut the area.
+- Using trapezoids for a stepped variable: use rectangles with the first height.
+- Returning a result with fewer than two points: return `None`.
+
 Validate: `cargo test -p fastua --lib aggregates::tests::basic_aggregates`
 
 ### Exercise 12.5
@@ -168,6 +220,17 @@ Validate: `cargo test -p fastua --lib aggregates::tests::basic_aggregates`
 **Quality and state durations** · ★★☆ · `aggregates.rs`
 
 Write `Calc::share_status(good, total)`, `Calc::quality_durations()` and `Calc::state_duration(pred)`, following §1.3 and §2.6. Durations are in milliseconds (ticks / 10 000). Bad is `0x8000_0000`, Uncertain `status::UNCERTAIN_DATA_SUB_NORMAL`. In `quality_durations`, a value with a timestamp before the current position (it cannot happen with a sorted window, but be safe) adds nothing.
+
+**Why it matters.** Quality aggregates (DurationGood, PercentBad, WorstQuality) are how plants measure sensor reliability. Their only difficulty is time: a status holds from its value's timestamp until the next value, and the time before the first value inherits the status of the value before the interval.
+
+**Before you start**, read:
+
+- §1.3 (quality of a result) and §2.6 (durations).
+
+**Pitfalls:**
+
+- Treating the time before the first value as good when there is no `before`: it counts as bad.
+- Working in ticks when the result is in milliseconds (divide by 10 000).
 
 Validate: `cargo test -p fastua --lib aggregates::tests::quality_aggregates`
 
@@ -203,6 +266,8 @@ Write `compute(agg, kind, stepped, cfg, start, end, partial, ts, w)`, the match 
 
 Hint: for Minimum and Maximum, track in the same pass the extreme, the time it first occurs and how many times it occurs; the "2" variants are rare enough to collect into a `Vec`.
 
+**Why it matters.** The dispatch is the catalogue of OPC UA aggregates: 37 functions, each with its own result type and status rules. The table in the statement is the specification; the code is mostly applying the helpers of the previous exercises to it.
+
 Validate: `cargo test -p fastua --lib aggregates::tests`, `cargo test -p fastua --test history processed_history_and_aggregate_functions` and `aggregate_filter_on_monitored_items`
 
 ### Exercise 12.7
@@ -210,6 +275,18 @@ Validate: `cargo test -p fastua --lib aggregates::tests`, `cargo test -p fastua 
 **Aggregate items** · ★★☆ · `subscription.rs`
 
 Write `Subscription::aggregate_state(l, space, node, attribute, p, spec)`, following §1.6 and §2.7. It returns the `AggState`, the item parameters the item really runs with (sampling a tenth of the interval, not below the minimum; trigger `TRIGGER_STATUS_VALUE_TIMESTAMP`; the client's handle, queue size and discard policy) and the revised `(start, interval_ms, config)`. A `start` of 0 means now. Use `resolve(space, node, attribute, true)` to find the cell.
+
+**Why it matters.** An AggregateFilter on a monitored item turns a subscription into a live aggregate: the client receives the average of each minute instead of every raw value. The server must revise the request into parameters it can run, and tell the client what it chose.
+
+**Before you start**, read:
+
+- §1.6 (AggregateFilter) and §2.7;
+- `resolve`, `Config::revise` and `accepts` (12.2), and the `AggState` struct.
+
+**Pitfalls:**
+
+- Sampling at the processing interval: sample at a tenth of it (not below the minimum), so the aggregate sees enough raw values.
+- Ignoring a `start` of 0: it means now.
 
 Validate: `cargo test -p fastua --test history aggregate_filter_on_monitored_items`
 

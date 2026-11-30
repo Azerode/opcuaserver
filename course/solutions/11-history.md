@@ -28,12 +28,21 @@ fn insert(&mut self, s: Sample) {
 }
 ```
 
+**Approach, step by step:**
+
+1. `lower`: `raw.partition_point(|s| s.source_ts < ts)`. `upper`: `partition_point(|s| s.source_ts <= ts)`.
+2. `insert`: if full, pop the oldest; if the new value is not older than the last, push it at the back; otherwise insert at `upper(ts)`.
+
 How it works:
 
 - `partition_point` is a binary search on a predicate that is true for a prefix and false after it. `lower` returns the first value at `ts` or later, `upper` the first value strictly after `ts`; `[lower, upper)` holds exactly the values at `ts`. `VecDeque` supports it although its storage may wrap.
 - **The usual case** is a write newer than every stored value: one comparison with the back and a `push_back`. A value with an earlier timestamp (a device that reports late, a HistoryUpdate) is inserted at `upper`, after the values with the same timestamp, so equal timestamps keep their arrival order.
 - **Eviction first.** When full, the oldest value goes, even if the new one is older still: the ring keeps the most recent `cap` **arrivals** in time order. `ring_keeps_order_and_capacity` writes 10, 30, 20, 40 into a capacity of 3 and reads 20, 30, 40.
 - A `VecDeque` allocated once to its capacity never reallocates: `pop_front` plus `push_back` reuses the freed slot.
+
+**Common mistakes:**
+
+- Evicting the newest value when full: the oldest goes.
 
 ## Solution 11.2
 
@@ -94,6 +103,11 @@ fn drain(&self, st: &mut Store) {
 }
 ```
 
+**Approach, step by step:**
+
+1. `stage`: if the ring is full, flush first; write the slot with plain stores; move `tail` with Release; return whether half the ring is in use.
+2. `drain`: load `tail` (Acquire); convert slots `head..tail` to samples; if they are in order after the newest stored value, evict once, append (skipping the oldest beyond capacity), copy to the journal; else insert each with `push_new`; store `head` (Release).
+
 How it works:
 
 - **Single producer, single consumer.** The producer is whoever holds the cell's seqlock (module 4, `ValueCell::write`), so there is never more than one. The consumer is whoever holds the store mutex. Each side owns one index: the producer writes `tail`, the consumer writes `head`. That is the classic SPSC ring, without compare-and-swap.
@@ -104,6 +118,10 @@ How it works:
 - **Out of order** falls back to `push_new` (which journals and inserts each value).
 - **Cost.** A historized write stages its value with plain stores: about 17 ns instead of 8 ns for a write without history, against about 36 ns when every write took the mutex ([Performance](../../docs/performance.md)).
 - `concurrent_history_writes` (in `value.rs`) runs four writers on one historized cell and checks that all 80 000 values are recorded once, in timestamp order: it fails if a slot is overwritten, read twice, or read before it is published.
+
+**Common mistakes:**
+
+- Leaving `head` unchanged when the batch path is taken: the same values would be drained again.
 
 ## Solution 11.3
 
@@ -222,6 +240,13 @@ if !stopped && bounds && e_set && s_set && q.start != q.end {
 Ok(more)
 ```
 
+**Approach, step by step:**
+
+1. Validate the times and choose the direction.
+2. Lock, and prepare the list (raw, or modified through a sorted index vector) behind one `sample(i)` closure.
+3. Compute `[lo, hi)` with `partition_point`, from the resume point when there is one.
+4. Emit the start bound, the values (skipping `resume.skip` duplicates), then the end bound, each through `emit`, which stops at `max` and records the resume point.
+
 How it works:
 
 - **Validation.** Both times unspecified is an error; only one of them is allowed only with a `max`, otherwise "everything after start" would be unbounded.
@@ -231,6 +256,11 @@ How it works:
 - **Bounds.** The start bound is the value just outside the range on the start side (before it when forward, after it when reverse), unless a value is exactly at the start time; it is emitted only on the first page. The end bound is the value just outside the other end. A missing bound is a placeholder with `BadBoundNotFound` at the bound's time. Bounds count towards `max`; a page that fills up just before the end bound resumes with an empty range at the end time, which emits only that bound.
 - **Modified reads** use the same machinery over an index vector sorted by source timestamp (the log is in modification order), and pass the modification info to `f`. Bounds do not apply.
 - **No copy.** `f` is called under the lock with references into the ring; `history_read` encodes each value directly into the response (about 10 ns per value for a raw read of 1 000 values, [History](../../docs/history.md)).
+
+**Common mistakes:**
+
+- Counting bounds in `skip`: the next page would skip a real value.
+- Emitting the start bound again on a resumed page.
 
 ## Solution 11.4
 
@@ -275,6 +305,12 @@ pub fn read_at_time(&self, times: &[i64], stepped: bool) -> Vec<Sample> {
 }
 ```
 
+**Approach, step by step:**
+
+1. Lock once; for each requested time, find the neighbours with `lower`.
+2. Exact hit: return it. After the last value (no next neighbour): the last value, UncertainDataSubNormal with `INTERPOLATED` (stepped extrapolation). Before the first value: `BadNoData`.
+3. Otherwise compute the value (sloped or stepped) and the status, adding `INTERPOLATED`.
+
 How it works:
 
 - **Exact hit**: `lower` finds the first value at `t` or later; if it is at `t`, it is returned as stored (with its own status, no Interpolated bit).
@@ -282,6 +318,10 @@ How it works:
 - **Status**: Good only if both neighbours are Good; a Bad or Uncertain neighbour makes the interpolated value `UncertainDataSubNormal`. `INTERPOLATED` (`0x0402`: InfoType DataValue and the Interpolated bit) tells the client the value was computed. The integration test checks the raw status `0x0402` for an interpolated Good value.
 - **After the end**: the last value, Uncertain and Interpolated (stepped extrapolation). **Before the start**: `BadNoData`, since there is nothing to extrapolate from.
 - One lock for all the times of the request; each time costs one binary search.
+
+**Common mistakes:**
+
+- Using the server timestamp for interpolation: history is ordered by source timestamp.
 
 ## Solution 11.5
 
@@ -349,6 +389,13 @@ pub fn delete_at(&self, ts: i64, user: &Arc<str>, now: i64) -> u32 {
 }
 ```
 
+**Approach, step by step:**
+
+1. `log`: push the entry, evicting the oldest when full; set `rewrite` when persisting.
+2. `update`: per value, find an existing value with the same timestamp; replace (log old) or insert (log new) according to the requested mode, with the right per-value status.
+3. `delete_raw`: remove the range, logging each deleted value, or remove log entries when `modified`.
+4. `delete_at`: remove the values at the given times, one status each.
+
 How it works:
 
 - **A table of four cases.** Matching on `(mode, exists)` writes the specification's rules as data: Insert needs a free timestamp, Replace an existing one, Update takes either. An unknown mode reaches the last arm.
@@ -358,6 +405,10 @@ How it works:
 - **Deleting modified values** removes log entries; it is not itself logged.
 - **Persistence.** `log` sets `rewrite` when the history is persisted: the file only appends values, so a change in the past is written by rewriting it on the next pass.
 - **Audit.** `history_update` raises an AuditHistoryUpdate event for each operation (module 10), with the same user.
+
+**Common mistakes:**
+
+- Forgetting `rewrite`: the file on disk would still hold the old values after a restart.
 
 ## Solution 11.6
 
@@ -386,12 +437,21 @@ fn cp_decode(node: &NodeId, kind: u8, b: &[u8]) -> Result<Resume, u32> {
 }
 ```
 
+**Approach, step by step:**
+
+1. `cp_encode`: `FH`, node hash (u32 LE), kind byte, `ts` (i64 LE), `skip` (u32 LE).
+2. `cp_decode`: check length, prefix, hash and kind; read `ts` and `skip`.
+
 How it works:
 
 - **The position is the state.** A raw read resumes from a timestamp and a skip count; a ring position would be invalidated by every write, a timestamp is not. So the whole state fits in the continuation point, and the server stores nothing: no per-session table, no limit to enforce (`MaxHistoryContinuationPoints` is advertised as 0, no limit), no timeout, and `releaseContinuationPoints` is a no-op that answers Good.
 - **Binding.** The node hash and the kind of read (raw, modified, at time, processed, events) are checked, so a continuation point cannot be replayed on another node or for another kind of read: the integration test presents one for another variable and gets `BadContinuationPointInvalid`. The hash is not a security measure: a client can forge any position, which only lets it read what it could read anyway.
 - **Values can change between pages.** A write between two pages is either after the resume timestamp (it is returned on a later page) or before it (it is not); paging never returns a value twice or loops.
 - The event history (module 10) uses the same encoding with a sequence number in place of the timestamp (`CP_EVENTS`).
+
+**Common mistakes:**
+
+- Using big-endian for some fields: the whole format is little-endian.
 
 ## Solution 11.7
 
@@ -481,6 +541,11 @@ if *records > 2 * h.capacity() + 1024 {
 Ok(())
 ```
 
+**Approach, step by step:**
+
+1. `read_file`: open (missing means rewrite); check the header (kind and key); read records until the end or a torn one; return values, modifications and the rewrite flag.
+2. `write`: get the records with `take_for_disk`; for a rewrite, write header and all records to `.tmp`, sync, rename; for an append, open in append mode (header if new), write, sync; count records and request a rewrite past `2 × capacity + 1024`.
+
 How it works:
 
 - **Format.** A header (`FUAH`, version, value kind, the key as a UA String), then records encoded with the UA Binary codec of module 1: no new serialisation format to get wrong. The header must match exactly: a file for another kind (the variable's type changed in the configuration) or another key (a hash collision) is ignored and replaced.
@@ -490,3 +555,7 @@ How it works:
 - **Errors.** If writing fails (disk full), the values taken from the journal may be missing from the file; `pass` then requests a rewrite, which writes everything once the disk works again.
 - **Encoding under the lock.** `take_for_disk` runs the closure under the history lock and empties the journal; the I/O happens after the lock is released, from `self.buf`, so writers never wait for the disk.
 - `file_round_trip_and_torn_record` builds a file by hand (three values and a modification), reads it back, checks that another kind or key is refused, and cuts the last 3 bytes to check the torn-record recovery. `history_survives_a_restart` writes values, stops the server, starts another on the same directory and reads them back.
+
+**Common mistakes:**
+
+- Forgetting the header when creating the file in append mode.

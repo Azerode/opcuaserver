@@ -21,6 +21,13 @@ let max_notifications = if max_notifications == 0 || max_notifications > cap { c
 SubParams { interval_ms, lifetime, keepalive, max_notifications, priority }
 ```
 
+**Approach, step by step:**
+
+1. Interval: minimum if not finite or not above the minimum, else `min(max)`.
+2. Keep-alive: `clamp(1, max_keep_alive_count)`.
+3. Lifetime: `max(3 × keep-alive)` after capping at `max_lifetime_count`.
+4. Max notifications: 0 or above the cap becomes the cap.
+
 How it works:
 
 - **NaN and infinities.** `interval_ms > min` is false for NaN, and `is_finite` catches ±∞; both get the minimum. A negative or zero interval gets the minimum too. The test sends `0.0` and `f64::NAN`.
@@ -29,6 +36,10 @@ How it works:
 - **Notifications.** 0 means "no limit" for the client; the server always has one, so 0 becomes the cap.
 - The priority is not revised: it only orders subscriptions of one session (exercise 9.7).
 - `data_changes_keep_alive_ack_and_republish` checks that values within the limits are returned unchanged (5 ms, 300, 10).
+
+**Common mistakes:**
+
+- `lifetime.clamp(3 * ka, max)` panics when `3 * ka > max`.
 
 ## Solution 9.2
 
@@ -79,12 +90,22 @@ fn pop_back(&mut self) -> Option<Entry> {
 }
 ```
 
+**Approach, step by step:**
+
+1. `push_back`: if nothing is queued, store inline; else, if `one` is used, move it to `many`; then push to `many`. Push the payload of a `TAG_VAR` entry to the back of `vars`.
+2. `pop_front`: from `one` if used, else from the front of `many`; pop the front payload for a `TAG_VAR` entry.
+3. `pop_back`: the same from the back.
+
 How it works:
 
 - **Why inline.** Most items keep the default queue size of 1. With `one` in the item itself, a sample costs no heap access and no extra cache line; the `VecDeque` exists only for items that asked for a larger queue, and once created it is reused (`clear` keeps its capacity: no allocation in the steady state).
 - **The invariant.** `one` holds the only entry, or nothing; as soon as there are two, all entries are in `many`, in order. So a push to a non-empty queue moves `one` to `many` first, and the pops never have to merge the two.
 - **Payloads.** `vars` holds the `Variant`s of the `TAG_VAR` entries in the same order as those entries, so the front payload belongs to the first `TAG_VAR` entry and the back payload to the last one. Popping an entry pops its payload from the same end. `variable_length_payloads_stay_in_order` mixes a string, a number and a string in a queue of 2, and checks that discarding the first string also discarded its payload, leaving `"b"` for the second.
 - `Box<VecDeque>` keeps `many` and `vars` at 8 bytes each in the item (a `VecDeque` is 32): the item stays small for the items that never use them.
+
+**Common mistakes:**
+
+- Forgetting to clear `has_one` when popping the inline entry.
 
 ## Solution 9.3
 
@@ -124,6 +145,11 @@ fn push_slow(&mut self, mut e: Entry, var: Option<Variant>) {
 }
 ```
 
+**Approach, step by step:**
+
+1. `push`: if the queue size is 1, there is no `many`, the entry is inline and not `TAG_VAR`: overwrite `one` and return; else call `push_slow`.
+2. `push_slow`: if not full, `push_back`. If full with `discardOldest`, `pop_front`, set the bit on the new front (size > 1), then push. Otherwise `pop_back`, set the bit on the new entry (size > 1), push.
+
 How it works:
 
 - **The fast path** is one store of 32 bytes and a flag. Its conditions guarantee that the generic path would do the same thing: queue of one, no payload to keep in order, no `many` buffer (an item whose queue size was reduced from 3 to 1 may still have one), and no `TAG_VAR` entry inline (its payload would have to be popped). `#[inline(always)]` puts it in the sampling loop; `#[inline(never)]` keeps the slow path out of it.
@@ -131,6 +157,10 @@ How it works:
 - **discardNewest.** The last queued value is replaced by the new one, which carries the bit: the client sees that values between the previous one and this one were lost. The newest value is always delivered, which is what a client monitoring a level wants.
 - **Queue of one.** Replacing is the normal behaviour, not an overflow: no bit (`flag` is false).
 - `OVERFLOW_BITS` (`0x0480`) sets InfoType = DataValue and the Overflow flag in the low 16 bits of the StatusCode; the severity and code bits are untouched, so a Good value stays Good. `overflow_policies` pushes 1 to 5 into queues of 3 with both policies, and into a queue of 1.
+
+**Common mistakes:**
+
+- Leaving an orphan payload in `vars` when an entry is dropped: always pop through the queue methods.
 
 ## Solution 9.4
 
@@ -195,6 +225,12 @@ if f.deadband != 0.0 {
 Ok(f)
 ```
 
+**Approach, step by step:**
+
+1. `changed_bits`: different status is a change; with trigger 0 nothing else; with a deadband compare `|new - last| > deadband` as `f64`; else compare bits; with trigger 2 also compare `src`.
+2. `percent_to_absolute`: `percent / 100 × (high - low)`.
+3. `check_filter`: no filter, return as is; then the checks in the statement's order, converting a percent deadband to absolute with the node's EURange.
+
 How it works:
 
 - **Status first.** A status change is a change whatever the trigger and deadband: a value going Bad must always be reported.
@@ -203,6 +239,10 @@ How it works:
 - **Percent deadband.** It is converted to an absolute one once, at creation (and again in `rebind` after a reload, since the EURange may change). A range of −50 to 150 and 10 % give 20, which is what `percent_deadband_uses_eu_range` checks: writes of 5, 15, 30, 45, 51 report 5, 30 and 51.
 - **Validation order.** Filters are only allowed on the Value attribute; a percent deadband needs an EURange (`eu_range` finds the AnalogItem's property); a deadband must be positive and finite; and it needs a numeric value. `bits_as_f64(kind, 0)` is a way to ask "is this type numeric?" without a value. `sub_services::read_parameters` already refused a negative absolute deadband and a percent outside 0 to 100.
 - The other attributes and generated sources go through `Item::offer`, which applies the same rules to `Variant`s (`variant_as_f64`).
+
+**Common mistakes:**
+
+- Updating `last_*` inside `changed_bits`: they must change only when the value is actually reported.
 
 ## Solution 9.5
 
@@ -278,6 +318,11 @@ for g in 0..self.groups.len() {
 }
 ```
 
+**Approach, step by step:**
+
+1. `reindex`: sort the hot entries by stamp address (cell-less last), record where the cell-less part starts, cut runs of equal stamps into blocks with `seen = u64::MAX`.
+2. `sample_due`: rebind on a new generation; for each due group, advance the deadline; for each block, load the stamp (Acquire) and skip if unchanged; otherwise check each item's version and sample those that moved; then sample the cell-less items.
+
 How it works:
 
 - **Sorting by stamp address.** New cells created by one build of the address space share stamps in blocks of 64, in configuration order (cells kept from the previous snapshot keep their stamps). Sorting the group's items by the stamp's address puts the items of one stamp next to each other, and cuts the group into runs. Items without a cell sort last (`usize::MAX`) and are sampled on every pass from `always` on.
@@ -287,6 +332,10 @@ How it works:
 - **No catch-up.** If the thread was late (a long request, a descheduling), the deadline jumps to `now + interval` instead of sampling once per missed interval: the samples would all read the same current value anyway.
 - **Borrowing.** `sample_slot` needs `&mut self` (it updates `dirty`), so the loops index the groups instead of holding iterators over them.
 - **Reload.** A new snapshot has a new `generation`; `rebind` resolves every item again (a removed node becomes `Source::Gone`, which reports `BadNodeIdUnknown` once) and marks the groups stale, so the next pass reindexes. `notifications_follow_hot_reload` checks that an item keeps reporting after the file is changed.
+
+**Common mistakes:**
+
+- Storing the new stamp before sampling the block: a write in between would be missed.
 
 ## Solution 9.6
 
@@ -322,6 +371,13 @@ fn publish_timer(&mut self, now: u64, has_requests: bool) -> bool {
 }
 ```
 
+**Approach, step by step:**
+
+1. If `now` is before `next_publish`, return true. Otherwise advance `next_publish` without catch-up.
+2. If no request is queued, increment the lifetime counter; return false if it reached the lifetime.
+3. If a message is already pending, return true.
+4. If publishing is enabled with notifications, or nothing was ever sent, mark pending; else increment the keep-alive counter and mark pending when it reaches the keep-alive count.
+
 How it works:
 
 - The specification describes the subscription as a state machine with about thirty transitions. Most of them reduce to three counters and a flag: `lifetime_counter` (cycles without a Publish request), `keepalive_counter` (cycles with nothing to send), `message_sent` (the first message went out) and `pending` (a message is due).
@@ -329,6 +385,10 @@ How it works:
 - **Pending.** Once a message is due, the timer does nothing else until `write_next` sends it: the data keeps accumulating in the queues, and the keep-alive counter does not move.
 - **The first message** is sent on the first cycle even if there is nothing to report (`!message_sent`): it is a keep-alive that tells the client the subscription is alive and gives the first sequence number.
 - `write_next` decides whether the pending message is data or a keep-alive by looking at the notifications **when it answers**: a keep-alive that became due while values were queued goes out as data.
+
+**Common mistakes:**
+
+- Resetting counters here: `write_next` resets them when a message is actually sent.
 
 ## Solution 9.7
 
@@ -422,6 +482,13 @@ write_acks(w, &r.acks);
 Some(self.done(r))
 ```
 
+**Approach, step by step:**
+
+1. Clean the queue front, handle timeouts, status changes and the no-subscription case.
+2. Pick the pending subscription with the highest priority.
+3. Write either a data message (with retransmission bookkeeping) or a keep-alive.
+4. Reset the counters and write the acknowledgement results.
+
 How it works:
 
 - **Requests of another channel.** A session can move to a new channel (ActivateSession after a reconnect). The requests that arrived on the old channel cannot be answered on the new one (a response goes back on the channel its request came from), so they are dropped.
@@ -432,6 +499,10 @@ How it works:
 - **Sequence numbers.** A data message takes `seq` and advances it; `next_seq` wraps from `u32::MAX` to 1 (0 is never used). A keep-alive carries the **next** sequence number without consuming it: the client can detect a lost message by comparing it with the last one it received.
 - **Keeping for Republish.** By default the message is copied into a pooled buffer. With `keep_later`, the caller sends the response first and then hands the whole response buffer to `keep_sent`, which swaps it for a pooled one: no copy at all. That works only if the response was not encrypted in place; otherwise `keep_sent` copies before sending.
 - Every answer recycles the request's acknowledgement vector (`done`), which keeps the steady state free of allocations.
+
+**Common mistakes:**
+
+- Choosing the last subscription on a priority tie: the first one wins.
 
 ## Solution 9.8
 
@@ -467,12 +538,22 @@ pub fn republish(&self, seq: u32) -> Option<&[u8]> {
 }
 ```
 
+**Approach, step by step:**
+
+1. `keep`: pop a buffer from `pool` (or a new one), copy the slice or swap with `buf`, push `(seq, buffer)` to `retrans`.
+2. `acknowledge`: find the position of `seq`, remove it, clear the buffer and return it to `pool`; unknown is the error.
+3. `republish`: find `seq` and return its bytes.
+
 How it works:
 
 - **Two ways to keep.** Copying `buf[start..end]` into a pooled buffer costs a copy of the message. With `take`, the response buffer itself (headers and all) becomes the kept buffer, and the caller gets the empty pooled one in exchange: `std::mem::swap` moves two pointers. `Sent` remembers where the message is inside it.
 - **The pool** closes the loop: acknowledging returns the buffer, keeping takes one. After a few cycles every buffer has the capacity it needs and no allocation happens (`steady_state_publishing_does_not_allocate`).
 - **Linear search.** The retransmission queue is short (a client acknowledges each message with its next Publish), and usually the acknowledged message is the first, so `position` is cheaper than a map.
 - **Republish** returns the bytes of the kept NotificationMessage; the service copies them after a ResponseHeader. A message is available until acknowledged or pushed out of a full queue (`BadMessageNotAvailable`). An unknown acknowledgement is reported per pair in the Publish response, not as a failure of the request.
+
+**Common mistakes:**
+
+- Clearing the buffer with `Vec::new()`: drops the capacity; use `clear()`.
 
 ## Solution 9.9
 
@@ -519,6 +600,11 @@ fn fire_links(&mut self, slot: u32) {
 }
 ```
 
+**Approach, step by step:**
+
+1. `link`: check both ids; on add, push the target if absent and increment `links`; on remove, find it (error if missing), remove and decrement.
+2. `fire_links`: for each linked target in Sampling mode with a non-empty queue, mark it dirty.
+
 How it works:
 
 - **Links are ids, not slots.** A linked item may be deleted and its slot reused; storing ids, and resolving them with `slot` at fire time, never points at the wrong item. `delete_item` also removes links to the deleted item from every other item (that is what `self.links`, the total count, is for: when it is 0 the scan is skipped).
@@ -526,6 +612,10 @@ How it works:
 - **Firing.** A linked item reports **what it has queued**, without being sampled again: the value it had when the trigger changed. It is marked dirty like a reporting item; `build_message` does not care about the mode. Items in Reporting mode report on their own, and Disabled ones have nothing queued.
 - **`mem::take`.** The loop needs `&mut self` (to mark other items), and the link list belongs to one of those items. Taking the list out and putting it back afterwards avoids both a clone and a borrow conflict.
 - **Results.** SetTriggering returns one code per link to add and per link to remove; `triggering_and_monitoring_mode` adds a valid and an unknown link, checks that the Sampling item reports only when the trigger does, and that disabling the trigger stops everything.
+
+**Common mistakes:**
+
+- Allowing a link to an id that does not exist: both ids must be valid.
 
 ## Solution 9.10
 
@@ -585,6 +675,13 @@ fn build_message(&mut self, now_ticks: i64, limit: usize, w: &mut Writer) -> (u3
 }
 ```
 
+**Approach, step by step:**
+
+1. Write sequence number, time and a part count of 1 (remember where).
+2. Data changes: open the ExtensionObject, placeholder count, walk dirty items writing their entries within both limits, drain finished slots, patch the count, empty DiagnosticInfo, close.
+3. Events if room is left.
+4. Patch the part count if it is not 1; return the count and `has_notifications()`.
+
 How it works:
 
 - **Header first.** `sequenceNumber` and `publishTime` are fixed-size, so they are written directly. The number of `notificationData` parts is not known yet: `w.i32(1)` writes the common case and `parts_at` remembers where, so the count is patched only for the rare 0 or 2 parts.
@@ -595,3 +692,7 @@ How it works:
 - **Events after data.** An EventNotificationList is added only if there is room left (count and size) and at least one event is reportable (`events_ready`). `write_events` receives the remaining budget `max - n` and returns how many it wrote.
 - **The return value.** `n` lets the caller account for the notifications; `has_notifications()` (dirty items or reportable events left) becomes the `moreNotifications` flag of the PublishResponse, which tells the client to send another Publish soon.
 - **The tests.** `data_changes_keep_alive_ack_and_republish` decodes the messages (sequence numbers, values, republish of the same bytes); `queue_overflow_and_deadband` checks the order and the overflow bit of queued values; `session_and_reload_events` checks the EventNotificationList part.
+
+**Common mistakes:**
+
+- Marking the item not dirty when it stopped mid-way: it still has entries.

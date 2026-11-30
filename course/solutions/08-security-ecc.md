@@ -604,6 +604,15 @@ fn open_channel_inner(&mut self, rx: &[u8]) -> Result<(), Fatal> {
 }
 ```
 
+**Approach, step by step:**
+
+1. Read the asymmetric header and choose the policy.
+2. Unprotect according to the policy and read the sequence header (resetting the numbering on a new channel).
+3. Decode the request body and check type, mode and nonce.
+4. Derive the keys and the server nonce for the policy.
+5. Issue or renew the channel.
+6. Build the response body, then the chunk for the policy, and send it.
+
 How it works:
 
 - **Two readers.** The first `Reader` walks the asymmetric security header, which is never encrypted; `asym_end` marks where the protected part starts. The second reads the plain bytes that the unprotect function returned: for None they are a copy of `rx[asym_end..]`, otherwise the decrypted, verified part.
@@ -618,6 +627,11 @@ How it works:
 - **Size known before signing.** The message size in the header is part of what is signed. For ECC it is header + body + padding byte + signature length; for RSA the plain size (body, padding, signature) is converted to the encrypted size block by block before `patch_u32(4, len)`. `debug_assert_eq!` checks the prediction in test builds.
 - **Channel binding.** On the first exchange of an AEAD suite, the server's signature covers the client's request signature too, which proves both signatures belong to the same handshake; the result is kept as `channel_thumbprint`, which the session signatures of exercises 8.10 and 8.11 include.
 - **The tests.** `renew_channel_keeps_session` renews a None channel and keeps using the session; `secure_channels_end_to_end` opens RSA channels in Sign and SignAndEncrypt; `ecc_channels_end_to_end` opens every ECC suite, renews, and reads through the channel.
+
+**Common mistakes:**
+
+- Setting the ECC `next_seq = 0` on a renewal: only a new channel restarts at 0.
+- Encrypting the RSA response before knowing its final size: the size is in the signed header, so compute it first.
 
 ## Solution 8.9
 
@@ -711,6 +725,14 @@ fn unprotect(&mut self) -> Result<(u32, usize, usize), Fatal> {
 }
 ```
 
+**Approach, step by step:**
+
+1. Check the length and the channel id.
+2. Choose the token (current or previous) and check expiry.
+3. With mode None, accept directly.
+4. Otherwise pick the keys and verify/decrypt according to their kind.
+5. Finish with `accept`.
+
 How it works:
 
 - **Fixed header fields.** The channel id and token id are at fixed offsets, so they are read with `u32::from_le_bytes` on a slice: `try_into()` turns the `&[u8]` into a `[u8; 4]`, which cannot fail after the length check, hence `unwrap`.
@@ -723,6 +745,10 @@ How it works:
 - **`self.out` as scratch space.** In Sign mode the additional data is the whole chunk preceded by the header; it is assembled in the connection's output buffer, already allocated and unused at this point, instead of a new `Vec`.
 - **Ending with `accept`.** Each branch returns through `accept`, which retires the old token if the current one was used, reads the sequence header and checks the sequence number (exercise 2.4). It must run after authentication: an attacker could otherwise inject a sequence number. The local `rx` borrows `self.rx`; it is no longer used when `self.accept` is called, which is what lets the borrow checker accept that call.
 - **The tests.** Every request of `secure_channels_end_to_end` and `ecc_channels_end_to_end` goes through this function; a wrong offset, IV or padding makes the very first Read fail.
+
+**Common mistakes:**
+
+- Checking the 125 % expiry on the previous token too: a renewal in progress would then fail.
 
 ## Solution 8.10
 
@@ -868,6 +894,15 @@ fn create_session(ctx: &mut Ctx, h: &RequestHeader, r: &mut Reader, w: &mut Writ
 }
 ```
 
+**Approach, step by step:**
+
+1. Decode the whole request.
+2. Run the channel checks (None or secured).
+3. Revise the timeout and draw the server nonce.
+4. Sign for the client when the channel is secured.
+5. Register the session and raise the audit event.
+6. Write the response and remember the session on the connection.
+
 How it works:
 
 - **Decode first, check after.** The closure `parse` reads the whole request and returns a tuple; one `map_err(decode_err)` turns any decoding error into `BAD_DECODING_ERROR`. The checks then run on complete data, and nothing is registered until every check has passed.
@@ -881,6 +916,10 @@ How it works:
 - **Writing the endpoints** reuses the array encoded at startup (`endpoints_encoded`), like GetEndpoints (exercise 5.7). For ECC the SignatureData algorithm is left null: the policy defines it.
 - **`*ctx.session = Some(session)`** makes the connection remember the new session, which ActivateSession will then find.
 - **The tests.** `session_read_write_browse` uses policy None; `secure_channels_end_to_end` checks the RSA server signature in the client; `ecc_channels_end_to_end` the channel-bound ECC signature.
+
+**Common mistakes:**
+
+- Signing the client nonce alone: the RSA signature covers the client certificate followed by the client nonce.
 
 ## Solution 8.11
 
@@ -1046,6 +1085,15 @@ fn activate_session_inner(ctx: &mut Ctx, h: &RequestHeader, r: &mut Reader, w: &
 }
 ```
 
+**Approach, step by step:**
+
+1. Find the session and decode the request.
+2. Check that the channel has the session's security.
+3. Verify the client signature over the current server nonce.
+4. Authenticate the user token.
+5. Activate: channel, rights, identity, subscriptions.
+6. Draw and store a new server nonce, write the response.
+
 How it works:
 
 - **`session(ctx, h, false)`** finds the session by its authentication token; `false` means "not activated yet is fine", since this service is what activates it.
@@ -1061,3 +1109,7 @@ How it works:
 - **Subscriptions follow.** If the session already had subscriptions (a client reconnecting), the connection now serving it starts sending their notifications (`drive`).
 - **A new nonce each time.** The response carries a fresh server nonce, stored in the session: the next ActivateSession (to change user, for example) must sign that one, so a captured activation cannot be replayed.
 - **The tests.** `session_read_write_browse` activates anonymously; `secure_channels_end_to_end` checks the RSA client signature; `ecc_user_name_login` the EccEncryptedSecret path, with a wrong password rejected. The RSA user name and X.509 branches are exercised by the interop suites against other stacks.
+
+**Common mistakes:**
+
+- Reusing the old server nonce in the response: the next activation could then be a replay.

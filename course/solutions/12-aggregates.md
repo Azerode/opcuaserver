@@ -39,6 +39,12 @@ pub fn interval_count(start: i64, end: i64, interval_ms: f64) -> usize {
 }
 ```
 
+**Approach, step by step:**
+
+1. Compute `lo`, `hi` and the step in ticks (with the rules for 0 or too large).
+2. `interval_count`: the span divided by the step, rounded up; 0 for an empty span.
+3. `intervals`: for each `k`, compute the bounds forward from `lo` or backward from `hi`, clip at the other end, and mark the clipped one partial.
+
 How it works:
 
 - **One shape for both directions.** The function always works on `lo ≤ hi`, so every interval has `s < e` and the callers never deal with negative spans. Only the order and the reported timestamp depend on the direction: forward, interval `k` is `[lo + k·step, …)` reported at its start; in reverse, it is `[…, hi - k·step)` reported at its end, which is "the start in the direction of the read".
@@ -46,6 +52,10 @@ How it works:
 - **Degenerate steps.** A step of 0 (or negative, or NaN, since `as i64` turns NaN into 0) and a step at least the span both become the span: one interval. `span.max(1)` avoids a division by zero when the span is 0; that case has no interval anyway.
 - **Ceiling division.** `(span + step - 1) / step` counts the partial interval. `interval_count` repeats the computation instead of calling `intervals(..).count()`, so paging knows the total without iterating; both must agree, which the test checks on one case.
 - **Lazy.** The function returns an iterator: the processed read takes `skip(from).take(to - from)` of it for the current page, without building a vector of intervals for a long range.
+
+**Common mistakes:**
+
+- Converting the step from ms to ticks after using it: work in ticks (× 10 000) from the start.
 
 ## Solution 12.2
 
@@ -71,12 +81,22 @@ pub fn accepts(agg: u32, kind: u8) -> bool {
 }
 ```
 
+**Approach, step by step:**
+
+1. `revise`: with server defaults, return the defaults; else check both percentages ≤ 100 and their sum ≥ 100, or return `BadAggregateConfigurationRejected`.
+2. `accepts`: a type is usable as a number when `bits_as_f64` knows it or it is Boolean; a non-numeric type is refused for the numeric-only aggregates and for DurationInStateZero/NonZero (11307, 11308).
+
 How it works:
 
 - **Server defaults win.** When the client asks for the server's defaults, the other fields are ignored, whatever they hold, and the returned configuration has `use_server_defaults = true`, so the client can see in the revised configuration which values apply.
 - **Why `good + bad ≥ 100`.** `share_status` (12.5) says Good when the good share reaches `percent_good` and Bad when the bad share reaches `percent_bad`. With a sum below 100, the two rules overlap: with `percent_good = 50` and `percent_bad = 40`, an interval with 55 % good data has 45 % bad data and would be both Good and Bad. With a sum of 100 or more they never overlap, and the gap between them (if any) is Uncertain. The sum is computed in `u16` because `u8 + u8` can overflow.
 - **`accepts`.** A type is numeric when its value bits can be read as f64 (`bits_as_f64` returns `None` for strings, byte strings, node ids…); Booleans count as numbers (0 and 1). Non-numeric types are refused by the aggregates that compute with the value, and by DurationInStateZero / NonZero, which are not in `numeric_only` (they work on Booleans) but need a number to compare with zero. `config_rules` checks Average on Double (yes), Average on String (no) and Count on String (yes).
 - The integration test `processed_history_and_aggregate_functions` sees the two errors through the service: an unknown aggregate on a Double node is `BadAggregateNotSupported`, Average on the String node `Mode` is `BadAggregateInvalidInputs`, while Count on it is Good.
+
+**Common mistakes:**
+
+- Accepting `percentDataGood + percentDataBad < 100`: a share could then be neither Good nor Bad nor in between.
+- Adding the two `u8` percentages directly: 80 + 200 overflows; add them as `u16`.
 
 ## Solution 12.3
 
@@ -146,6 +166,13 @@ fn at(&self, t: i64) -> Option<(Variant, u32, bool)> {
 }
 ```
 
+**Approach, step by step:**
+
+1. Write `get(i)` over the three parts and `n`.
+2. Binary search the first index with time ≥ `t`; if it is good and exactly at `t`, return it as exact.
+3. Find the next good after `t` and the previous good (and the one before it for sloped extrapolation).
+4. Apply the four cases of §2.4.
+
 How it works:
 
 - **A virtual array.** `before`, the slice and `after` are sorted by time, one after the other. The closure `get(i)` maps an index of the concatenation to the right sample, so the binary search works on the three without copying. `lo` ends on the first sample at or after `t`.
@@ -154,6 +181,10 @@ How it works:
 - **Interpolation.** `a + (b - a) × f` with `f` the fraction of the way from `prev` to `next`. The result goes back to the variable's type with `variant_from_f64` (an Int32 variable gives an Int32). The status is the worse of the two neighbours, masked with `0xFFFF_0000` to keep the code and drop the info bits (such as an `Interpolated` bit already on a stored value). For a non-numeric type, `stepped` is true and the previous value is returned as is.
 - **Extrapolation.** With no good sample after `t`, the last value holds (stepped) or the line through the last two continues (sloped, only when configured and both are numbers), and the status is always `UncertainDataSubNormal`: the server is guessing.
 - In `basic_aggregates`, Interpolative at t = 1 s between 0 (t = 0) and 10 (t = 2 s) gives 5 with the `Interpolated` bit; StartBound at 1 s also gives 5, EndBound at 5 s gives 20 (between 20 at 4 s and 20 at 6 s).
+
+**Common mistakes:**
+
+- Searching the next good value starting before `t`: start at the found index.
 
 ## Solution 12.4
 
@@ -205,6 +236,12 @@ fn area(&self, only_good: bool) -> Option<(f64, f64, u32)> {
 }
 ```
 
+**Approach, step by step:**
+
+1. Walk the points: `at(start)`, the raw values (skipping bad ones without `only_good`, marking them with `only_good`), `at(end)`.
+2. For each consecutive pair, add the trapezoid or rectangle, or nothing for a segment starting at a bad point; track the good duration.
+3. Return area, duration (whole interval or good segments) and the status from the share of good time.
+
 How it works:
 
 - **The points.** `first` and `last` are the values at the interval's bounds from `at`, tagged good or not; between them, the raw values. Without `only_good`, bad raw values are dropped from the walk, so the trapezoid jumps from the good value before to the good value after: the bad period is bridged. With `only_good`, bad values stay in the walk as markers (value 0 when their value is not a number, since it is never used).
@@ -213,6 +250,10 @@ How it works:
 - **No allocation.** `first.into_iter().chain(inner).chain(last)` is an iterator over at most `values.len() + 2` points, and `prev` keeps the previous one: the walk is one pass, which matters for processed reads that compute thousands of intervals.
 - **Status.** The share of good time over the interval (`quality_durations` in ms against the span in ms) decides Good / Uncertain / Bad.
 - `basic_aggregates` on 0 (0 s), 10 (2 s), 20 (4 s), 20 (6 s), 40 (10 s) over `[0, 10)`: trapezoids 10 + 30 + 40 + 120 = 200 value·s, so Total = 200 and TimeAverage = 20. The end point is `at(10 s)`, the raw value 40 exactly.
+
+**Common mistakes:**
+
+- Counting the duration of a segment starting at a bad point in `only_good` mode.
 
 ## Solution 12.5
 
@@ -275,12 +316,22 @@ fn state_duration(&self, pred: impl Fn(f64) -> bool) -> f64 {
 }
 ```
 
+**Approach, step by step:**
+
+1. `share_status(good, total)`: compare the good and bad shares with the configured percentages.
+2. `quality_durations`: walk from the interval start with the status of `before` (or bad), adding each segment to the good or bad total until the next value, then to the end.
+3. `state_duration(pred)`: the same walk over good values, adding segments where `pred` holds.
+
 How it works:
 
 - **`share_status`.** The share of good data, in percent, against the two thresholds of the configuration. With the defaults (100 / 100), only an interval with all good data is Good and only one with all bad data is Bad; anything mixed is Uncertain. An empty total (no values for a count, a zero-length interval for a duration) is Good: there is nothing bad to report, and the aggregates that need data return `BadNoData` on their own.
 - **`quality_durations`.** The status of a value holds until the next one: a walk from `start` over the values adds each stretch to good or bad according to the current status, then the last stretch up to `end`. Before the first value, the status of `before` holds; with no `before` (`cur = None`), the time counts as bad, since nothing is known about it. `max(t)` makes a sample before the current position add nothing instead of a negative duration. Ticks are converted to milliseconds at the end, so the sums stay integers.
 - **`state_duration`.** The same walk on the values instead of the statuses, over good values only (a bad value neither starts nor ends a state), adding the stretches where `pred` holds. DurationInStateZero passes `f == 0.0`, NonZero `f != 0.0`, through one closure `(f == 0.0) == zero`.
 - `quality_aggregates`: good at 0 s, bad at 4 s, good at 6 s over `[0, 10)` gives 8 000 ms good and 2 000 ms bad, so PercentGood = 80; Average over the three values is Uncertain (2 of 3 good with 100 / 100). The state test: 0 at 0 s, 1 at 3 s, 0 at 5 s gives 8 000 ms at zero and 2 000 ms non-zero.
+
+**Common mistakes:**
+
+- Comparing with `>` instead of `≥` for the percentages: the specification says at least.
 
 ## Solution 12.6
 
@@ -504,6 +555,12 @@ pub fn compute(
 }
 ```
 
+**Approach, step by step:**
+
+1. Build `Calc` and the two result closures.
+2. Write each family of the table in turn, running `basic_aggregates` after each.
+3. Finish with `_ => BadAggregateNotSupported`.
+
 How it works:
 
 - **One builder.** `out(value, status)` stamps every result with the interval's timestamp and the `PARTIAL` bit; `no_data()` is the `BadNoData` result; `same_type(f)` converts back to the variable's type (Double if impossible). Each arm only decides the value and the status.
@@ -515,6 +572,10 @@ How it works:
 - **Quality.** DurationGood / Bad are milliseconds; PercentGood / Bad divide by the interval in ms; their own status is Good, since they describe quality rather than depend on it. WorstQuality returns the worst status code as the value (WorstQuality2 includes the value before the interval).
 - **AnnotationCount** is always 0: fastua stores no annotations.
 - The integration test reads Average, Count and Maximum of 0 to 9 (one value per second) over two 5 s intervals: averages 2 and 7, counts 5 and 5, maxima 4 and 9, at the interval starts, with the `Calculated` status.
+
+**Common mistakes:**
+
+- Using `good_values` for Count or NumberOfTransitions: it drops non-numeric values (the bug found by the dry run).
 
 ## Solution 12.7
 
@@ -569,6 +630,12 @@ fn aggregate_state(
 }
 ```
 
+**Approach, step by step:**
+
+1. Resolve the node to its cell; refuse a non-numeric type for a numeric-only aggregate.
+2. Revise the configuration and the interval.
+3. Build the `AggState` and the item parameters described in the statement; return them with the revised filter.
+
 How it works:
 
 - **Checks in the order of the codes.** A filter on another attribute is `BadFilterNotAllowed`. The item computes from the variable's stored history (`window_with` in `AggState::compute`), so a variable without history, or a node that is not a value cell, gets `BadMonitoredItemFilterUnsupported` (`0x8044_0000`, the code `aggregate_filter_on_monitored_items` expects for the `Plain` variable). Then the aggregate must be known and accept the type, and the configuration must be valid.
@@ -576,3 +643,7 @@ How it works:
 - **Alignment.** `next_end` is the end of the first interval that ends after now, counted from the requested start: `start + (⌊(now - start) / interval⌋ + 1) × interval`. A start in the future gives `start + interval`. The test checks that the reported timestamps are exactly 200 ms apart.
 - **Sampling.** The returned `ItemParams` are the ones the item runs with: sampled every tenth of an interval (not below the minimum), with a filter that reports every value (`TRIGGER_STATUS_VALUE_TIMESTAMP`, no deadband), since each poll's output is already one aggregate per interval. The client's handle and queue settings are kept. The test checks the revised sampling interval: 200 ms / 10 = 20 ms.
 - The callers (`create_aggregate_item` and `modify_aggregate_item`) then turn the item's source into `Source::Aggregate` and return `(start, interval_ms, config)` as the `AggregateFilterResult`.
+
+**Common mistakes:**
+
+- Returning the client's configuration instead of the revised one in the filter result.

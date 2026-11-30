@@ -42,6 +42,12 @@ fn field(t: u32, name: &str) -> Option<u32> {
 }
 ```
 
+**Approach, step by step:**
+
+1. `is_subtype`: walk `parent` from `t` until you meet `of` (true) or pass BaseEventType (false).
+2. `declared`: walk up from `t`, searching each type's fields for `name`; return its declaration id.
+3. `field`: try `declared`; if absent, search the subtypes of `t` in the table (a null field for events that lack it).
+
 How it works:
 
 - The hierarchy is a tree rooted at `BaseEventType`, whose `parent` is not an event type: both walks stop there explicitly instead of relying on `def` failing, and an unknown type stops them too.
@@ -49,6 +55,10 @@ How it works:
 - `field` looks **down** as a fallback. A client that selects `SessionId` with type definition `BaseEventType` (common: clients often use BaseEventType for every clause) gets the field of the subtype that declares it, and `Field::value` returns null for events that are not of that subtype. A strict reading of the specification would refuse the clause; following other stacks makes more clients work.
 - `select_clauses` checks the inherited lookup (`EventId` on `AuditCreateSessionEventType`), the downward one (`SessionId` on `BaseEventType`) and both directions of `is_subtype`.
 - The table is small (a few dozen types), so linear search is fine: these functions run when a filter is parsed and when an item is checked, not per event (except `is_subtype` in `Field::value`, a walk of two or three parents).
+
+**Common mistakes:**
+
+- Returning a field declared on a sibling type in `declared`: only `t` and its ancestors count.
 
 ## Solution 10.2
 
@@ -151,6 +161,11 @@ if filter.select.is_empty() {
 Ok((filter, result))
 ```
 
+**Approach, step by step:**
+
+1. `read_simple_operand`: decode type, path, attribute and range; map the cases of the statement to a field id or an error code.
+2. `parse_filter`: decode select clauses, each through `read_simple_operand`; then the where elements: operator, operands (decoded by their ExtensionObject type), then the element status in the given order.
+
 How it works:
 
 - **Two kinds of failure.** `DResult` (the outer `Result`) is for bytes that cannot be decoded: the request is malformed and the item fails with `BadEventFilterInvalid`. The inner `Result<Field, u32>` is a semantic problem with one clause: the clause gets its own status in the EventFilterResult, so the client can tell which of its clauses is wrong. The filter is still built (with a null field or a null literal in place) so that the indices of the other clauses and operands stay right.
@@ -160,6 +175,10 @@ How it works:
 - **Forward references only.** `idx > i` rejects an element that refers to itself or to an earlier one; `idx < count` rejects one past the end. With that rule, `eval` recurses at most `count` deep and can never loop.
 - **Order of element checks.** The operator first (an unsupported or invalid operator makes the operand count meaningless), then the count, then the operands, then the `OfType` literal. `invalid_where_clauses` builds one element of each kind and checks the codes; the last one (`Not` of element 0, a backward reference) is `BadFilterOperandInvalid`.
 - **No select clause.** The results array stays empty; `sub_services` refuses a filter whose `select_len()` is 0 or whose result is not all Good (`invalid_event_items`).
+
+**Common mistakes:**
+
+- Joining a multi-name path with `.` instead of `/`.
 
 ## Solution 10.3
 
@@ -198,6 +217,14 @@ fn like(s: &[char], p: &[char]) -> bool {
 }
 ```
 
+**Approach, step by step:**
+
+1. Empty pattern: match only an empty string.
+2. `%`: try the rest of the pattern at every position of the string.
+3. `_`: consume one character.
+4. `[`: parse the set up to `]` (negation, ranges), test the current character; unclosed means a literal.
+5. Any other character: must equal the current one.
+
 How it works:
 
 - The function matches the first pattern element and recurses on the rest. An empty pattern matches only an empty string.
@@ -206,6 +233,10 @@ How it works:
 - `[…]` is a set of characters and ranges `a-c`, negated with a leading `^`; it consumes one character. `hit != neg` is "in the set" for a normal set and "not in the set" for a negated one.
 - **`char`, not bytes.** Patterns and strings are matched as Unicode scalar values, so `_` matches one character even when it is several bytes in UTF-8. The caller collects both into `Vec<char>` once.
 - `where_clauses` filters on `SourceName Like "Ser_e%"` (matching "Server"); `like_patterns` covers `%` at the end, `_`, a range, a negated set, and a pattern shorter than the string.
+
+**Common mistakes:**
+
+- Treating `[^…]` as a literal `^`.
 
 ## Solution 10.4
 
@@ -287,6 +318,11 @@ match e.op {
 }
 ```
 
+**Approach, step by step:**
+
+1. `compare`: try numbers (both convertible), then booleans, dates, status codes, strings, else equality; return an `Ordering` or `None`.
+2. `eval(i)`: evaluate element `i` by operator, recursing into element operands; map each operator to its rule from the statement.
+
 How it works:
 
 - **Null as `None`.** A field the event does not have, a null literal and the result of a comparison with null are all `None`. The `?` operator propagates null through comparisons for free: `Severity > 500` on an event without a severity is null, not false.
@@ -296,6 +332,10 @@ How it works:
 - **OfType** compares the event's own type with the literal, including subtypes: `OfType(AuditEventType)` passes every audit event. `session_and_reload_events` uses it to keep only `AuditCreateSessionEventType` events on one item, and `Severity >= 500` on another.
 - **Element operands** recurse through `operand`, which calls `eval` on a later element; the parse-time rule guarantees termination.
 - Operators that are not evaluated (`Cast`, `InView`, `RelatedTo`) cannot reach `eval` in a filter that was accepted; the `_ => None` arm is for safety.
+
+**Common mistakes:**
+
+- Short-circuiting `And` on a null left operand: the right one may be false, which makes the result false.
 
 ## Solution 10.5
 
@@ -338,6 +378,11 @@ fn since(&self, cursor: u64, mut f: impl FnMut(&Event)) -> (u64, bool) {
 }
 ```
 
+**Approach, step by step:**
+
+1. `emit`: return if nobody listens and no history is kept; lock; record in the history if allowed; push into the ring (overwriting the oldest); increment `head` (Release).
+2. `since`: load `head` (Acquire); if equal to the cursor return; lock; compute how many events are still in the ring; call `f` on each after the cursor; return the new cursor and whether some were lost.
+
 How it works:
 
 - **Free when unused.** Two relaxed loads and a return: a server without event subscribers and without event history pays nothing for raising events. Callers also check `active()` before building an event at all (building one allocates its field list).
@@ -346,6 +391,10 @@ How it works:
 - **head and the lock.** `head` is incremented under the ring lock, so `since` (also under the lock) sees a consistent `head` and ring. It is also read **without** the lock by `EventItem::poll`, as a fast "anything new?" check: the Release increment, paired with the Acquire load in `head()`, makes that check safe, and a stale read only delays the events to the next pass.
 - **History.** HistoryRead on events (module 11) reads the last `history_capacity` events, with their own sequence numbers (`next`). A ConditionRefresh replays condition states to one subscription (`target` is set): those are not new events and stay out of the history.
 - `event_history_keeps_the_newest` emits three events with a capacity of 2 and no listener: the history has the last two and the ring stays empty.
+
+**Common mistakes:**
+
+- Reporting lost events when the cursor is exactly at the ring's oldest event: compare carefully with the ring size.
 
 ## Solution 10.6
 
@@ -421,6 +470,12 @@ fn overflow(&mut self) {
 }
 ```
 
+**Approach, step by step:**
+
+1. `poll`: compare cursor and head; take the new events; keep those for everyone or for this subscription/item; queue those that pass the filter (refresh markers always); call `overflow` if events were lost.
+2. `push`: implement the two policies as described, keeping at most one overflow event.
+3. `overflow`: add the single overflow event at the policy's end, making room if needed.
+
 How it works:
 
 - **The fast check.** Most passes find `head == cursor` with one atomic load and return. The bus is cloned (an `Arc`) so that the closure can borrow `self` mutably while the bus is borrowed.
@@ -431,6 +486,10 @@ How it works:
 - **discardNewest.** The newest entry is replaced by the overflow event, once; while it is there, new events are dropped. The client sees the events up to the overflow, then the overflow event, then nothing until the queue drains.
 - **Events lost on the bus** (the ring moved past the cursor) are an overflow too, reported the same way without dropping a real event unless the queue is full.
 - `bus_and_overflow` emits three events into a queue of 2 with discardOldest and finds the overflow event (its `EventType` field) first, followed by the third event. It also checks that dropping the item unregisters it from the bus (`active()` becomes false).
+
+**Common mistakes:**
+
+- Placing the overflow event at the back with discardOldest: it goes to the front.
 
 ## Solution 10.7
 
@@ -508,6 +567,13 @@ fn subscription_argument(args: &[Variant]) -> Result<u32, (u32, Vec<u32>)> {
 }
 ```
 
+**Approach, step by step:**
+
+1. Build the `Caller` with the session's identity, rights and the two closures.
+2. Call `alarms::call`; map its result as described.
+3. Otherwise handle GetMonitoredItems and ResendData with `subscription_argument`.
+4. `subscription_argument`: a slice pattern on the arguments: none is `BadArgumentsMissing`, one UInt32 gives its value, one of another type is `BadInvalidArgument` with `BadTypeMismatch` for that argument, more is `BadTooManyArguments`.
+
 How it works:
 
 - **The caller interface.** `alarms` (module 13) knows nothing about sessions or subscriptions. The closures give it exactly what condition methods need: who is calling and whether they may write, a way to check that a subscription and event item of this session exist (ConditionRefresh, ConditionRefresh2), and a way to write a value into a variable (the answer of a dialog condition, Respond). That keeps the dependency one-way.
@@ -516,3 +582,7 @@ How it works:
 - **resend.** A successful condition method may emit events (an acknowledgement changes the condition's state), and ResendData queues data: the session's connection is told to service its subscriptions right away rather than at the next timer.
 - **Argument errors** come back with one code per argument when the argument itself is wrong: one `UInt32` was expected, an `Int32` gives `BadInvalidArgument` with `[BadTypeMismatch]`. `methods_cancel_index_ranges_and_capabilities` checks each case, a call on an object that does not have the method (`BadMethodInvalid`, `0x80750000`), and that ResendData makes the current value appear again.
 - **Outputs** are UInt32 arrays with a type id, so that an empty subscription still returns typed (empty) arrays.
+
+**Common mistakes:**
+
+- Looking up the subscription of another session: only the caller's subscriptions are visible.
