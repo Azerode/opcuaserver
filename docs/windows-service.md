@@ -115,6 +115,7 @@ The service itself is [`winservice.rs`](../crates/fastua/src/winservice.rs), bui
 
 - Built and tested in CI on Windows **x86_64** and **ARM64**; the artifacts are `fastua-windows-x86_64` and `fastua-windows-aarch64`.
 - Waking a thread blocked on a socket costs Windows 10 to 25 µs per side on the CI runners (most of it is the processor leaving its idle state), and there is no `SO_BUSY_POLL`. fastua therefore busy-polls each connection for 50 µs by default on Windows (at most cores − 1 connections at once), which catches back-to-back requests; a client that sleeps between requests still pays its own wake-up. Timer waits have a 1 ms granularity, so sampling and publishing intervals below 1 ms are not met accurately unless the spin covers them (`--busy-poll` above the interval). Measured figures side by side with Linux: [Performance, Windows](performance.md#windows).
+- On Windows ARM64 the IP stack itself is slow: one TCP `send` takes about 14 µs, so a loopback round trip stays near 20 µs even with busy polling ([Performance, Windows on ARM](performance.md#windows-on-arm-the-tcpip-stack)).
 - Hot reload reacts within about 300 ms (polling) instead of 50 ms.
 - No Windows Event Log entries: the log is a text file.
 - Stopping the service ends the process right away (open connections are closed by the system, clients reconnect).
