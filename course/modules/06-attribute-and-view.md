@@ -94,6 +94,19 @@ Write `attribute_value(node, attribute, can_write) -> Option<Variant>` for every
 - IsAbstract for the four type classes, Symmetric and InverseName for reference types, EventNotifier for objects, Executable and UserExecutable for methods, DataTypeDefinition for data types that have one;
 - for variables: DataType, ValueRank, ArrayDimensions (only when ValueRank ≥ 1: one 0 per dimension), AccessLevel, **UserAccessLevel** (the access level without `ACCESS_WRITE` and `ACCESS_HISTORY_WRITE` when the session may not write), AccessLevelEx (UInt32), MinimumSamplingInterval (0.0), Historizing (from `ACCESS_HISTORY_READ`). DataType and ValueRank also exist on variable types.
 
+**Why it matters.** Generic OPC UA clients (UaExpert, the .NET and Python stacks) read every attribute of a node to display it. An attribute returned for the wrong node class, or missing where the specification requires it, shows up as an error in their tree view, and some clients stop browsing there.
+
+**Before you start**, read:
+
+- §1.1 (the attributes per NodeClass) and the `NodeKind` enum in `address_space.rs`;
+- the `attr` constants and the `ACCESS_*` bits in `types.rs`.
+
+**Pitfalls:**
+
+- Returning Description as an empty text for nodes that have none: the statement says only if the node has one (`None` otherwise).
+- Giving the same UserAccessLevel as AccessLevel to a read-only session: remove the write bits when `can_write` is false.
+- Returning ArrayDimensions for a scalar (ValueRank < 1).
+
 Validate: `cargo test -p fastua --test end_to_end session_read_write_browse` and `cargo test -p fastua --test subscriptions methods_cancel_index_ranges_and_capabilities`
 
 ### Exercise 6.2
@@ -121,6 +134,14 @@ Write `read`, `write_attribute` and `write_cell`, following §2.1. `write_cell` 
 
 Hint: never build a `Vec` of results. Each item is decoded and its DataValue written right away; that is what keeps a Read without allocation.
 
+**Why it matters.** Read is the most used service of OPC UA. fastua writes each result straight into the response, often with one copy of bytes prepared by the value cell, which is how it answers a Read of many values with no allocation at all.
+
+**Pitfalls:**
+
+- Rejecting `maxAge` after writing part of the response: check the request parameters first.
+- Writing a Good status in `write_cell`: Good is never written (module 1).
+- Building a `Vec` of DataValues and encoding them at the end: correct, but allocates on every Read.
+
 Validate: `cargo test -p fastua --test end_to_end session_read_write_browse`, `pipelined_requests_and_busy_poll` and `large_response_is_chunked`
 
 ### Exercise 6.3
@@ -129,6 +150,20 @@ Validate: `cargo test -p fastua --test end_to_end session_read_write_browse`, `p
 
 Write `write`. The order of the per-item checks matters (the tests check the codes): node exists (`BadNodeIdUnknown`); attribute id in range (`BadAttributeIdInvalid`); node is a variable (Value on a non-variable: `BadAttributeIdInvalid`, another attribute: `BadNotWritable`); attribute is Value (`BadNotWritable`); variable writable (`BadNotWritable`); session may write (`BadUserAccessDenied`); value has a cell (`BadNotWritable`); no server timestamp given (`BadWriteNotSupported`); with an IndexRange, `write_range`; otherwise a scalar of the cell's exact type, not a null String or ByteString (`BadTypeMismatch`). Then audit the write when events are active (read the old value first).
 
+**Why it matters.** Write changes the plant: the order of the checks is what decides which error a client sees, and clients use the code to tell the operator what is wrong (unknown node, read-only variable, no permission, wrong type). The audit event records who changed what.
+
+**Before you start**, read:
+
+- §1.2 and §2.2 (Write);
+- `ValueCell::write` (module 4), `write_range` and the audit helper used by the reference (search for `AUDIT_WRITE` in the code);
+- the order of checks in the statement: it is the specification of the exercise.
+
+**Pitfalls:**
+
+- Checking the type before the permissions: a read-only session would get `BadTypeMismatch` instead of `BadUserAccessDenied`.
+- Accepting an Int32 for a Double variable: the type must be exactly the cell's kind.
+- Reading the old value for the audit after writing the new one.
+
 Validate: `cargo test -p fastua --test end_to_end session_read_write_browse` and `cargo test -p fastua --test events write_audit_events`
 
 ### Exercise 6.4
@@ -136,6 +171,19 @@ Validate: `cargo test -p fastua --test end_to_end session_read_write_browse` and
 **Index ranges** · ★★☆ · `services.rs`
 
 Write `parse_range`, `apply_range` and `splice_range`, following §1.3 and §2.3. Digits only (no sign, no spaces), `i < j` strictly for `i:j`. `apply_range` clips the end and works on characters for strings; `splice_range` requires `hi` within the current value and exactly `hi − lo + 1` new elements (`BadIndexRangeInvalid` otherwise), and `BadTypeMismatch` when the new value's type differs from the current one's.
+
+**Why it matters.** An IndexRange lets a client read or write part of an array or string (`2:5`), which matters for large arrays. Parsing it strictly and checking the bounds precisely is what keeps a client from reading outside an array or growing it by accident.
+
+**Before you start**, read:
+
+- §1.3 and §2.3 (NumericRange);
+- the `Variant::Array` and `VariantArray` types (module 1).
+
+**Pitfalls:**
+
+- Accepting `5:5` or `5:2`: the rule is `i < j` strictly.
+- Slicing a string by bytes: a multi-byte UTF-8 character would be cut; work on `chars()`.
+- Letting `splice_range` change the length of the array.
 
 Validate: `cargo test -p fastua --test subscriptions methods_cancel_index_ranges_and_capabilities` and `index_ranges_on_write_and_monitored_items`
 
@@ -175,6 +223,14 @@ A BrowseResult is a StatusCode, a ContinuationPoint (ByteString, null when there
 
 Hint: the test browses the Objects folder with a small `requestedMaxReferencesPerNode`, so continuation points are used; if the first page is right and the next one is wrong, look at the index returned by `browse_refs`.
 
+**Why it matters.** Browse is how a client discovers the address space. A node can have thousands of references, so results are paged with continuation points, and each continuation point is server memory held for a client: it must be limited and used only once.
+
+**Pitfalls:**
+
+- Returning the index of the last reference written instead of the first one not written: the next page then repeats or skips one.
+- Keeping a continuation point after `browse_next` used it.
+- Writing the TypeDefinition for Methods or types: only Objects and Variables have one.
+
 Validate: `cargo test -p fastua --test end_to_end session_read_write_browse`
 
 ### Exercise 6.6
@@ -204,6 +260,14 @@ The response ends with an empty `diagnosticInfos` array. A failed path is its st
 4. Write every node of `current` as a target with `remainingPathIndex` = `u32::MAX` (the path was fully resolved).
 
 Hint: allocate `current` and `next` once, outside the loop over the paths, and `clear()` them for each path.
+
+**Why it matters.** TranslateBrowsePaths turns a path of names (`Objects/Pump1/Speed`) into NodeIds. Clients use it at startup to find their variables without hard-coding ids, so a wrong error code or a missing match makes a client configuration fail.
+
+**Pitfalls:**
+
+- Comparing only the name of the BrowseName: the namespace must match too.
+- Stopping all paths at the first failure: each path has its own result.
+- Treating a null reference type as an error: it means any reference.
 
 Validate: `cargo test -p fastua --test end_to_end translate_browse_paths`
 

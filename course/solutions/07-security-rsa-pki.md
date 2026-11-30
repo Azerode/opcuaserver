@@ -23,6 +23,12 @@ pub fn p_sha256(secret: &[u8], seed: &[u8], len: usize) -> Vec<u8> {
 }
 ```
 
+**Approach, step by step:**
+
+1. Set `a = HMAC(secret, seed)` (that is A(1)).
+2. While the output is shorter than `len`: append `HMAC(secret, a | seed)` (a `Context` fed with `a` then `seed`), then `a = HMAC(secret, a)`.
+3. Truncate to `len`.
+
 How it works:
 
 - `a` starts as A(1) = HMAC(secret, seed); each round outputs HMAC(secret, A(i) | seed) and moves to A(i+1) = HMAC(secret, A(i)).
@@ -30,6 +36,10 @@ How it works:
 - The capacity `len + 32` covers the last, partial, output block before `truncate`.
 - The key is prepared once (`hmac::Key`), not once per round. This function runs once per token and direction, so it does not use the faster `HmacSha256` of exercise 7.3; aws-lc-rs is simpler here and the cost is irrelevant.
 - The test vector is the TLS 1.2 PRF one: TLS's `P_SHA256(secret, label | seed)` is exactly this function with the label folded into the seed.
+
+**Common mistakes:**
+
+- Starting with `a = seed` and appending before updating: produces A(0)-based blocks, one block off.
 
 ## Solution 7.2
 
@@ -58,6 +68,11 @@ pub fn derive(policy: Policy, client_nonce: &[u8], server_nonce: &[u8]) -> CResu
 }
 ```
 
+**Approach, step by step:**
+
+1. `SymKeys::derive`: one P_SHA256 call for 32 + key length + 16 bytes; cut it in three; build the HMAC key and the AES-CBC keys with the IV.
+2. `ChannelKeys::derive`: the server's sending keys from (secret = client nonce, seed = server nonce), the client's from (secret = server nonce, seed = client nonce).
+
 How it works:
 
 - The material is cut in the order the specification gives: signing key (32 bytes for HMAC-SHA256), encryption key (16 or 32), IV (16). For Aes128_Sha256_RsaOaep that is 64 bytes, for the two others 80.
@@ -65,6 +80,10 @@ How it works:
 - `remote` uses the **server** nonce as secret: the client's keys are `P_SHA256(serverNonce, clientNonce)`. The mnemonic: a side's keys are seeded with its own nonce, and keyed with the other side's. Swapping them makes both sides compute the same keys for different directions, and the very first secured message fails its signature check.
 - `symmetric_roundtrip_and_direction` derives the client's keys the way a client would, `SymKeys::derive(p, &s, &c)`, encrypts and signs with them, and checks that the server's `remote` decrypts and verifies while its `local` does **not** verify.
 - `?` turns aws-lc errors into `CryptoError` through the `From` impl at the top of the file; the caller turns that into `BadSecurityChecksFailed`.
+
+**Common mistakes:**
+
+- Deriving both sides from the same (secret, seed): the round-trip test passes in one direction only.
 
 ## Solution 7.3
 
@@ -137,6 +156,13 @@ pub fn mac(&self, parts: &[&[u8]]) -> [u8; 32] {
 }
 ```
 
+**Approach, step by step:**
+
+1. `new`: hash the key if longer than 64 bytes, pad to 64, XOR with 0x36 and 0x5c, compress each once from `SHA256_IV`.
+2. `mac`: start from `inner`; feed the parts through a 64-byte buffer, compressing full blocks; count the bytes.
+3. Pad: 0x80, zeros, the bit length of (64 + message bytes); one or two blocks.
+4. Outer: from `outer`, one block holding the 32-byte inner digest and its padding (length (64 + 32) × 8); output the state as 32 big-endian bytes.
+
 How it works:
 
 - **Key preparation (RFC 2104).** A key longer than the 64-byte block is hashed first (that is RFC 4231 cases 6 and 7, with a 131-byte key); a shorter one is padded with zeros. `k.map(|b| b ^ 0x36)` is the ipad block, `0x5c` the opad block. Each is exactly one SHA-256 block, so the state after it is a fixed 32-byte value per key: computing it once per channel key saves two compressions per MAC.
@@ -146,6 +172,10 @@ How it works:
 - **Cost.** For a typical 100-byte signed region, 3 compressions instead of 5 with a textbook HMAC, and no key-pad XOR per call.
 - **Why `parts`.** The receiver saved the first 8 bytes of a chunk (`hdr`) when it read the header, and the rest is in `rx`. `verify_parts(&[&self.hdr, &rx[..end]], sig)` authenticates both without moving 1 KB of data.
 - The test splits a 300-byte message at every interesting offset (0, 1, 55, 56, 63, 64, 65, 128) for every length, which exercises each branch: partial buffer, exact fill, direct blocks, and both padding cases.
+
+**Common mistakes:**
+
+- Off-by-one in the "one more block" condition: 9 bytes are needed after the message (1 for 0x80, 8 for the length).
 
 ## Solution 7.4
 
@@ -160,6 +190,12 @@ pub fn padding(plain_len: usize, signature_len: usize, block: usize, extra: bool
 }
 ```
 
+**Approach, step by step:**
+
+1. Compute the length that must be aligned: `plain_len + size_bytes + signature_len`.
+2. The padding is what is missing to the next multiple of `block`: `(block - total % block) % block`.
+3. Return it and it plus the size bytes.
+
 How it works:
 
 - The size bytes (`PaddingSize`, and `ExtraPaddingSize` with large keys) are part of the encrypted region, so they count before the remainder is taken.
@@ -167,6 +203,10 @@ How it works:
 - The callers write the bytes. Symmetric (`finish_chunk`): `pad + 1` bytes of value `pad`. Asymmetric (`open_channel_inner`): `pad + 1` bytes of value `pad & 0xFF`, then, with `extra`, one byte `pad >> 8`. `strip_padding` (exercise 2.6) reads it back the same way.
 - `padding_sizes`: 100 + 1 + 32 = 133, the next multiple of 16 is 144, so 11 padding bytes plus the size byte; 111 + 1 + 32 = 144 needs none.
 - With a 4096-bit receiver key and SHA-256 OAEP the plain-text block is 512 − 66 = 446 bytes, so the padding can reach 445: more than a byte can hold, which is the reason for `extra`.
+
+**Common mistakes:**
+
+- Using `block - total % block` without the final `% block`: gives `block` instead of 0 when aligned.
 
 ## Solution 7.5
 
@@ -203,6 +243,11 @@ pub fn asym_decrypt(self, key: &PrivateDecryptingKey, cipher: &[u8], out: &mut V
 }
 ```
 
+**Approach, step by step:**
+
+1. Encrypt: build the public key from the SPKI, compute the plain block size, and for each chunk of `plain` encrypt into a buffer of key size and append; check the output length of each block.
+2. Decrypt: check the input is non-empty and a whole number of key-size blocks, decrypt each block, append the plain text.
+
 How it works:
 
 - The public key comes from the certificate as a SubjectPublicKeyInfo (`CertInfo::spki`), which `PublicEncryptingKey::from_der` parses.
@@ -212,6 +257,10 @@ How it works:
 - Decryption refuses an input that is not a whole number of blocks before doing any RSA work: a truncated message costs nothing.
 - `key.clone()` copies a reference-counted aws-lc key, not the key material.
 - `asymmetric_roundtrip` encrypts 700 bytes (three blocks with a 2048-bit key) under every policy, and checks sign and verify, including that a one-letter change breaks the signature.
+
+**Common mistakes:**
+
+- Allocating a new `Vec` per block: reuse one buffer.
 
 ## Solution 7.6
 
@@ -259,6 +308,13 @@ plain.truncate(body_end);
 Ok((plain, Arc::new(info)))
 ```
 
+**Approach, step by step:**
+
+1. Certificate present and valid; key size within range; thumbprint is ours; on renewal, same certificate as the channel.
+2. Decrypt the part after `asym_end` with the server key.
+3. Split off the signature (client key size) and verify it over header, asymmetric header and plain text.
+4. Strip the padding (with `extra` when the server key is over 2 048 bits) and return the plain text and the certificate.
+
 How it works:
 
 - **Order.** Certificate validation (file reads are cached, signature checks of a short chain) and the comparisons come before any RSA private-key operation, which is the expensive one (hundreds of microseconds for each 2048-bit block). A client that is not trusted, or that encrypted for another server, is turned away for the price of a hash comparison.
@@ -269,6 +325,10 @@ How it works:
 - **Which key sizes the padding.** The client encrypted with the **server's** public key, so the padding was computed for the server's block size and the extra byte exists if the **server's** key exceeds 2048 bits. The comment in the code says so because it is the classic mistake.
 - **Minimum length.** 8 bytes of sequence header, the signature, and at least the PaddingSize byte; otherwise the slices below would panic.
 - `open_channel_inner` then reads the sequence header and the request from `plain`, as in module 2. `secure_channels_end_to_end` opens a channel on every policy and mode with the test client's independent implementation of the client side, and runs reads, writes, a multi-chunk response and pipelined requests on it.
+
+**Common mistakes:**
+
+- Returning `BadSecurityChecksFailed` for an untrusted certificate: the client should get the certificate's own code.
 
 ## Solution 7.7
 
@@ -314,6 +374,11 @@ fn der_len(d: &[u8]) -> Option<usize> {
 }
 ```
 
+**Approach, step by step:**
+
+1. `der_len`: check the tag, read the short or long length, return header + content length (checked against overflow).
+2. `split_chain`: loop while bytes remain: `der_len`, check it fits, cut, count (at most 16); fail on an empty input.
+
 How it works:
 
 - A certificate is a DER `SEQUENCE`: tag `0x30`, then the length in short form (one byte below 128) or long form (`0x80 | n`, then `n` big-endian bytes). The function returns the length of the **whole** element: tag, length bytes and content. A real certificate is always in long form (`0x82` followed by two bytes, for 256 to 65 535 bytes).
@@ -321,6 +386,10 @@ How it works:
 - The slices borrow the input: nothing is copied until a certificate is kept (`CertInfo::der`).
 - The limit of 16 certificates bounds the work an attacker can request; `validate` also limits the chain it builds to 8 levels.
 - `chain_splitting` concatenates two real certificates and splits them back, and checks that a truncated header (`30 82 FF`) is refused.
+
+**Common mistakes:**
+
+- Returning the content length only from `der_len` instead of the total with the header.
 
 ## Solution 7.8
 
@@ -423,6 +492,13 @@ for (depth, issuer) in chain.iter().enumerate() {
 Ok(())
 ```
 
+**Approach, step by step:**
+
+1. Parse the leaf and the pool; build the chain upwards with `signed_by`, stopping at a self-signed certificate.
+2. Trust: leaf or a CA byte-equal to a trusted file, else copy to rejected and fail.
+3. Validity periods, then key usages, for each certificate.
+4. Revocation for each certificate signed by a CA: find the CA's verified CRL, look for the serial number.
+
 How it works:
 
 - **Snapshot of the lists.** `lists()` returns an `Arc<Lists>`: the lock is held only to compare directory times and maybe re-read, and validation works on an immutable snapshot while another connection may refresh it.
@@ -434,3 +510,7 @@ How it works:
 - **Revocation of every CA-issued link.** The CRL must be issued **and signed** by the issuer: a CRL file dropped in the directory by mistake, or crafted, cannot revoke or un-revoke anything. Depth 0 reports leaf codes, deeper levels issuer codes. The root is not checked (nothing above it can revoke it); removing it from `trusted/certs` is how it is revoked.
 - **Codes order.** The checks run in the order a human fixes problems: first get the certificate trusted, then valid, then correctly issued, then the CRLs. `ca_issued_certificate_with_crl` walks that path: issuer unknown (`BadCertificateChainIncomplete`), CA trusted without CRL (`BadCertificateRevocationUnknown`), empty CRL (Good), CRL listing the leaf's serial (`BadCertificateRevoked`), and finally a chain sent by the client with only the leaf trusted.
 - The ApplicationUri is not checked here: it is compared with the client's ApplicationDescription in CreateSession, where both are known.
+
+**Common mistakes:**
+
+- Checking revocation of the self-signed root: nothing signs it, so there is no CRL to check.

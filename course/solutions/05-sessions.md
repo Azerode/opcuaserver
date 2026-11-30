@@ -40,12 +40,22 @@ The offsets, from the field sizes:
 | 39 | 4 | TimeoutHint |
 | 43 | 3 | AdditionalHeader: null NodeId (`00 00`) + encoding `00` |
 
+**Approach, step by step:**
+
+1. Peek 46 bytes; if they match the three markers, read the fields from the array with `from_le_bytes`, advance by 46, set `now`, return.
+2. Otherwise decode field by field, in wire order, with the Reader.
+3. For the AdditionalHeader, compare its type with `ADDITIONAL_PARAMETERS_ENCODING` and ask `requests_ecdh(body)`.
+
 How it works:
 
 - `peek::<46>()` returns `Option<&[u8; 46]>`: after it, every index below 46 is checked at compile time, so the field reads have no bounds checks at all.
 - The three comparisons are exactly the conditions under which the generic decoder reads the same 46 bytes. Any other layout (an AuditEntryId, an AdditionalHeader, a numeric or opaque token) goes to the generic path, which the test checks for each case; it also checks that both paths stop at the same position (`0xAA` is read next) and that a truncated header fails.
 - `ecdh` can only be true with an AdditionalHeader, so the fast path sets it to false.
 - The token is the session's Guid. `CreateSession` (no session yet) sends a null token `00 00`, which does not match `0x04`: the generic path handles it.
+
+**Common mistakes:**
+
+- Advancing the reader before checking the markers: the generic path then starts in the wrong place.
 
 ## Solution 5.2
 
@@ -66,12 +76,22 @@ pub fn begin_raw(w: &mut Writer, response_type: u32, now: i64, handle: u32) {
 }
 ```
 
+**Approach, step by step:**
+
+1. `write_response_header`: i64 timestamp, u32 handle, u32 result, byte 0 (DiagnosticInfo), i32 -1 (StringTable), then the null ExtensionObject (NodeId 0 and encoding byte 0).
+2. `begin_raw`: fill a `[u8; 32]` with the four-byte NodeId (4 bytes) and the 24-byte header, then `raw_prefix(&buf[..28])`.
+3. `write_fault`: the ServiceFault NodeId, then `write_response_header` with the code.
+
 How it works:
 
 - 4 + 8 + 4 + 4 + 1 + 4 + 3 = 28 bytes. Zeros are free (the array starts zeroed): Good is 0, an empty DiagnosticInfo is a 0 mask byte, the null ExtensionObject is three zero bytes.
 - The array is 32 bytes and `raw_prefix` copies all 32 then keeps 28: a fixed 32-byte copy is two vector stores, cheaper than a 28-byte `memcpy`.
 - `response_type <= 0xFFFF` holds for every OPC UA response encoding id (the largest used is a few thousand), and the `debug_assert!` documents it.
 - `write_fault` uses `now_ticks()` (the precise clock): faults are rare, and they may be written before any header was decoded.
+
+**Common mistakes:**
+
+- Counting the bytes wrong in `begin_raw`: compare your block with what `write_response_header` produces.
 
 ## Solution 5.3
 
@@ -99,6 +119,13 @@ if let Err(code) = result {
 handle
 ```
 
+**Approach, step by step:**
+
+1. Decode the type id and the header; on failure write a `BadDecodingError` fault with handle 0.
+2. Remember `w.buf.len()`; `match type_id.as_ns0()` on every request type, calling the handler; `_ => Err(BadServiceUnsupported)`.
+3. Count the request if session diagnostics are on.
+4. On `Err(code)`: record it, truncate the buffer, write the fault. Return the handle.
+
 How it works:
 
 - `match` on a `u32` compiles to a jump table or a binary search: the dispatch cost is a few instructions whatever the number of services.
@@ -106,6 +133,10 @@ How it works:
 - `count_request` is `#[cold]` and only called with `--session-diagnostics`: per-session counters cost one branch when they are off.
 - The diagnostics distinguish rejected session requests (`RejectedSessionCount`, `SecurityRejectedSessionCount`) from other rejected requests, as the ServerDiagnosticsSummary of Part 5 requires; `server_diagnostics_summary` sends an unknown service and checks that `RejectedRequestsCount` is 1.
 - The handle is returned so that `channel.rs` can write a `BadResponseTooLarge` fault with the right handle if the response does not fit the client's limits (module 2).
+
+**Common mistakes:**
+
+- Forgetting a service in the routing table: its test then gets `BadServiceUnsupported`.
 
 ## Solution 5.4
 
@@ -129,6 +160,13 @@ s.touched.store(true, Ordering::Relaxed);
 Ok(s)
 ```
 
+**Approach, step by step:**
+
+1. If the cached session's token differs from the header's, look it up with `find_session` (`BadSessionIdInvalid` if absent) and cache it.
+2. If it is closed, clear the cache and fail.
+3. With `must_be_active`, require `activated` (`BadSessionNotActivated`) and the same channel (`BadSecureChannelIdInvalid`).
+4. Set `touched` and return it. `check_count`: two comparisons.
+
 How it works:
 
 - Returning `&'c Arc<Session>` (borrowed from `ctx.session`) instead of a clone avoids an atomic increment and decrement of the reference count on every request: that is the difference between `session_ref` and `session`, which clones for the handlers that need to keep it.
@@ -136,6 +174,10 @@ How it works:
 - `closed` is checked even on a cache hit: the sweeper or another connection (CloseSession, a transfer) may have closed the session since this connection cached it.
 - `touched` is written with Relaxed: the sweeper does not need to see it at any precise moment, only within a second. A store of the same value to a line the thread already owns costs about nothing.
 - With HTTPS, one session's requests arrive on several TLS connections of the same virtual channel (they share a channel id), which is what `session_over_several_connections` tests.
+
+**Common mistakes:**
+
+- Using `Relaxed` to read `activated`: the session's other fields, written before it was set, might not be visible yet; use `Acquire`.
 
 ## Solution 5.5
 
@@ -173,6 +215,12 @@ pub fn expire_sessions(&self) {
 }
 ```
 
+**Approach, step by step:**
+
+1. `create_session`: lock, check the count, build the session with a random token and the next id, insert, unlock; then diagnostics and counters.
+2. `find_session`: lock and clone the `Arc`. `remove_session`: lock, remove, unlock, mark closed, decrement.
+3. `expire_sessions`: lock; for each session, refresh `last_seen` from `touched`; collect and remove the expired ones; unlock; update counters and raise the audit events; then clean orphaned subscriptions.
+
 How it works:
 
 - `touched.swap(false)` reads and clears the flag in one atomic operation: a request that sets it right after the swap is seen at the next sweep, never lost.
@@ -181,6 +229,10 @@ How it works:
 - In `create_session`, the token is 128 random bits from the OS (`random_bytes`): guessing a live token is not feasible, which matters because the token is the only thing that ties a request to a session on a None channel.
 - The session id (public, visible in diagnostics) and the token (secret) are different NodeIds on purpose: Part 4 requires that the SessionId may be shown to other clients, the AuthenticationToken never.
 - `idle_session_expires` creates two sessions with a 300 ms timeout, keeps one busy for 2.5 s and checks that the other one is gone (`BadSessionIdInvalid`) while the busy one still works.
+
+**Common mistakes:**
+
+- Using a numeric token: tokens must be unguessable, which is why they are 16 random bytes.
 
 ## Solution 5.6
 
@@ -201,6 +253,12 @@ pub fn authenticate(&self, name: &str, password: &[u8]) -> Option<Access> {
 }
 ```
 
+**Approach, step by step:**
+
+1. `hash_password`: random salt, `derive` into 32 bytes, format the four parts.
+2. `load`: parse JSON; for each user split on `$`, check four parts and the scheme, parse a `NonZeroU32`, decode salt and hash; errors name the file and the user.
+3. `authenticate`: find the user; take their parameters or dummy ones; always run `verify`; return the access only if the user exists and the check passed.
+
 How it works:
 
 - **Why PBKDF2 with 600 000 iterations**: if the users file leaks, each password guess costs the attacker 600 000 HMAC computations. That is the OWASP recommendation for PBKDF2-HMAC-SHA256. The salt (16 random bytes per user) prevents precomputed tables and makes equal passwords hash differently.
@@ -209,6 +267,10 @@ How it works:
 - The cost lands on ActivateSession only, never on the request path. 600 000 iterations take a few hundred milliseconds of one core per login: fine for an industrial server with few logins; a brute-force attempt over the network is slowed down by the same amount.
 - `Users::load` refuses plain-text passwords: a file with `"password": "s3cret"` does not split into four `$` parts and fails to load, naming the user. There is no way to configure a password in clear.
 - `ecc_user_name_login` logs in with a password over every ECC policy, where the password travels as an EccEncryptedSecret (module 8) before reaching `authenticate`.
+
+**Common mistakes:**
+
+- Logging the password or the hash on failure.
 
 ## Solution 5.7
 
@@ -246,6 +308,12 @@ fn find_servers(ctx: &mut Ctx, h: &RequestHeader, r: &mut Reader, w: &mut Writer
     Ok(())
 }
 ```
+
+**Approach, step by step:**
+
+1. Read the three request fields of each service.
+2. GetEndpoints: compute the three booleans (empty list or contains the profile), write the header, call `write_endpoints`.
+3. FindServers: write the header, then the encoded description or an empty array.
 
 How it works:
 

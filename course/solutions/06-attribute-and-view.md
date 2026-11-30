@@ -30,6 +30,13 @@ Some(match (attribute, &node.kind) {
 })
 ```
 
+**Approach, step by step:**
+
+1. `match attribute` on the attribute id.
+2. For the common attributes, build the Variant from the node's fields.
+3. For class-specific ones, `match` on `node.kind` and return `None` when the class lacks the attribute.
+4. Compute UserAccessLevel from AccessLevel and `can_write`; Historizing from `ACCESS_HISTORY_READ`.
+
 How it works:
 
 - Matching on the tuple lets one arm cover several classes with an or-pattern that binds the same field (`is_abstract`) in each: the compiler checks that every alternative binds it with the same type.
@@ -37,6 +44,10 @@ How it works:
 - UserAccessLevel depends on the session: a read-only user sees the variable as not writable, which is what clients use to grey out a field. The real check is in `write` (`BadUserAccessDenied`).
 - The `NodeClass` enum has the values of the specification (`Object = 1, Variable = 2, Method = 4…`), so `class() as i32` is the wire value.
 - `session_read_write_browse` reads DataType (14) and BrowseName (3) of a variable and an attribute that does not exist (99); `methods_cancel_index_ranges_and_capabilities` reads attributes of namespace 0 nodes.
+
+**Common mistakes:**
+
+- NodeClass as a UInt32: it is an Int32 (an enumeration).
 
 ## Solution 6.2
 
@@ -61,6 +72,12 @@ if enc_name.is_some_and(|s| !s.is_empty()) { /* BadDataEncodingUnsupported / Inv
 write_attribute(w, space, node, attribute, ts, can_write);
 ```
 
+**Approach, step by step:**
+
+1. `write_cell`: try the cell's own encoder into a stack buffer; otherwise build mask and fields from `cell.read()`.
+2. `write_attribute`: Value of a variable goes through the `ACCESS_READ` check and `write_value`; other attributes through `attribute_value`.
+3. `read`: session, parameters, count; then per item the fast path (`numeric_value_id`) or the generic decode, the node lookup and the attribute, writing each result immediately.
+
 How it works:
 
 - `length(16)` before `check_count`: a ReadValueId is at least 16 bytes (NodeId 2, AttributeId 4, IndexRange 4, DataEncoding 6), so a request claiming a million items in 100 bytes fails before the loop.
@@ -69,6 +86,10 @@ How it works:
 - `write_cell` is where a Read of a configured Double spends its time: `ValueCell::encode` (seqlock read + `encode_raw`) and a 30-byte copy with `raw_prefix`. For strings, `read()` clones the value under the cell's mutex; it is the slow path by design.
 - `TimestampsToReturn` maps to two booleans once per request, not per item.
 - `pipelined_requests_and_busy_poll` and `large_response_is_chunked` (3 000 items) exercise the loop at volume.
+
+**Common mistakes:**
+
+- Forgetting the IndexRange path (`read_range`) when the range is not empty.
 
 ## Solution 6.3
 
@@ -99,6 +120,12 @@ let code = (|| {
 let code = code.err().unwrap_or(status::GOOD);
 ```
 
+**Approach, step by step:**
+
+1. Per item: decode the WriteValue, then apply the checks in the given order, writing the first failing code.
+2. With a range, delegate to `write_range`; otherwise check the scalar type and write the cell with the given status and source timestamp.
+3. If events are active, read the old value before the write and raise the audit event after it.
+
 How it works:
 
 - An immediately called closure is the idiomatic way to use `?` for a per-item result without a separate function and its long parameter list.
@@ -106,6 +133,10 @@ How it works:
 - Why refuse a server timestamp: it is the server's to set. `now` is read once per request with the precise clock (unlike the coarse header clock) because it becomes the value's ServerTimestamp, which clients use.
 - The old value is read only when auditing (`audit`), which is decided once per request from `space.events.active()`: one relaxed load when nobody subscribes to events.
 - `write_audit_events` subscribes to events, writes good and bad values and checks the `AuditWriteUpdateEventType` events, old value included.
+
+**Common mistakes:**
+
+- Stopping at the first failing item: each item gets its own status, and the others are still written.
 
 ## Solution 6.4
 
@@ -132,6 +163,12 @@ pub fn parse_range(s: &str) -> Result<(usize, usize), bool> {
 }
 ```
 
+**Approach, step by step:**
+
+1. `parse_range`: split on `:`, require digits only on each side, convert, check `i < j`.
+2. `apply_range`: clip the end to the length; return the sub-array, substring or sub-bytes; an empty result is `BadIndexRangeNoData`.
+3. `splice_range`: check the type, that `hi` is inside and that the new value has exactly `hi - lo + 1` elements; then replace them.
+
 How it works:
 
 - `str::parse::<usize>` alone would accept `+3`: the explicit digit check refuses it, as the NumericRange grammar does.
@@ -141,6 +178,10 @@ How it works:
 - Strings are collected into `Vec<char>`: a range on `"héllo"` counts `é` as one element, as Part 4 requires (it ranges characters, not bytes).
 - `splice_range` is generic over the element type (`splice<T: Clone>`), shared by String (`char`) and ByteString (`u8`).
 - `index_ranges_on_write_and_monitored_items` writes single characters into a string with ranges and checks that monitored items with a range only report changes inside it (module 9).
+
+**Common mistakes:**
+
+- Using `str::parse::<u32>` alone: it accepts a leading `+`.
 
 ## Solution 6.5
 
@@ -162,6 +203,14 @@ fn browse_refs(space: &AddressSpace, node: u32, spec: &BrowseSpec, from: usize, 
 }
 ```
 
+**Approach, step by step:**
+
+1. `matches`: direction, then type with `ref_type_matches`, then the class mask.
+2. `write_reference`: every field, value or null by mask bit.
+3. `browse_refs`: iterate from `from`, skip non-matching, write up to `max`, return the count and the next matching index if any.
+4. `browse_one`: status, continuation point (stored if needed), count, scratch bytes.
+5. `browse_next`: `swap_remove` each point, release or continue.
+
 How it works:
 
 - The resume index is the position of the **next matching** reference, found by continuing the loop one step past the last one written. A continuation point is therefore only created when there really is more: browsing exactly `max` references returns no continuation point.
@@ -171,6 +220,10 @@ How it works:
 - In `browse_next`, the continuation point is removed (`swap_remove`) before being used: a continuation point is valid once, and continuing creates a new one. That also releases the slot it held in the session's limit.
 - The continuation point holds an `Arc<AddressSpace>`: the references and `next_ref` index stay valid even if a reload replaced the snapshot in between.
 - `session_read_write_browse` browses `Objects` one reference at a time and follows every continuation point until the end, then checks that both the standard `Server` object and the configured folder were listed.
+
+**Common mistakes:**
+
+- Writing references straight into `w` before knowing their count: the count comes first, hence `scratch`.
 
 ## Solution 6.6
 
@@ -200,6 +253,12 @@ for (rt, inverse, subtypes, name) in &elements {
 }
 ```
 
+**Approach, step by step:**
+
+1. Decode each path completely, then check start node, empty path and empty names.
+2. Walk the elements with two vectors, `current` and `next`.
+3. Write the targets of the final `current`, or the error.
+
 How it works:
 
 - A path may branch (two children with the same BrowseName), so the walk keeps a **set** of current nodes. `next.contains` keeps it duplicate-free; the sets are tiny, so a linear search is faster than hashing.
@@ -207,3 +266,7 @@ How it works:
 - BrowseName comparison includes the namespace index: `2:Press` is not `0:Press`. The test uses namespace 0 names for the standard path (`Server/ServerStatus/State`) and namespace 2 names for the configured one (`Press/DATA/Speed`).
 - `RemainingPathIndex = u32::MAX` means "fully resolved". A server that federates other servers would return the index where the path leaves it.
 - `translate_browse_paths` checks both paths, `BadNoMatch` for a missing name and `BadNodeIdUnknown` for an unknown start node.
+
+**Common mistakes:**
+
+- Adding the same target twice when two nodes of `current` point to it.

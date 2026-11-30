@@ -126,6 +126,18 @@ Each concept of this module and the exercises where you write its code.
 
 Write `Ephemeral::generate(suite)` and `Ephemeral::agree(self, suite, peer_nonce)` with `aws_lc_rs::agreement` (`EphemeralPrivateKey::generate`, `compute_public_key`, `UnparsedPublicKey`, `agree_ephemeral`), following §1.2 and §2.2. `agree` refuses a nonce of the wrong length.
 
+**Why it matters.** With the ECC policies, no long-term key ever encrypts anything: each channel creates a throw-away key pair, and both sides compute the same secret from their own private key and the other's public key. Recording traffic and stealing the server's certificate key later still does not reveal past sessions (forward secrecy).
+
+**Before you start**, read:
+
+- §1.2 and §2.2 (ephemeral keys; the nonce **is** the public key);
+- `aws_lc_rs::agreement` and the `Suite` methods that give the algorithm and the nonce length.
+
+**Pitfalls:**
+
+- Accepting a peer nonce of the wrong length: refuse it before calling aws-lc-rs.
+- Sending the public key as aws-lc-rs gives it: for the NIST curves (`suite.is_ec()`) that is an uncompressed point starting with the byte 0x04, which OPC UA leaves out of the nonce. Drop it in `generate`, and put it back in front of the peer's nonce in `agree`. Curve25519 keys have no such byte.
+
 Validate: `cargo test -p fastua --lib ecc::tests::both_sides_agree_and_roundtrip` and `ecc::tests::rejects_bad_peer_keys`
 
 ### Exercise 8.2
@@ -133,6 +145,19 @@ Validate: `cargo test -p fastua --lib ecc::tests::both_sides_agree_and_roundtrip
 **HKDF as Part 6 lays it out** · ★★☆ · `ecc.rs`
 
 Write the free function `derive(suite, ikm, label, sender, receiver, len)`, following §1.3 and §2.3, with `hkdf::Salt::new(suite.hkdf(), …).extract(ikm)` and `expand`.
+
+**Why it matters.** All ECC channel keys come out of this function. Part 6 fixes the exact bytes of salt and info; any difference (byte order of L, label text, nonce order) gives keys that do not match the client's, and the first message fails.
+
+**Before you start**, read:
+
+- §1.3 (salt = info = L | label | sender nonce | receiver nonce) and §2.3;
+- `hkdf::Salt::new`, `extract`, `expand` and the `KeyType` trait of aws-lc-rs (how `expand` is told the output length).
+
+**Pitfalls:**
+
+- Writing L big-endian: it is a little-endian UInt16.
+- Swapping sender and receiver: the sender is the side that will use the keys to send.
+- Using different bytes for salt and info: in OPC UA they are the same buffer.
 
 Validate: `cargo test -p fastua --lib ecc::tests::hkdf_rfc5869_case1`, `ecc::tests::both_sides_agree_and_roundtrip` and `ecc::tests::legacy_keys_roundtrip`
 
@@ -142,6 +167,18 @@ Validate: `cargo test -p fastua --lib ecc::tests::hkdf_rfc5869_case1`, `ecc::tes
 
 Write `EccKeys::derive(suite, ikm, secret, client_nonce, server_nonce)` and `LegacyKeys::derive(suite, secret, client_nonce, server_nonce, encrypt)`, following §2.4. `EccKeys::derive` XORs the new secret into `ikm` in place (that IKM is kept for the next renewal), then derives from it; it returns `Err(CryptoError)` when the IKM's length differs from the secret's. `LegacyKeys::derive` derives from the secret alone and returns `Err(CryptoError)` for an AEAD suite. The key material is `sym_key_len() + IV_LEN` bytes for AEAD; for the deprecated policies it is `sym_signature_len()`, plus `sym_key_len() + CBC_BLOCK` when `encrypt`. The keys of a direction are derived with the sender's nonce first: the server's keys from (server nonce, client nonce), the client's from (client nonce, server nonce). Build the halves with `AeadKeys::new` and `CbcKeys::new`.
 
+**Why it matters.** The AEAD policies chain their keys: each renewal mixes the new shared secret into the previous IKM, so the keys after a renewal depend on every earlier exchange. The deprecated policies do not chain. Both must produce, for each direction, exactly what the client computes.
+
+**Before you start**, read:
+
+- §2.4 (channel keys and renewal) and your `derive` (8.2);
+- `AeadKeys::new`, `CbcKeys::new` and the `Suite` length methods.
+
+**Pitfalls:**
+
+- Replacing the IKM with the secret instead of XOR-ing into it: the first channel works (IKM was zero), renewals fail.
+- Deriving the server's keys with the client nonce first: the sender's nonce goes first.
+
 Validate: `cargo test -p fastua --lib ecc::tests::both_sides_agree_and_roundtrip`, `ecc::tests::legacy_keys_roundtrip` and `cargo test -p fastua --test end_to_end ecc_channels_end_to_end`
 
 ### Exercise 8.4
@@ -149,6 +186,19 @@ Validate: `cargo test -p fastua --lib ecc::tests::both_sides_agree_and_roundtrip
 **Per-message nonce, seal and open** · ★★☆ · `ecc.rs`
 
 Write `AeadKeys::nonce(token, prev_seq)`, `AeadKeys::seal(token, prev_seq, aad, data)` and `AeadKeys::open(token, prev_seq, aad, data, tag)`, following §1.4 and §2.5, with `aead::Nonce::assume_unique_for_key`, `seal_in_place_separate_tag` and `open_in_place_separate_tag`.
+
+**Why it matters.** An AEAD cipher is only secure if a nonce is never used twice with the same key. Mixing the token id and the previous sequence number into the IV gives each message a unique nonce, and makes a replayed or reordered chunk fail its tag check without any extra code.
+
+**Before you start**, read:
+
+- §1.4 (nonce construction and what is authenticated) and §2.5;
+- `aead::Nonce::assume_unique_for_key`, `LessSafeKey::seal_in_place_separate_tag`, `open_in_place_separate_tag`.
+
+**Pitfalls:**
+
+- Using the sequence number of the message itself: it is the **previous** one in that direction.
+- XOR-ing big-endian: token and sequence are XOR-ed little-endian into bytes 0-3 and 4-7.
+- Allocating a new buffer for the plain text: seal and open work in place.
 
 Validate: `cargo test -p fastua --lib ecc::tests::both_sides_agree_and_roundtrip` and `cargo test -p fastua --test end_to_end ecc_channels_end_to_end`
 
@@ -158,6 +208,18 @@ Validate: `cargo test -p fastua --lib ecc::tests::both_sides_agree_and_roundtrip
 
 Write `Connection::unprotect_ecc(suite, rx, asym_end, sender_cert, thumbprint)`, following §2.6. It returns the plain text from the sequence header to the signature (the padding byte can stay: the decoder stops at the end of the request), the certificate, and the signature. A key on another curve is `BadSecurityPolicyRejected`; the other failures are `checks_failed`.
 
+**Why it matters.** This is the ECC counterpart of exercise 7.6: the only message a stranger can send. It must refuse untrusted certificates and keys on the wrong curve before doing any expensive cryptography, and keep the client's signature for the channel binding.
+
+**Before you start**, read:
+
+- §2.6 and your `unprotect_asymmetric` (7.6), which has the same structure;
+- `Pki::ecc_own` (the server's certificate per curve) and `Suite::verify`.
+
+**Pitfalls:**
+
+- Comparing the thumbprint with the server's RSA certificate: it must be the certificate for the suite's curve.
+- Decrypting anything: the ECC OpenSecureChannel is signed, not encrypted.
+
 Validate: `cargo test -p fastua --test end_to_end ecc_channels_end_to_end`
 
 ### Exercise 8.6
@@ -166,6 +228,18 @@ Validate: `cargo test -p fastua --test end_to_end ecc_channels_end_to_end`
 
 Write `ecc_signature_data(security, first, certs, last)`, following §2.7. A channel without a ChannelThumbprint is `BadSecurityChecksFailed`.
 
+**Why it matters.** With the AEAD policies, session signatures include the ChannelThumbprint, which ties them to one secure channel: a signature captured on one channel cannot be replayed on another. This helper builds the exact bytes CreateSession and ActivateSession sign.
+
+**Before you start**, read:
+
+- §1.5 and §2.7;
+- the `Security` struct (`channel_thumbprint`) and the hash function of the suite.
+
+**Pitfalls:**
+
+- Hashing the certificates with SHA-256 for P-384: the suite says which hash.
+- Accepting a channel without a ChannelThumbprint: refuse with `BadSecurityChecksFailed`.
+
 Validate: `cargo test -p fastua --test end_to_end ecc_channels_end_to_end` and `ecc_user_name_login`
 
 ### Exercise 8.7
@@ -173,6 +247,19 @@ Validate: `cargo test -p fastua --test end_to_end ecc_channels_end_to_end` and `
 **EccEncryptedSecret** · ★★★ · `services.rs`
 
 Write `decrypt_ecc_secret(ctx, s, data, nonce)`, following §1.6 and §2.7. Every failure is `BadIdentityTokenInvalid`, except a wrong server nonce inside the payload (`BadSecurityChecksFailed`). Check that the type id is `ECC_ENCRYPTED_SECRET` with a binary body, that the policy URI is the channel's, that the length fields are consistent with the data, and that the padding is `n` bytes of value `n` followed by `n` as a UInt16. The AEAD tag check uses token 0 and sequence 0 (the IV is used unmasked) and the bytes before the payload as AAD; the deprecated policies decrypt with AES-CBC and have no tag.
+
+**Why it matters.** On ECC channels a password is never sent in clear nor with RSA: the client encrypts it for a one-time server key received in CreateSession or ActivateSession. Every length field and the padding are checked, because this structure is decoded from untrusted input before the user is authenticated.
+
+**Before you start**, read:
+
+- §1.6 (EccEncryptedSecret layout) and §2.7;
+- `Ephemeral::secret_keys`, `AeadKeys::open` (8.4), the session's stored ECDH key, and `extension_object_raw`.
+
+**Pitfalls:**
+
+- Returning `BadSecurityChecksFailed` for a malformed structure: only a wrong server nonce gets that code; everything else is `BadIdentityTokenInvalid`.
+- Reusing the server's ephemeral key for a second secret: take it out of the session (one secret per key).
+- Trusting length fields without checking them against the data length.
 
 Validate: `cargo test -p fastua --test end_to_end ecc_user_name_login`
 
@@ -204,6 +291,8 @@ Write `Connection::open_channel_inner(rx)`, the handling of an OpenSecureChannel
 
 Hint: write steps 1 to 6 first and run `renew_channel_keeps_session` (policy None: no cryptography, but a renewal); then the RSA branch of steps 5 and 8 (`secure_channels_end_to_end`), then ECC (`ecc_channels_end_to_end`). The size of an RSA response must be known before encrypting, since the header is signed: `(body + signature) / plain block × encrypted block` (module 7 §2.4).
 
+**Why it matters.** This function is the whole OpenSecureChannel exchange, for every policy: it is where modules 2, 7 and 8 meet. Writing it shows how the pieces you built (sequence numbers, key derivations, unprotect, padding, signatures) fit into one handshake.
+
 Validate: `cargo test -p fastua --test end_to_end renew_channel_keeps_session`, `secure_channels_end_to_end` and `ecc_channels_end_to_end`
 
 ### Exercise 8.9
@@ -227,6 +316,8 @@ Write `Connection::unprotect() -> Result<(u32, usize, usize), Fatal>`, which che
 
 Hint: `rx.split_at_mut(end)` gives the message and the tag as two separate mutable slices, which `open` needs at the same time. Read `self.rx` through a local `let rx = &mut self.rx;`, and remember that the borrow checker will not let you call a `&mut self` method while `rx` is alive.
 
+**Why it matters.** Every request on a secured channel passes through this function before anything else. It decides whether a chunk is authentic and in order; a mistake here either rejects every message or, worse, accepts forged ones.
+
 Validate: `cargo test -p fastua --test end_to_end secure_channels_end_to_end` and `ecc_channels_end_to_end`
 
 ### Exercise 8.10
@@ -249,6 +340,8 @@ Write `create_session(ctx, h, r, w)`, following module 5 §1.3 and §2.4 and §1
 6. **Response:** `begin(w, ids::CREATE_SESSION_RESPONSE, h)`, `write_ecdh_key` (an ephemeral key when an ECC client asks for one, module 8 §1.6), the session id and authentication token (`session.id`, `session.token`), the revised timeout, the server nonce, the server certificate for the policy (`pki.certificate_for`), the endpoints (`ctx.server.endpoints_encoded()`, already encoded), an empty array of software certificates, the SignatureData (algorithm and signature: for RSA the policy's `asym_signature_uri()`, for ECC a null algorithm; both null without a signature) and the server's `limits.max_message_size`. Then store the session in `*ctx.session`.
 
 Hint: decode the whole request first into local variables (a closure returning a `DResult` tuple lets you use `?` once with `map_err(decode_err)`), then do the checks: a session must never be created half-checked.
+
+**Why it matters.** CreateSession binds an application to a secure channel and proves the server's identity to the client. The checks prevent a client from creating a session under another application's name, and the server signature lets the client detect a man in the middle.
 
 Validate: `cargo test -p fastua --test end_to_end session_read_write_browse`, `secure_channels_end_to_end` and `ecc_channels_end_to_end`
 
@@ -274,6 +367,8 @@ Write `activate_session_inner(ctx, h, r, w)`, following module 5 §2.4 (the tabl
 6. **New server nonce** (32 random bytes, stored in the session: the next ActivateSession must sign it), then the response: header, `write_ecdh_key`, the nonce, and two empty arrays (results and diagnostic infos).
 
 The tests run the anonymous token, RSA application signatures and ECC user names. The RSA user name and X.509 branches are checked by the interoperability suites (`tests/interop`), which need third-party stacks: compare them carefully with the solution.
+
+**Why it matters.** ActivateSession is where the user logs in. It proves the client application still holds its key, checks the user's credentials, and attaches the session to the current channel. Each branch protects against a specific attack: replay, session theft, password guessing.
 
 Validate: `cargo test -p fastua --test end_to_end session_read_write_browse`, `secure_channels_end_to_end` and `ecc_user_name_login`
 

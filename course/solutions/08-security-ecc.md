@@ -29,6 +29,11 @@ pub fn agree(self, suite: Suite, peer_nonce: &[u8]) -> CResult<Vec<u8>> {
 }
 ```
 
+**Approach, step by step:**
+
+1. `generate`: create the private key for the suite's algorithm, compute its public key, drop the leading 0x04 for NIST curves, keep both (the public bytes become the server nonce).
+2. `agree`: check the nonce length, rebuild the point (0x04 in front for NIST curves), wrap it as `UnparsedPublicKey`, call `agree_ephemeral` and copy the shared secret out.
+
 How it works:
 
 - aws-lc encodes a NIST public key as an uncompressed SEC1 point, `04 | x | y`. OPC UA sends `x | y` only, so `generate` drops the first byte and `agree` restores it. An X25519 key is already the raw 32 bytes.
@@ -36,6 +41,10 @@ How it works:
 - `agree_ephemeral` consumes the private key, and so does `agree(self, …)`. The compiler forbids using one ephemeral key for two agreements: the property that makes the keys "ephemeral" is enforced, not just documented.
 - The last argument of `agree_ephemeral` is a closure that receives the shared secret and copies it out. The secret is 32 bytes for P-256 and X25519, 48 for P-384 (`secret_len`, checked by the test).
 - On the channel, a failed agreement is reported as `BadNonceInvalid`: the client's nonce **is** its public key.
+
+**Common mistakes:**
+
+- Reusing the ephemeral key for a second agreement: `agree` takes `self` by value, the key is consumed, as the protocol intends.
 
 ## Solution 8.2
 
@@ -61,6 +70,12 @@ pub fn derive(suite: Suite, ikm: &[u8], label: &[u8], sender: &[u8], receiver: &
 }
 ```
 
+**Approach, step by step:**
+
+1. Build the buffer: L as 2 little-endian bytes, the label, the sender nonce, the receiver nonce.
+2. Extract with that buffer as salt; expand with the same buffer as info and length L.
+3. Return the L bytes.
+
 How it works:
 
 - HKDF has two steps: **Extract** turns the input keying material and a salt into a pseudo-random key (one HMAC), **Expand** stretches it to `len` bytes with an "info" string (one HMAC per output block). Part 6 uses the same byte string as salt and info.
@@ -68,6 +83,10 @@ How it works:
 - The sender nonce comes first. With the labels, that makes the four inputs of the two directions all different.
 - `expect` is safe: HKDF-Expand can produce up to 255 hash blocks (8 160 bytes with SHA-256), and the longest material here is 48 + 32 + 16 bytes.
 - `hkdf_rfc5869_case1` checks the aws-lc primitive with RFC 5869's first vector, then recomputes `derive` by hand with a literal salt `30 00 "opcua-serverSC"`, which pins down the layout (little-endian L, then label, sender, receiver).
+
+**Common mistakes:**
+
+- Passing the label with a trailing NUL or another case: it is exactly `opcua-client` or `opcua-server`.
 
 ## Solution 8.3
 
@@ -101,6 +120,11 @@ pub fn derive(suite: Suite, secret: &[u8], client_nonce: &[u8], server_nonce: &[
 }
 ```
 
+**Approach, step by step:**
+
+1. `EccKeys::derive`: check lengths, XOR the secret into `ikm`; derive the server's material (label `opcua-server`, server nonce first) and the client's (label `opcua-client`, client nonce first); cut each into key and IV and build the two `AeadKeys`.
+2. `LegacyKeys::derive`: refuse AEAD suites; derive from the secret with the right length (signing key, plus key and IV when encrypting); build the two `CbcKeys`.
+
 How it works:
 
 - **IKM chaining.** `ikm` is the channel's accumulator, passed by `&mut` so the new value is kept for the next renewal. The caller (`open_channel_inner`) starts from zeros for a new channel and from `Channel::ikm` for a renewal. After the first exchange `IKM = secret₁`; after the next one `IKM = secret₁ ⊕ secret₂`, and so on.
@@ -108,6 +132,10 @@ How it works:
 - **Directions.** The server's own keys (`local`) use the label `opcua-server` and its nonce as sender; the client's (`remote`) the label `opcua-client` and the client nonce first. `both_sides_agree_and_roundtrip` derives the client's sending keys independently and checks that `remote` opens what they sealed while `local` does not.
 - Each AEAD half is a key (16 or 32 bytes) and a 12-byte IV. `AeadKeys::new` refuses a non-AEAD suite, so a deprecated suite cannot reach the AEAD path by mistake.
 - **Deprecated policies.** No IKM: each exchange derives from its own secret. The layout is the RSA one (signing key, encryption key, IV) with HMAC-SHA256 or SHA-384 signing keys of 32 or 48 bytes. In Sign mode only the signing key is derived, and because L is in the salt, it is **not** the first bytes of the SignAndEncrypt material. `CbcKeys::new` creates the AES part only when the material is longer than the signing key.
+
+**Common mistakes:**
+
+- Deriving the encryption key in Sign mode for the deprecated policies: the length must not include it, or the client's keys differ.
 
 ## Solution 8.4
 
@@ -136,6 +164,12 @@ pub fn open(&self, token: u32, prev_seq: u32, aad: &[u8], data: &mut [u8], tag: 
 }
 ```
 
+**Approach, step by step:**
+
+1. `nonce`: copy the base IV, XOR the token into bytes 0-3 and `prev_seq` into 4-7.
+2. `seal`: encrypt `data` in place with `aad`, return the tag.
+3. `open`: decrypt `data` in place after checking `tag`; any failure is an error.
+
 How it works:
 
 - **Why the nonce must be unique.** AES-GCM and ChaCha20-Poly1305 are stream ciphers with a one-time authenticator: two messages encrypted with the same key and nonce reveal the XOR of their plain texts and allow forging tags. The keys change with every token, and within a token the sequence number of a direction never repeats (module 2 refuses a sequence number that is not exactly the previous one plus one, and a token lives far shorter than the 2³² chunks a wrap would take), so `(token, prev_seq)` is unique per key. `assume_unique_for_key` is aws-lc's way of making the caller state that promise.
@@ -143,6 +177,10 @@ How it works:
 - **In place, tag apart.** `seal_in_place_separate_tag` encrypts the chunk where it sits in the send buffer and returns the 16-byte tag, which `finish_chunk` appends. `open_in_place_separate_tag` takes the tag from the end of `rx`. No copy of the payload is made.
 - **Sign mode.** `data` is empty and `aad` is the whole chunk: the tag then works as a MAC. The test does this with `b"whole message"`.
 - The test also checks that a different sequence number, a one-byte change in the AAD, or the wrong direction's key all fail.
+
+**Common mistakes:**
+
+- Calling `open_in_place` (tag appended) instead of the separate-tag form: the tag is not contiguous with the data in fastua's buffers.
 
 ## Solution 8.5
 
@@ -176,6 +214,12 @@ suite.verify(&info.rsa_public_key, &signed, &rx[end..]).map_err(|_| checks_faile
 Ok((rx[asym_end..end].to_vec(), Arc::new(info), rx[end..].to_vec()))
 ```
 
+**Approach, step by step:**
+
+1. Certificate present and valid; key on the suite's curve (`BadSecurityPolicyRejected` otherwise); thumbprint of our certificate for that curve; same certificate on renewal.
+2. Split the signature off the end (its length comes from the suite) and verify it over the header and everything before it.
+3. Return the plain text, the certificate and the signature.
+
 How it works:
 
 - The same order as exercise 7.6: certificate checks and comparisons before the signature verification, which is the only costly step (no private-key operation at all on the receiving side).
@@ -185,6 +229,10 @@ How it works:
 - `CertInfo::rsa_public_key` holds the SubjectPublicKey bits whatever the algorithm (the name is historical): for ECDSA the uncompressed point, for Ed25519 the 32-byte key, which is what `Suite::verify` expects.
 - **The returned signature.** For the first exchange on an AEAD policy, `open_channel_inner` signs its response followed by this request signature, and stores its own signature as the channel's ChannelThumbprint (§1.5).
 - The padding byte stays at the end of the plain text: `open_channel_inner` decodes the request and never looks past it.
+
+**Common mistakes:**
+
+- Stripping the padding byte: not needed, the statement says it can stay.
 
 ## Solution 8.6
 
@@ -205,12 +253,21 @@ fn ecc_signature_data(security: &Security, first: &[u8], certs: &[&[u8]], last: 
 }
 ```
 
+**Approach, step by step:**
+
+1. Take the thumbprint or fail.
+2. Concatenate: thumbprint, `first`, the hash of each certificate in order, `last`.
+
 How it works:
 
 - The ChannelThumbprint is the server's signature of the first OpenSecureChannel response; it exists only on AEAD ECC channels. A session signature that includes it cannot be replayed on another channel, even by someone who captured it.
 - Certificates are included by hash (SHA-256, or SHA-384 for P-384, `certificate_hash`), not in full: shorter data to sign, same binding. The capacity reserves 48 bytes per hash, the largest case.
 - The callers decide what is signed. CreateSession's server signature: `clientNonce` first, the server and client certificates, `serverNonce` last. ActivateSession's client signature and user-token signature use the server nonce first and the client nonce last, with their own certificate lists (see the three calls in `services.rs`). Getting the order or a certificate wrong on either side gives `BadApplicationSignatureInvalid` or `BadUserSignatureInvalid`.
 - The deprecated policies do not call it: they sign `certificate | nonce` like the RSA policies.
+
+**Common mistakes:**
+
+- Concatenating the certificates themselves instead of their hashes.
 
 ## Solution 8.7
 
@@ -277,6 +334,13 @@ if n - pad_at != size || plain[pad_at..n].iter().any(|&b| b != size as u8) {
 Ok(secret)
 ```
 
+**Approach, step by step:**
+
+1. Check the ExtensionObject type and encoding, then parse the header fields (policy URI, signing certificate, timestamp, sender public key, receiver public key, lengths).
+2. Verify the signature with the client's certificate and check the receiver key is the one the server issued.
+3. Derive the keys with `secret_keys`, open (AEAD) or decrypt (CBC) the payload.
+4. Check the nonce, then the padding, and return the secret.
+
 How it works:
 
 - **One key, one secret.** `take()` removes the ephemeral key from the session before anything is checked: whether this secret is accepted or not, the key cannot be used again, and the client must ask for a new one. A failed guess costs the attacker the key.
@@ -287,6 +351,10 @@ How it works:
 - **Payload.** `serverNonce | secret | padding | paddingSize(UInt16)`. The nonce must be the one the server sent with its last response (CreateSession or ActivateSession): a secret captured from an earlier session or activation is useless. It is compared in constant time and is the only failure reported with its own code, `BadSecurityChecksFailed`.
 - **Padding.** `n` bytes of value `n` (low byte) followed by `n` as a UInt16. The check runs on bytes that the tag or the signature already authenticated, so it does not act as a padding oracle.
 - `ecc_user_name_login` logs in with `operator` / `s3cret` on every ECC policy and mode, and checks that a wrong password and anonymous login are refused.
+
+**Common mistakes:**
+
+- Checking the padding before decrypting: the padding is inside the encrypted payload.
 
 ## Solution 8.8
 

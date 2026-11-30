@@ -170,6 +170,18 @@ Each concept of this module and the exercises where you write its code.
 
 Write `p_sha256(secret, seed, len)` with the `hmac` module of aws-lc-rs (`hmac::Key::new(hmac::HMAC_SHA256, secret)`, `hmac::sign`, `hmac::Context`), following §1.3. Return exactly `len` bytes.
 
+**Why it matters.** P_SHA256 turns two random nonces into all the key material of a channel. If it produces even one wrong byte, client and server derive different keys and the very first secured message fails with a signature error that says nothing about the cause.
+
+**Before you start**, read:
+
+- §1.3 (the definition of A(i) and the output blocks);
+- the `hmac` module of aws-lc-rs: `Key::new`, `sign`, and `Context` for hashing several parts without concatenating them.
+
+**Pitfalls:**
+
+- Computing `HMAC(secret, A(i))` as the output block: the output is `HMAC(secret, A(i) | seed)`; `A(i)` only chains.
+- Returning a multiple of 32 bytes: truncate to exactly `len`.
+
 Validate: `cargo test -p fastua --lib crypto::tests::p_sha256_vector`
 
 ### Exercise 7.2
@@ -177,6 +189,18 @@ Validate: `cargo test -p fastua --lib crypto::tests::p_sha256_vector`
 **Channel keys** · ★★☆ · `crypto.rs`
 
 Write `SymKeys::derive(policy, secret, seed)` and `ChannelKeys::derive(policy, client_nonce, server_nonce)`. `derive` cuts the P_SHA256 output into signing key, encryption key (`policy.sym_encryption_key_len()` bytes, `AES_128` or `AES_256`) and IV, and builds `EncryptingKey::cbc` and `DecryptingKey::cbc` from `UnboundCipherKey::new`. In `ChannelKeys`, get the secret and seed of each side right: `remote` are the keys the client sends with.
+
+**Why it matters.** Each direction of a channel has its own keys: what the client signs with, the server verifies with, and the other way round. Swapping secret and seed, or the two directions, is the most common bug when implementing OPC UA security, and it fails only when the first secured message arrives.
+
+**Before you start**, read:
+
+- §1.3 (which nonce is the secret and which the seed, for each side) and §2.2;
+- your `p_sha256`, and `UnboundCipherKey`, `EncryptingKey::cbc`, `DecryptingKey::cbc` in aws-lc-rs.
+
+**Pitfalls:**
+
+- Mixing up `local` and `remote`: `remote` are the keys the **client** sends with, so the server uses them to verify and decrypt.
+- Using a 32-byte encryption key for Aes128Sha256RsaOaep: ask the policy (`sym_encryption_key_len`).
 
 Validate: `cargo test -p fastua --lib crypto::tests::symmetric_roundtrip_and_direction` and `cargo test -p fastua --test end_to_end secure_channels_end_to_end`
 
@@ -191,6 +215,19 @@ Write `HmacSha256::new(key)` and `HmacSha256::mac(parts)`, following §2.3. With
 
 The test compares with RFC 4231 vectors and with aws-lc-rs for every length up to 300 and many split points.
 
+**Why it matters.** Every secured message is signed with HMAC-SHA256. Its first step (hashing the key XOR-ed with a constant) is the same for every message of a channel; doing it once when the keys are derived, and starting each message from the saved state, saves two of the SHA-256 block computations per message.
+
+**Before you start**, read:
+
+- §2.3 (precomputed states) and RFC 2104 (HMAC) if you want the general definition;
+- the helpers `compress` and `SHA256_IV` in `crypto.rs`, and how SHA-256 pads a message (0x80, zeros, the bit length).
+
+**Pitfalls:**
+
+- Forgetting the 64 bytes of the key block in the bit length: the inner hash has already processed one block before the message.
+- Copying every part into the buffer: compress full blocks of a part straight from the part.
+- Writing the length little-endian: SHA-256 uses big-endian.
+
 Validate: `cargo test -p fastua --lib crypto::tests::hmac_sha256_vectors_and_aws_lc_agreement` and `cargo test -p fastua --test end_to_end secure_channels_end_to_end`
 
 ### Exercise 7.4
@@ -198,6 +235,17 @@ Validate: `cargo test -p fastua --lib crypto::tests::hmac_sha256_vectors_and_aws
 **Padding** · ★☆☆ · `crypto.rs`
 
 Write `padding(plain_len, signature_len, block, extra)`: the padding size so that `plain_len + size bytes + padding + signature_len` is a multiple of `block`, where the size bytes are 1, or 2 with `extra`. Return `(padding size, padding size + size bytes)`.
+
+**Why it matters.** With SignAndEncrypt, plain text plus padding plus signature must fill whole encryption blocks. The receiver checks the padding (exercise 2.6), so a size off by one makes every encrypted message from this side rejected.
+
+**Before you start**, read:
+
+- §2.4 (padding) and Part 6 §6.7.2.5.
+
+**Pitfalls:**
+
+- Forgetting the size bytes themselves in the total: they are part of what must fill the blocks.
+- Returning a padding of `block` when the total is already aligned: the result must be in `0..block`.
 
 Validate: `cargo test -p fastua --lib crypto::tests::padding_sizes` and `cargo test -p fastua --test end_to_end secure_channels_end_to_end`
 
@@ -207,6 +255,18 @@ Validate: `cargo test -p fastua --lib crypto::tests::padding_sizes` and `cargo t
 
 Write `Policy::asym_encrypt(spki, plain, out)` and `Policy::asym_decrypt(key, cipher, out)`, following §2.5. Use `OaepPublicEncryptingKey`, `PublicEncryptingKey::from_der`, `OaepPrivateDecryptingKey` and `self.oaep()`. Both append to `out`. Decryption refuses an empty input or one that is not a whole number of blocks; encryption checks that each block produced exactly `keyBytes` bytes.
 
+**Why it matters.** RSA can only encrypt a small block at a time (the key size minus the OAEP overhead). An OpenSecureChannel message is larger, so it is encrypted block by block; a wrong block size makes the other side fail to decrypt, with no way to tell why.
+
+**Before you start**, read:
+
+- §2.5 (RSA-OAEP in blocks);
+- `OaepPublicEncryptingKey`, `PublicEncryptingKey::from_der`, `OaepPrivateDecryptingKey` and `self.oaep()` (which OAEP variant the policy uses).
+
+**Pitfalls:**
+
+- Using the key size as the plaintext block size: the plaintext block is the key size minus the OAEP overhead; the ciphertext block is the key size.
+- Accepting a ciphertext whose length is not a multiple of the key size.
+
 Validate: `cargo test -p fastua --lib crypto::tests::asymmetric_roundtrip`
 
 ### Exercise 7.6
@@ -215,6 +275,19 @@ Validate: `cargo test -p fastua --lib crypto::tests::asymmetric_roundtrip`
 
 Write `Connection::unprotect_asymmetric(policy, rx, asym_end, sender_cert, thumbprint)`, the seven checks of §2.6 in that order. It returns the plain text (sequence header and body, padding and signature removed) and the validated certificate. Use `checks_failed(reason)` for `BadSecurityChecksFailed`, `Fatal::Protocol(code, …)` with the certificate code on a rejected certificate, and `BadSecurityPolicyRejected` for a key size out of range.
 
+**Why it matters.** OpenSecureChannel is the only message a stranger can send to a secured endpoint. The order of the checks is a defence: cheap checks first, so that an attacker without a trusted certificate costs the server no RSA operation.
+
+**Before you start**, read:
+
+- §2.6 (the seven checks, in order);
+- `Pki::validate_application` (7.8), your `asym_decrypt` (7.5), `strip_padding` (2.6), and `asym_verify`.
+
+**Pitfalls:**
+
+- Decrypting before validating the certificate: reverses the cost order the specification intends.
+- Sizing the padding for the client's key: the client encrypted with the **server's** key, so the padding follows the server's key size.
+- Verifying the signature over the plain text only: it covers the message header and the asymmetric header too.
+
 Validate: `cargo test -p fastua --test end_to_end secure_channels_end_to_end`
 
 ### Exercise 7.7
@@ -222,6 +295,19 @@ Validate: `cargo test -p fastua --test end_to_end secure_channels_end_to_end`
 **Splitting a certificate chain** · ★☆☆ · `pki.rs`
 
 Write `der_len(d)` (total length of the outer SEQUENCE: tag `0x30`, short length below `0x80`, or `0x80 | n` followed by `n` big-endian length bytes, 1 ≤ n ≤ 4) and `split_chain(der)` (the certificates in order; `BadCertificateInvalid` if empty, malformed, truncated or more than 16 certificates).
+
+**Why it matters.** A client may send its certificate followed by its CA certificates in one ByteString. To validate it, the server must cut that blob into certificates using only the DER length headers, without trusting them blindly.
+
+**Before you start**, read:
+
+- §2.8 and the DER length encoding (short form below 0x80, long form `0x80 | n` then `n` bytes).
+- the test `chain_splitting`.
+
+**Pitfalls:**
+
+- Accepting a length that runs past the end of the input.
+- Accepting `n = 0` or `n > 4` length bytes.
+- An infinite loop on a zero-length element: each certificate is at least its header.
 
 Validate: `cargo test -p fastua --lib pki::tests::chain_splitting`
 
@@ -232,6 +318,19 @@ Validate: `cargo test -p fastua --lib pki::tests::chain_splitting`
 Write `TrustStore::validate(chain_der, application)`, the five steps of §2.8. The pool of candidate issuers is the rest of `chain_der`, then `trusted`, then `issuers` (parsed with `X509Certificate::from_der`). Use `signed_by`, `verify_signed`, `key_curve`, `self.reject` and the codes of `pki::codes`. For revocation, the CRL of an issuer is one of `lists.crls` whose issuer is the CA's subject and whose signature verifies with the CA's key; compare serial numbers with `raw_serial`.
 
 **How to proceed:** write the five steps in order and run `pki::tests::self_signed_client_trust_flow` after step 2: a self-signed client is rejected, copied to `rejected/certs`, then accepted once moved to `trusted/certs`. `ca_issued_certificate_with_crl` then checks a certificate issued by a CA: without the CA (chain incomplete), with the CA trusted but no CRL (revocation unknown), with an empty CRL (accepted) and with the certificate revoked. Keep the certificates of the chain in a `Vec`, in order from the leaf up, so that the later steps can look at each certificate together with its issuer.
+
+**Why it matters.** Certificate validation decides who may talk to the server. Each step refuses a different attack: a forged chain, a certificate nobody trusted, an expired one, one issued for another purpose, a revoked one. Skipping one of them silently opens a door.
+
+**Before you start**, read:
+
+- §2.8 (the five steps) and the How to proceed block above;
+- `signed_by`, `verify_signed`, `key_curve`, `self.reject`, `raw_serial` and `pki::codes` in `pki.rs`.
+
+**Pitfalls:**
+
+- Trusting a certificate because its subject matches a trusted one: compare the bytes.
+- Accepting a CRL that is not signed by the CA: anyone could then publish an empty CRL.
+- Requiring keyEncipherment for ECC keys: they never encipher.
 
 Validate: `cargo test -p fastua --lib pki::tests::self_signed_client_trust_flow` and `pki::tests::ca_issued_certificate_with_crl`
 
