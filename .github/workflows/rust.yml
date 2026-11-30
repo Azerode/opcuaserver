@@ -173,7 +173,12 @@ jobs:
           cargo run --release --locked --example win_wakeup | Tee-Object -Variable b
           powercfg /setacvalueindex scheme_current sub_processor IDLEDISABLE 0
           powercfg /setactive scheme_current
-          "### Wake-up experiments, Windows ${{ matrix.arch }}`n``````text`n$($a -join "`n")`n`n-- idle states disabled --`n$($b -join "`n")`n``````" |
+          # Transport probes again without the packet filters (firewall, Defender network inspection).
+          Set-NetFirewallProfile -Profile Domain,Public,Private -Enabled False
+          Set-MpPreference -DisableRealtimeMonitoring $true -DisableIntrusionPreventionSystem $true -ErrorAction SilentlyContinue
+          Get-NetFirewallProfile | Format-Table Name, Enabled
+          cargo run --release --locked --example win_wakeup -- --probes | Tee-Object -Variable c
+          "### Wake-up experiments, Windows ${{ matrix.arch }}`n``````text`n$($a -join "`n")`n`n-- idle states disabled --`n$($b -join "`n")`n`n-- firewall and Defender off --`n$($c -join "`n")`n``````" |
             Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
       - name: The binary does not need the Visual C++ runtime
         shell: pwsh
