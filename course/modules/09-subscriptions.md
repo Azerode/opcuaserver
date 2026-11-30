@@ -162,6 +162,30 @@ Validate: `cargo test -p fastua --test subscriptions data_changes_keep_alive_ack
 
 Write `SessionSubs::write_next(l, now, channel_id, max_bytes, w, keep_later)`, following §2.7. Drop requests from another channel first. Then, in order: expired or cancelled front request (a fault with `write_fault`), a StatusChangeNotification, `BadNoSubscription`, or the pending subscription with the highest priority. For a data message, make room in the retransmission queue (`l.max_retransmission_queue`), list the available sequence numbers including the new one, encode with `build_message`, patch `moreNotifications`, advance the sequence number with `next_seq`, and keep the message (now, or in `unkept` with `keep_later`). For a keep-alive, list the available numbers and send the current sequence number with no notification. Reset both counters, set `message_sent`, and write the acknowledgement results.
 
+**The PublishResponse you write** (after `begin_raw(w, ids::PUBLISH_RESPONSE, ticks, r.handle)`):
+
+| Field | Type |
+|---|---|
+| `subscriptionId` | UInt32 |
+| `availableSequenceNumbers` | array of UInt32: the messages a client may still ask to republish |
+| `moreNotifications` | Boolean |
+| `notificationMessage` | `sequenceNumber` UInt32, `publishTime` DateTime, `notificationData` array of ExtensionObject |
+| `results`, `diagnosticInfos` | the acknowledgement results: `write_acks` writes both |
+
+**Helpers that already exist:** `services::write_fault` (a ServiceFault for one request), `begin_raw`, `self.done(r)` (recycles the request and returns the `Ready` to send), `recycle_acks`, `Subscription::build_message(ticks, limit, w)` (encodes the notifications in place, returns whether more remain), `Subscription::keep` (stores a sent message for republish), `next_seq`, `has_notifications`, `CANCELLED`.
+
+**How to proceed:**
+
+1. Clear `self.unkept`; drop the requests of other channels at the front (recycling their acknowledgements). No request left: return `None`.
+2. The front request expired (`deadline <= now`): a fault, `BadRequestCancelledByClient` if its deadline is `CANCELLED`, else `BadTimeout`.
+3. A queued StatusChangeNotification (`status_msgs`) goes before any data, in one ExtensionObject (`begin_extension_object` / `end_extension_object`).
+4. No subscription at all: a `BadNoSubscription` fault. No subscription pending: return `None` and keep the request queued.
+5. Data message: if the retransmission queue is full, drop its oldest message (its buffer goes back to `s.pool`). Write the available numbers (the queued ones plus the new `seq`), `false` for `moreNotifications` at a position you remember, then `build_message` with the limit `start + max_bytes`, and patch the boolean. Advance `s.seq` with `next_seq` (it skips 0), and keep the message: in `self.unkept` when `keep_later`, otherwise with `s.keep`.
+6. Keep-alive: the queued numbers, `false`, the **current** `s.seq` (not advanced), the time, and an empty `notificationData`.
+7. In both cases reset `keepalive_counter` and `lifetime_counter`, set `message_sent`, and write the acknowledgement results.
+
+Run `data_changes_keep_alive_ack_and_republish` first. `delete_lifetime_and_publish_errors` covers steps 2 and 4. `--test no_alloc` fails if the steady state allocates: reuse the buffers of the pool and the acknowledgement vectors.
+
 Validate: `cargo test -p fastua --test subscriptions data_changes_keep_alive_ack_and_republish`, `delete_lifetime_and_publish_errors` and `cargo test -p fastua --test no_alloc`
 
 ### Exercise 9.8

@@ -133,6 +133,8 @@ Write `Server::create_session`, `Server::find_session`, `Server::remove_session`
 - `remove_session` removes it, marks it `closed` and decrements `current_sessions`.
 - `expire_sessions` (called every second): for each session, if `touched` was set (swap it to false), record `last_seen` (ms since start) and `diag.last_contact` (now); remove the sessions idle for longer than their timeout, marking them closed. After releasing the lock, update the diagnostics (`current_sessions`, `session_timeouts`) and raise an `AuditSessionEventType` "Session/Timeout" for each. Finally drop the orphaned subscriptions whose lifetime has ended.
 
+**How to proceed:** `find_session` and `remove_session` are a few lines each; write them with `create_session` and run `session_read_write_browse`. Then `expire_sessions`, checked by `idle_session_expires` (a session with a short timeout disappears) and `server_diagnostics_summary` (the counters). Collect the expired sessions into a vector while holding the lock, and do everything else (diagnostics, audit events) after releasing it, so that the requests of other sessions wait as little as possible.
+
 Validate: `cargo test -p fastua --test end_to_end idle_session_expires`, `server_diagnostics_summary` and `session_read_write_browse`
 
 ### Exercise 5.6

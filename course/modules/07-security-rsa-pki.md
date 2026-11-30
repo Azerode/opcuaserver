@@ -215,6 +215,8 @@ Validate: `cargo test -p fastua --lib pki::tests::chain_splitting`
 
 Write `TrustStore::validate(chain_der, application)`, the five steps of §2.8. The pool of candidate issuers is the rest of `chain_der`, then `trusted`, then `issuers` (parsed with `X509Certificate::from_der`). Use `signed_by`, `verify_signed`, `key_curve`, `self.reject` and the codes of `pki::codes`. For revocation, the CRL of an issuer is one of `lists.crls` whose issuer is the CA's subject and whose signature verifies with the CA's key; compare serial numbers with `raw_serial`.
 
+**How to proceed:** write the five steps in order and run `pki::tests::self_signed_client_trust_flow` after step 2: a self-signed client is rejected, copied to `rejected/certs`, then accepted once moved to `trusted/certs`. `ca_issued_certificate_with_crl` then checks a certificate issued by a CA: without the CA (chain incomplete), with the CA trusted but no CRL (revocation unknown), with an empty CRL (accepted) and with the certificate revoked. Keep the certificates of the chain in a `Vec`, in order from the leaf up, so that the later steps can look at each certificate together with its issuer.
+
 Validate: `cargo test -p fastua --lib pki::tests::self_signed_client_trust_flow` and `pki::tests::ca_issued_certificate_with_crl`
 
 ## Going further

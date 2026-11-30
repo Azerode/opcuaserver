@@ -193,6 +193,8 @@ Write `Reader::variant_depth`, `Reader::scalar` and `Writer::variant`.
 - `scalar(ty, depth)` maps each type id of `types::builtin` to its `Variant`; type 0 is `Variant::Empty`; type 24 (a Variant inside an array) recurses with `depth + 1`. DataValue (23) and DiagnosticInfo (25) inside a Variant are refused. Past `MAX_DEPTH` the decoder fails.
 - Encoding: for an array, write `type | 0x80` (and `| 0x40` with dimensions), the count, the elements (an element of an array of Variant is a full Variant with its own encoding byte, the others are bare scalars), then the dimensions.
 
+**How to proceed:** write `scalar` first, as one `match` over the type ids of `types::builtin` (each arm calls the matching `Reader` method: `i32`, `str`, `node_id`, `data_value`…), then `variant_depth` for scalars, then arrays and dimensions, then `Writer::variant`. `variants_roundtrip` covers each case; `hostile_lengths_rejected` sends an array that claims 2³¹ − 1 elements and 100 nested Variants, which must fail without allocating or panicking.
+
 Validate: `cargo test -p fastua --lib codec::tests::variants_roundtrip` and `codec::tests::hostile_lengths_rejected`
 
 ### Exercise 1.5

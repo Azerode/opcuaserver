@@ -93,6 +93,21 @@ Validate: `cargo test -p fastua --lib value::staging_tests::concurrent_history_w
 
 Write `History::read_raw_with(q, resume, f)`, following §1.1 and §2.3. Read modified values (sorted by source timestamp through an index vector) the same way, without bounds. Limit `max` to `MAX_RETURN_VALUES` (0 means that limit). When a read is cut short on a bound rather than a value, resume with an empty range at the end time.
 
+**Inputs.** `q` is a [`RawQuery`](../../crates/fastua/src/history.rs#L163): `modified`, `start`, `end` (0 means unset), `max` (0 means no limit) and `bounds`. `resume` is the [`Resume`](../../crates/fastua/src/history.rs#L156) of the previous page, if any. `f` receives each entry in reading order, with the modification info for modified values. The function returns the `Resume` of the next page, or `None` when the read is complete.
+
+**How to proceed:**
+
+1. **Arguments.** Neither time set, or only one set with `max == 0`: `BadInvalidTimestampArgument`. The direction is forward when both are set and `start <= end`, or when only `start` is set.
+2. **The list to read.** Take the lock. Raw values are already sorted by source timestamp in `st.raw`. Modified values (`st.modified`) are in modification order: sort a vector of indexes by timestamp and read through it. Write one closure `sample(i)` that hides the difference.
+3. **The range `[lo, hi)`.** Write a binary search `partition_point(pred)` over the timestamps (the first index where `pred` is false). The first timestamp to read is `start` (or `end` when reading backward with only an end), or `resume.ts` when resuming. Forward: `lo` = first `t >= first`, `hi` = first `t >= end` (or `t > end` when `start == end`, or the length without an end). Backward: `hi` = first `t > first`, `lo` = first `t > end` when both are set, else 0.
+4. **Emitting.** Write one closure `emit` that counts entries and, when `max` entries were already given, records the `Resume` instead of calling `f` and returns `true` (stop). For a value, `Resume { ts, skip }` where `skip` counts the values with that timestamp already returned, on this page and, if this page started on the same timestamp, on the previous ones. For a bound, resume with an empty range at the end time (`Resume { ts: q.end, skip: 0 }`).
+5. **Bounds** (raw values only, not on a resumed page for the start bound): the value just outside the range on the start side, unless a value sits exactly on `start`; then the values; then the value just outside on the end side (only when both times are set and differ). A missing bound is `bound_missing(ts)`, a placeholder with `BadBoundNotFound`.
+6. **Values.** Walk `lo..hi` forward or `.rev()`. When resuming, skip the first `resume.skip` values whose timestamp is `resume.ts`.
+
+`max` is limited to `MAX_RETURN_VALUES`, and 0 means that limit.
+
+Run `history::tests::raw_ranges_bounds_and_paging` first (ranges in both directions, bounds and pages), then `paging_over_equal_timestamps`, which pages over many values with the same timestamp: it fails if `skip` is wrong. The `--test history` test goes through the HistoryRead service, with modified values.
+
 Validate: `cargo test -p fastua --lib history::tests::raw_ranges_bounds_and_paging`, `history::tests::paging_over_equal_timestamps` and `cargo test -p fastua --test history update_delete_paging_and_at_time`
 
 ### Exercise 11.4

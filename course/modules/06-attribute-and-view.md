@@ -89,6 +89,25 @@ Validate: `cargo test -p fastua --test end_to_end session_read_write_browse` and
 
 Write `read`, `write_attribute` and `write_cell`, following §2.1. `write_cell` uses `ValueCell::encode` for inline kinds and builds the DataValue from `ValueCell::read` otherwise (status only when not Good, timestamps as requested). `write_attribute` writes `BadNotReadable` for a variable without `ACCESS_READ`.
 
+**What arrives and what leaves.** The request body (after the RequestHeader that the dispatcher already decoded) and the response you write after `begin(w, ids::READ_RESPONSE, h)`:
+
+| ReadRequest | ReadResponse |
+|---|---|
+| `maxAge`: Double | `results`: array of DataValue, one per item, in order |
+| `timestampsToReturn`: Int32 enum, read as `u32` (0 Source, 1 Server, 2 Both, 3 Neither) | `diagnosticInfos`: empty array |
+| `nodesToRead`: array of ReadValueId (NodeId, AttributeId UInt32, IndexRange String, DataEncoding QualifiedName) | |
+
+**Helpers that already exist:** `session_ref` (session check, gives `can_write`), `decode_err`, `check_count`, `begin`, `Reader::numeric_value_id`, `space.get`, `write_bad` (a DataValue with only a status), `read_range` (the IndexRange path), `write_value` (the Value of a variable, for every `ValueSource`), `attribute_value` and `write_attr` (every other attribute), `ValueCell::encode` and `ValueCell::read`.
+
+**How to proceed:**
+
+1. Start with `write_cell`, the smallest. Try `cell.encode(ts.source, ts.server, &mut buf)` into a stack buffer of `value::ENCODED_MAX` bytes and copy it with `raw_prefix`. When it returns `None`, build the DataValue yourself: an encoding mask (`0x01` value, `0x02` status, `0x04` source timestamp, `0x08` server timestamp, module 1), then the fields in that order. The status is written only when it is not Good.
+2. Then `write_attribute`: the Value of a variable goes to `write_value`, after the `ACCESS_READ` check; anything else goes to `attribute_value`, and `None` means `BadAttributeIdInvalid`.
+3. Then `read`, following the four steps of §2.1. Reject a negative or NaN `maxAge` (`BadMaxAgeInvalid`) and a `timestampsToReturn` above 3 (`BadTimestampsToReturnInvalid`) before writing anything. `length(16)` is the smallest encoded ReadValueId.
+4. Run `session_read_write_browse` first: it covers the common path. `large_response_is_chunked` reads enough values to need several chunks, and `pipelined_requests_and_busy_poll` sends many reads without waiting.
+
+Hint: never build a `Vec` of results. Each item is decoded and its DataValue written right away; that is what keeps a Read without allocation.
+
 Validate: `cargo test -p fastua --test end_to_end session_read_write_browse`, `pipelined_requests_and_busy_poll` and `large_response_is_chunked`
 
 ### Exercise 6.3
@@ -119,6 +138,30 @@ Write `BrowseSpec::matches`, `write_reference`, `browse_refs`, `browse_one` and 
 - `browse_one`: write `Good`, the continuation point (or null) and the references; store a continuation point when needed, or write `BadNoContinuationPoints` if the session has too many.
 - `browse_next(release, ids)`: find and **remove** each continuation point; unknown: `BadContinuationPointInvalid`; with `release`, answer Good with nothing; otherwise continue browsing from it (which may store a new one).
 
+**Wire layouts.** A ReferenceDescription is always written in full, field by field; the result mask only decides whether a field holds its value or a null:
+
+| Field | Type | Mask bit | When the bit is off |
+|---|---|---|---|
+| ReferenceTypeId | NodeId | `0x01` | null NodeId |
+| IsForward | Boolean | `0x02` | `false` |
+| NodeId | ExpandedNodeId | always | |
+| BrowseName | QualifiedName | `0x08` | namespace 0, null name |
+| DisplayName | LocalizedText | `0x10` | encoding byte 0 (empty) |
+| NodeClass | Int32 | `0x04` | 0 |
+| TypeDefinition | ExpandedNodeId | `0x20` | null NodeId |
+
+A BrowseResult is a StatusCode, a ContinuationPoint (ByteString, null when there is none) and the array of references. `write_browse_error` writes a BrowseResult with only a status.
+
+**How to proceed:**
+
+1. `BrowseSpec::matches`: direction 0 is forward, 1 inverse, 2 both. The NodeClass mask is a bit set of NodeClass values; 0 means all.
+2. `write_reference`, with the table above. The target node is `space.node(r.target)`; `type_definition()` gives its type, only meaningful for Objects and Variables.
+3. `browse_refs` writes into `scratch` and counts. It must tell the caller where to resume: the index, in the node's `refs`, of the first matching reference that did **not** fit. Stop as soon as you find it.
+4. `browse_one` writes the BrowseResult. The reference count goes before the references, which is why `browse_refs` writes into `scratch` first; then `w.raw(scratch)`. A continuation point stores everything needed to resume, including the snapshot `space` (an `Arc`, see §2.4) and `max`.
+5. `browse_next`: take each continuation point out of the session's list (`swap_remove`), so it can be used only once, then either answer Good with no references (`release`) or call `browse_one` from `cp.next_ref`.
+
+Hint: the test browses the Objects folder with a small `requestedMaxReferencesPerNode`, so continuation points are used; if the first page is right and the next one is wrong, look at the index returned by `browse_refs`.
+
 Validate: `cargo test -p fastua --test end_to_end session_read_write_browse`
 
 ### Exercise 6.6
@@ -126,6 +169,27 @@ Validate: `cargo test -p fastua --test end_to_end session_read_write_browse`
 **TranslateBrowsePaths** · ★★☆ · `services.rs`
 
 Write `translate`, following §2.5. Per path: unknown start node `BadNodeIdUnknown`, empty path `BadNothingToDo`, an element with an empty name `BadBrowseNameInvalid`, an unknown reference type `BadReferenceTypeIdInvalid`, no target `BadNoMatch`.
+
+**Wire layouts.**
+
+| Request: array of BrowsePath | Response: array of BrowsePathResult |
+|---|---|
+| `startingNode`: NodeId | `statusCode`: StatusCode |
+| `relativePath`: array of RelativePathElement | `targets`: array of BrowsePathTarget |
+| element: `referenceTypeId` NodeId, `isInverse` Boolean, `includeSubtypes` Boolean, `targetName` QualifiedName | target: `targetId` ExpandedNodeId, `remainingPathIndex` UInt32 |
+
+The response ends with an empty `diagnosticInfos` array. A failed path is its status and an empty `targets` array.
+
+**Helpers that already exist:** `session`, `check_count`, `begin`, `Reader::array(min_size, f)` (decodes an array element by element, with the length check of module 1), `space.find(&id)` (the node's position, or `None`), `space.node(i).refs` (each `Ref` has `forward`, `type_id`, `target`), `is_known_ref_type`, `ref_type_matches(t, base, include_subtypes)`, `Writer::local_expanded_node_id`.
+
+**How to proceed:**
+
+1. Decode the whole path of an item first, then check it in the order of the statement: start node, empty path, empty name. Each failure writes its code and moves on to the next item: the other paths of the request still get an answer.
+2. Walk the path. `current` holds the positions reached so far (the start node at first). For each element, fill `next` with the targets of the references of every node of `current` that go in the right direction (`rf.forward != inverse`), have a matching type and the right BrowseName; skip duplicates. Swap the two vectors. If `current` becomes empty, stop: `BadNoMatch`.
+3. A null `referenceTypeId` means "any reference": `References` (`ids::REFERENCES`) with subtypes. A type that is not a known reference type stops the walk with `BadReferenceTypeIdInvalid`.
+4. Write every node of `current` as a target with `remainingPathIndex` = `u32::MAX` (the path was fully resolved).
+
+Hint: allocate `current` and `next` once, outside the loop over the paths, and `clear()` them for each path.
 
 Validate: `cargo test -p fastua --test end_to_end translate_browse_paths`
 

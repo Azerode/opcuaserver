@@ -138,6 +138,8 @@ Validate: `cargo test -p fastua --lib json::tests::types_table` and `json::tests
 
 Write `Transcoder::write_structure(t, v, w, depth)` and `Transcoder::read_structure(t, r, depth)`, following §1.2, §2.5 and §2.6. Absent or null is an empty object; another JSON type is an error. For optional fields, use the given `EncodingMask` if there is one, else set the bit of each optional field present (bits count optional fields only). For a union, use the given `SwitchField`, else the first field present (none: 0). On the binary side, write `EncodingMask` and `SwitchField` into the JSON and leave out fields whose value is the default.
 
+**How to proceed:** handle the plain structure first (every field in order, through `write_value` and `read_value`), then the union, then optional fields. A worked example: a structure with fields `A` (mandatory), `B` (optional) and `C` (optional), given as `{"A": 1, "C": 3}`, is written as mask `0b10` (bit 0 is `B`, bit 1 is `C`: bits count optional fields only), then `A`, then `C`. Read back, it gives `{"EncodingMask": 2, "A": 1, "C": 3}`. Run `json::tests::structures_round_trip` first, then `builtins_round_trip`.
+
 Validate: `cargo test -p fastua --lib json::tests::structures_round_trip` and `json::tests::builtins_round_trip`
 
 ### Exercise 14.6
@@ -145,6 +147,26 @@ Validate: `cargo test -p fastua --lib json::tests::structures_round_trip` and `j
 **Variant and DataValue** · ★★☆ · `json.rs`
 
 Write `Transcoder::write_variant`, `Transcoder::read_variant`, `Transcoder::write_data_value` and `Transcoder::read_data_value`, following §1.2 and §2.6. Variant mask: the type in the low 6 bits, `0x80` for an array, `0x40` for dimensions. DataValue mask: value `0x01`, status `0x02`, source timestamp `0x04`, server timestamp `0x08`, source picoseconds `0x10`, server picoseconds `0x20`; on the wire the source picoseconds come right after the source timestamp. Check array lengths against the remaining bytes before allocating, and the depth in `read_variant`. A scalar default value is written explicitly in a Variant (`default_value`).
+
+**The JSON side.** A Variant is an object with its type and value; a DataValue is the same object with more members, not a nested one:
+
+```json
+{"UaType": 6, "Value": [1, 2, 3, 4, 5, 6], "Dimensions": [2, 3]}
+{"UaType": 11, "Value": 1.5, "Status": {"Code": 1073741824}, "SourceTimestamp": "2026-11-25T21:00:00Z"}
+```
+
+A missing object, or `UaType` 0, is the empty Variant (encoding byte 0). A DataValue's members are `UaType` / `Value`, `Status`, `SourceTimestamp`, `SourcePicoseconds`, `ServerTimestamp`, `ServerPicoseconds`.
+
+**Helpers that already exist:** `write_builtin(ty, value, w, depth)` and `read_builtin(r, ty, depth)` (one value of a built-in type, exercise 14.4 and 14.7), `read_builtin_element` (an array element: null becomes JSON `null`), `default_value(ty)` (the JSON of a type's default), `status_code` (reads `{"Code": n}`), `MAX_DEPTH`, `dec`.
+
+**How to proceed:**
+
+1. `write_variant`: the encoding byte (type, `| 0x80` for a JSON array, `| 0x40` with `Dimensions`), then the scalar, or the count, the elements and the dimensions. A null array element is passed as `None`.
+2. `read_variant`: the reverse. Check the depth first. Check the array count against `r.remaining()` before the loop (each element is at least one byte). A scalar whose value decodes as `None` (null) is written with `default_value`: a Variant always has a value.
+3. `write_data_value`: the mask from the members that are present and not null, then the fields **in wire order**: value, status, source timestamp, source picoseconds, server timestamp, server picoseconds. Note that the wire order is not the order of the mask bits.
+4. `read_data_value`: the reverse, merging the Variant's members into the same object. An empty DataValue is `None`.
+
+Run `json::tests::builtins_round_trip` first (a Variant of every built-in type through JSON → binary → JSON); `--test https json_encoding` then sends real requests over HTTPS.
 
 Validate: `cargo test -p fastua --lib json::tests::builtins_round_trip` and `cargo test -p fastua --test https json_encoding`
 

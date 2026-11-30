@@ -163,6 +163,32 @@ Validate: `cargo test -p fastua --lib aggregates::tests::quality_aggregates`
 
 Write `compute(agg, kind, stepped, cfg, start, end, partial, ts, w)`, the match over the 37 aggregate ids of `FUNCTIONS`, using the `Calc` helpers. Every result has the timestamp `ts` (except the ActualTime variants, which report the time of the extreme, and Start / End, which report the time of the raw value) and the `PARTIAL` bit when `partial`. Results of computations carry `CALCULATED`; Interpolative and the bounds carry `INTERPOLATED` unless exact. Results of the variable's type (Minimum, Maximum, Range, Delta…) go through `value::variant_from_f64(kind, f)`; averages, totals, durations and statistics are Double; Count and NumberOfTransitions are Int32; WorstQuality is a StatusCode. Find Minimum and Maximum in one pass without allocation; Minimum2 and friends add the interpolated bounds (only when not exact and good) before looking. An unknown id returns `BadAggregateNotSupported`.
 
+**The 37 aggregates by family.** Build `let c = Calc { … }` first (a variable whose type has no numeric value is always `stepped`), and two small closures: one that builds a `Sample` with the timestamp `ts` and the `PARTIAL` bit, one for `BadNoData`. Then write the match one family at a time.
+
+| Ids | Aggregates | Result | Calc helpers | Status |
+|---|---|---|---|---|
+| 2341 | Interpolative | value at `start` | `at` | the value's, `INTERPOLATED` unless exact |
+| 2342 | Average | Double, mean of the good values | `good_values` | `count_status` + `CALCULATED` |
+| 2343, 2344, 11285, 11304 | TimeAverage, Total, TimeAverage2, Total2 | Double, area ÷ duration (Total: × the interval in seconds, or × the good duration for Total2) | `area`, `span_s` | from `area` + `CALCULATED` |
+| 2346–2350 | Minimum, Maximum, …ActualTime, Range | the variable's type | `good_values`, one pass | `count_status` + `CALCULATED`, `MULTI_VALUE` when the extreme occurs twice |
+| 11286–11288, 11305, 11306 | the same "2" variants | the variable's type | `good_values` plus the interpolated bounds (`at`) | same |
+| 2351 | AnnotationCount | Int32 0 | | Good + `CALCULATED` |
+| 2352 | Count | Int32 | `good_values` | `count_status_or_good` + `CALCULATED` |
+| 11307, 11308 | DurationInStateZero / NonZero | Double, ms | `state_duration` | `duration_status` + `CALCULATED` |
+| 2355 | NumberOfTransitions | Int32, changes of value, counting from the last good value before the interval (`c.w.before`) | `good_values` | `count_status_or_good` + `CALCULATED` |
+| 2357, 2358 | Start, End | first or last good raw value, with **its** timestamp | `c.w.values`, `counts_as_good` | the raw value's |
+| 2359 | Delta | last − first good value | `good_values` | `count_status` + `CALCULATED` |
+| 11505–11507 | StartBound, EndBound, DeltaBounds | value at `start`, at `end`, or their difference | `at` | Bound: like Interpolative; DeltaBounds: the worse of the two (`worse`), `CALCULATED` |
+| 2360–2363 | DurationGood, DurationBad, PercentGood, PercentBad | Double (ms, or %) | `quality_durations`, `span_ms` | Good + `CALCULATED` |
+| 2364, 11292 | WorstQuality, WorstQuality2 (also counts the bound before) | StatusCode, severity and sub-code only | `worse` | Good + `CALCULATED` |
+| 11426–11429 | StandardDeviation / Variance, Sample / Population | Double; a sample needs two values | `good_values` (it is `Clone`: two passes) | `count_status` + `CALCULATED` |
+
+"The variable's type" means `value::variant_from_f64(kind, f)`, falling back to a Double. An id that is not in the table: `BadAggregateNotSupported`.
+
+**How to proceed:** write the families in the order of the table and run `cargo test -p fastua --lib aggregates::tests::basic_aggregates` after each: it checks one or two aggregates of nearly every family on five values, with the expected numbers in comments. `quality_aggregates` checks the quality family. The two `--test history` tests then go through the HistoryRead service and the monitored items.
+
+Hint: for Minimum and Maximum, track in the same pass the extreme, the time it first occurs and how many times it occurs; the "2" variants are rare enough to collect into a `Vec`.
+
 Validate: `cargo test -p fastua --lib aggregates::tests`, `cargo test -p fastua --test history processed_history_and_aggregate_functions` and `aggregate_filter_on_monitored_items`
 
 ### Exercise 12.7

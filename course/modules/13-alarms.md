@@ -121,6 +121,12 @@ Validate: `cargo test -p fastua --lib alarms::tests::levels_with_deadband`
 
 Write `Condition::evaluate(value, code, source_ts)`, following §2.3. Take the configuration first (`self.config()`), then the state lock. The messages: with a configured message `m`, `"{m}: back to normal"`, `"{m}: {level}"` or `m` (off-normal); without, `"{source} back to normal"`, `"{source} {level} limit"` or `"{source} off normal"`. For a dialog, the answered message is `"{message or prompt}: {option}"`.
 
+**Helpers that already exist:** `value::variant_as_f64`, `Condition::level_of(cfg, f, current)` (the level with hysteresis, exercise 13.1), `Condition::branch` (copies the current occurrence into a branch, exercise 13.5), `Condition::emit` (raises the event), `State::set_shelving`, `Level::state()` (the name of an active level, `None` for Normal and Off), `now_ticks`.
+
+**How to proceed:** follow the eight steps of §2.3 in order, and run `cargo test -p fastua --lib alarms::tests::levels_with_deadband` after steps 1 to 3 and 8 (a limit alarm going through its levels), then `acknowledge_flow` (step 6), `branches` (step 5), `shelving` (step 7) and `suppression_service_silence_latch` (step 6, silence and latch). Write the dialog case (step 4) last; `cargo test -p fastua --test alarms dialog_condition` checks it.
+
+Hint: compute the "rank" of a level (Normal 0, High / Low / Off 1, HighHigh / LowLow 2) with a small closure; the rule for a new occurrence is then one line.
+
 Validate: `cargo test -p fastua --lib alarms::tests` and `cargo test -p fastua --test alarms`
 
 ### Exercise 13.3
@@ -160,6 +166,25 @@ Validate: `cargo test -p fastua --lib alarms::tests::suppression_service_silence
 **The method dispatch** · ★★☆ · `alarms.rs`
 
 Write `call(alarms, bus, object, method, args, caller)` and `Condition::respond(selected, comment, user)`, following §1.7 and §2.8. An object that is a namespace-0 node but not a condition gives `BadMethodInvalid`; an unknown node `BadNodeIdUnknown`. A comment is a LocalizedText or Empty; an EventId a non-null ByteString; a duration a Double; ConditionRefresh ids are UInt32. Silence and Reset need no write rights.
+
+**The methods, by family.** `method.as_ns0()` gives the method's id; the constants are at the top of `alarms.rs`.
+
+| Family | Methods | Called on | Arguments | Then |
+|---|---|---|---|---|
+| Shelving | `TimedShelve`, `OneShotShelve`, `Unshelve`, their "2" variants and the `ALARM_…` variants | the condition, or its `…/ShelvingState` object (strip `SHELVING_STATE_SUFFIX` from a string NodeId) | Timed: a Double (ms); the "2" variants add a comment last | `Condition::shelve` with a `ShelveRequest` |
+| Refresh | `ConditionRefresh`, `ConditionRefresh2` | `ConditionType` itself (else `BadMethodInvalid`) | a UInt32 subscription id; Refresh2 adds a UInt32 monitored item id | `caller.refresh(sub, item)` checks ownership, then `Alarms::refresh` |
+| Dialog | `Respond`, `Respond2` | the dialog | an Int32 option; Respond2 adds a comment | `Condition::respond`, then `caller.write(&c.source, Int32(selected))` |
+| States | `Silence`, `Suppress`, `Unsuppress`, `RemoveFromService`, `PlaceInService`, `Reset`, and the "2" variants | the condition | the "2" variants take a comment | write rights, except Silence and Reset; then `Condition::set_state` |
+| Enable | `Enable`, `Disable` | the condition | none | write rights; `Condition::enable` |
+| Operator | `Acknowledge`, `Confirm`, `AddComment` | the condition | an EventId (non-null ByteString) and a comment | `acknowledge`, `confirm` or `add_comment` |
+
+Any other method: return `None` (not a condition method; the Call service looks elsewhere).
+
+**Argument errors**, the same for every family: too few is `BadArgumentsMissing`, too many `BadTooManyArguments`, both with no per-argument results. A wrong type is `BadInvalidArgument` with one result per expected argument: `BadTypeMismatch` for the wrong one, Good for the others. A condition that is not found: `BadMethodInvalid` if the object is a namespace-0 node, `BadNodeIdUnknown` otherwise.
+
+**How to proceed:** write `Condition::respond` first (four checks, then record the user and the comment), and the Respond branch of `call`; run `cargo test -p fastua --test alarms dialog_condition`. Then the states and Enable (`suppression_and_out_of_service`), shelving (`shelving_and_branches`), and the operator methods with ConditionRefresh (`limit_alarm_acknowledge_and_refresh`, which also checks the error codes above).
+
+Hint: write a closure `fail(code)` for the errors without per-argument results, and a small helper that reads a comment (LocalizedText or Empty); the comment is read the same way in four families.
 
 Validate: `cargo test -p fastua --test alarms`
 
