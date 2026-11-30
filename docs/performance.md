@@ -81,6 +81,24 @@ What this means for fastua:
 - **Busy-poll is on by default on Windows: 50 µs.** A client that sends its next request within 50 µs of a response finds the server spinning, which removes the server's wake-up from its round trip. The cost is at most 50 µs of CPU per wait, for at most cores − 1 connections at once (`--busy-poll-threads`); `--busy-poll 0` restores the plain blocking behaviour. Linux keeps busy-polling opt-in.
 - **Deployment tip.** On a dedicated machine, disabling the processor idle states (elevated prompt: `powercfg /setacvalueindex scheme_current sub_processor IDLEDISABLE 1` then `powercfg /setactive scheme_current`) halves the blocking round trip for every client, at the cost of power and heat. It is a machine setting, fastua does not change it.
 
+### Windows on ARM: the TCP/IP stack
+
+The Windows ARM64 runner stays at 18 to 25 µs per loopback round trip even when both sides spin, against 5 to 7 µs on Windows x86_64 and 9 µs on Linux aarch64. `win_wakeup` also runs transport probes (both sides spin on a non-blocking `recv`, so no wake-up is involved, and the `send` call is timed alone). One run (2026-11-30), p50:
+
+| Probe | Windows x86_64 | Windows aarch64 |
+|---|---|---|
+| Atomic flag bounced between two threads (cache line round trip) | 57 ns | 230 ns |
+| TCP 64 B round trip / one `send` call | 5.1 µs / 4.3 µs | 21 µs / 14 µs |
+| TCP 1 B, 1 KiB, 8 KiB round trip | 5.3, 5.4, 7.5 µs | 21, 21, 25 µs |
+| TCP 64 B with `SO_SNDBUF` 0 / with `SIO_LOOPBACK_FAST_PATH` | 5.9 / 5.2 µs | 22 / 21 µs |
+| UDP 64 B round trip / one `send` call | 4.6 µs / 2.6 µs | 18 µs / 9.6 µs |
+| AF_UNIX stream 64 B round trip / one `send` call | 2.7 µs / 1.0 µs | 5.2 µs / 1.7 µs |
+| TCP 64 B, firewall and Defender real-time protection off | 6.1 µs (no change) | 19 µs (no change) |
+
+- The time goes into **one `send` on a TCP or UDP socket: 13 to 14 µs on ARM64**, three times x86_64. AF_UNIX sockets, which take the same system call and Winsock path but not the IP stack, cost 1.7 µs. The cross-core handoff (230 ns) and the message size do not explain it, and neither do the packet filters: switching off the firewall and Defender changes nothing.
+- So the cost is in the Windows IP stack (`tcpip.sys`) on this ARM64 machine. Linux on the same kind of runner does a spinning round trip in 9 µs.
+- Nothing in fastua can remove it: the server already sends each response with a single `send`, and OPC UA has no transport over AF_UNIX that clients would use. On Windows ARM64, expect about 20 µs per round trip with busy polling and 35 to 60 µs without. For the lowest latency, use x86_64 Windows or Linux.
+
 ## Comparison with open62541
 
 CI runs the same load client ([`examples/compare.rs`](../crates/fastua/examples/compare.rs)) against fastua and against the open62541 server (same machine, same 100 variables, in None, Basic256Sha256 SignAndEncrypt and ECC_nistP256_AesGcm SignAndEncrypt) and publishes the report in the job summary. Method and commands: [`tests/compare/README.md`](../crates/fastua/tests/compare/README.md).

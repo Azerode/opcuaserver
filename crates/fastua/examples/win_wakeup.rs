@@ -363,11 +363,180 @@ mod imp {
         println!("cost  ioctlsocket(FIONREAD)              {:>6.1} ns", t.elapsed().as_nanos() as f64 / n as f64);
     }
 
+    /// Both sides spin on a non-blocking `recv`: no wake-up at all, so this
+    /// is the transport's own cost. Also times the `send` call alone.
+    fn spin_pingpong(label: &str, c: ws::SOCKET, s: ws::SOCKET, size: usize) {
+        for x in [c, s] {
+            let mut one = 1u32;
+            unsafe { ws::ioctlsocket(x, ws::FIONBIO, &mut one) };
+        }
+        fn xfer_recv(x: ws::SOCKET, b: &mut [u8]) -> bool {
+            let mut at = 0;
+            while at < b.len() {
+                let n = raw_recv(x, &mut b[at..]);
+                if n > 0 {
+                    at += n as usize;
+                } else if n == 0 || !would_block() {
+                    return false;
+                }
+            }
+            true
+        }
+        fn xfer_send(x: ws::SOCKET, b: &[u8]) {
+            let mut at = 0;
+            while at < b.len() {
+                let n = unsafe { ws::send(x, b[at..].as_ptr(), (b.len() - at) as i32, 0) };
+                if n > 0 {
+                    at += n as usize;
+                } else if !would_block() {
+                    panic!("send failed");
+                }
+            }
+        }
+        let n = 20_000usize;
+        let srv = std::thread::spawn(move || {
+            let mut b = vec![0u8; size];
+            for _ in 0..n + 1000 {
+                if !xfer_recv(s, &mut b) {
+                    break;
+                }
+                xfer_send(s, &b);
+            }
+        });
+        let mut b = vec![7u8; size];
+        let mut v = Vec::with_capacity(n);
+        let mut send_ns = 0u128;
+        for i in 0..n + 1000 {
+            let t = Instant::now();
+            xfer_send(c, &b);
+            let t1 = Instant::now();
+            assert!(xfer_recv(c, &mut b));
+            if i >= 1000 {
+                v.push(t.elapsed().as_nanos() as u64);
+                send_ns += (t1 - t).as_nanos();
+            }
+        }
+        srv.join().unwrap();
+        v.sort_unstable();
+        println!(
+            "probe {label:<46} p50 {:>6.1} us  p99 {:>6.1} us  send call {:>6.0} ns",
+            pct(&v, 0.5),
+            pct(&v, 0.99),
+            send_ns as f64 / n as f64
+        );
+    }
+
+    fn udp_pair() -> (ws::SOCKET, ws::SOCKET) {
+        let mk = || unsafe { ws::socket(ws::AF_INET as i32, ws::SOCK_DGRAM, ws::IPPROTO_UDP) };
+        let (a, b) = (mk(), mk());
+        let any = loopback_addr(0);
+        let len = std::mem::size_of_val(&any) as i32;
+        let port = |x: ws::SOCKET| {
+            let mut sa: ws::SOCKADDR_IN = unsafe { std::mem::zeroed() };
+            let mut l = len;
+            unsafe { ws::getsockname(x, (&mut sa as *mut ws::SOCKADDR_IN).cast(), &mut l) };
+            u16::from_be(sa.sin_port)
+        };
+        unsafe {
+            ws::bind(a, (&any as *const ws::SOCKADDR_IN).cast(), len);
+            ws::bind(b, (&any as *const ws::SOCKADDR_IN).cast(), len);
+            let pa = loopback_addr(port(a));
+            let pb = loopback_addr(port(b));
+            ws::connect(a, (&pb as *const ws::SOCKADDR_IN).cast(), len);
+            ws::connect(b, (&pa as *const ws::SOCKADDR_IN).cast(), len);
+        }
+        (a, b)
+    }
+
+    fn unix_pair() -> Option<(ws::SOCKET, ws::SOCKET)> {
+        let path = std::env::temp_dir().join(format!("fastua-wake-{}.sock", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let mut sa: ws::SOCKADDR_UN = unsafe { std::mem::zeroed() };
+        sa.sun_family = ws::AF_UNIX;
+        let p = path.to_str()?.as_bytes();
+        for (d, s) in sa.sun_path.iter_mut().zip(p) {
+            *d = *s as _;
+        }
+        let len = std::mem::size_of_val(&sa) as i32;
+        unsafe {
+            let l = ws::socket(ws::AF_UNIX as i32, ws::SOCK_STREAM, 0);
+            if l == ws::INVALID_SOCKET
+                || ws::bind(l, (&sa as *const ws::SOCKADDR_UN).cast(), len) != 0
+                || ws::listen(l, 1) != 0
+            {
+                println!("probe AF_UNIX unavailable: {}", ws::WSAGetLastError());
+                return None;
+            }
+            let c = ws::socket(ws::AF_UNIX as i32, ws::SOCK_STREAM, 0);
+            if ws::connect(c, (&sa as *const ws::SOCKADDR_UN).cast(), len) != 0 {
+                println!("probe AF_UNIX connect failed: {}", ws::WSAGetLastError());
+                return None;
+            }
+            let s = ws::accept(l, std::ptr::null_mut(), std::ptr::null_mut());
+            Some((c, s))
+        }
+    }
+
+    /// Two threads bouncing a flag through one cache line: the hardware
+    /// floor of any cross-core handoff.
+    fn atomic_pingpong() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static FLAG: AtomicU64 = AtomicU64::new(0);
+        let n = 200_000u64;
+        let h = std::thread::spawn(move || {
+            for i in 0..n {
+                while FLAG.load(Ordering::Acquire) != 2 * i + 1 {
+                    std::hint::spin_loop();
+                }
+                FLAG.store(2 * i + 2, Ordering::Release);
+            }
+        });
+        let t = Instant::now();
+        for i in 0..n {
+            FLAG.store(2 * i + 1, Ordering::Release);
+            while FLAG.load(Ordering::Acquire) != 2 * i + 2 {
+                std::hint::spin_loop();
+            }
+        }
+        let ns = t.elapsed().as_nanos() as f64 / n as f64;
+        h.join().unwrap();
+        println!("probe {:<46} {ns:>6.0} ns per round trip", "atomic flag between two threads");
+    }
+
+    fn probes() {
+        atomic_pingpong();
+        for size in [1usize, 64, 1024, 8192] {
+            let (c, s) = pair(false);
+            spin_pingpong(&format!("TCP {size} B"), sock(&c), sock(&s), size);
+        }
+        {
+            let (c, s) = pair(false);
+            let zero = 0i32;
+            for x in [sock(&c), sock(&s)] {
+                unsafe { ws::setsockopt(x, ws::SOL_SOCKET, ws::SO_SNDBUF, (&zero as *const i32).cast(), 4) };
+            }
+            spin_pingpong("TCP 64 B, SO_SNDBUF 0", sock(&c), sock(&s), 64);
+        }
+        {
+            let (c, s) = pair(true);
+            spin_pingpong("TCP 64 B, loopback fast path", sock(&c), sock(&s), 64);
+        }
+        let (a, b) = udp_pair();
+        spin_pingpong("UDP 64 B", a, b, 64);
+        if let Some((c, s)) = unix_pair() {
+            spin_pingpong("AF_UNIX stream 64 B", c, s, 64);
+        }
+    }
+
     pub fn main() {
         // Initialises Winsock (std does WSAStartup on first use).
         drop(TcpListener::bind("127.0.0.1:0").unwrap());
         println!("cores: {}", std::thread::available_parallelism().map(|n| n.get()).unwrap_or(0));
         costs();
+        probes();
+        if std::env::args().any(|a| a == "--probes") {
+            return;
+        }
         let d = Opts::default();
         let hi = Opts { priority: th::THREAD_PRIORITY_HIGHEST, ..d };
         let tc = Opts { priority: th::THREAD_PRIORITY_TIME_CRITICAL, ..d };
