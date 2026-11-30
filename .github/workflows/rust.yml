@@ -56,7 +56,10 @@ jobs:
       - name: Build release
         run: cargo build --release --locked
       - name: Benchmark
-        run: cargo run --release --locked --example bench
+        run: |
+          cargo run --release --locked --example bench 2>/dev/null | tee bench.txt
+          { echo "### Benchmark, Linux ${{ matrix.arch }} (${{ matrix.runner }})"; echo '```text'
+            grep -v '^\[' bench.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -125,7 +128,16 @@ jobs:
           if-no-files-found: error
 
   windows:
-    runs-on: windows-2022
+    name: windows-${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: windows-2022
+          - arch: aarch64
+            runner: windows-11-arm
+    runs-on: ${{ matrix.runner }}
     env:
       # RUSTFLAGS replaces .cargo/config.toml's: keep the static C runtime.
       RUSTFLAGS: -D warnings -C target-feature=+crt-static
@@ -136,12 +148,20 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@v2
         with:
-          key: windows
+          key: windows-${{ matrix.arch }}
       - run: cargo clippy --all-targets --locked
       - name: Test
         run: cargo test --locked --no-fail-fast
       - name: Build release
         run: cargo build --release --locked
+      - name: Benchmark
+        shell: pwsh
+        run: |
+          cargo run --release --locked --example bench 2>$null | Tee-Object -Variable out
+          if ($LASTEXITCODE -ne 0) { throw "bench failed ($LASTEXITCODE)" }
+          $lines = $out | Where-Object { $_ -notmatch '^\[' }
+          "### Benchmark, Windows ${{ matrix.arch }} (${{ matrix.runner }})`n``````text`n$($lines -join "`n")`n``````" |
+            Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
       - name: The binary does not need the Visual C++ runtime
         shell: pwsh
         run: |
@@ -189,7 +209,7 @@ jobs:
           if (Get-Service fastua -ErrorAction SilentlyContinue) { throw 'service still registered' }
       - uses: actions/upload-artifact@v4
         with:
-          name: fastua-windows-x86_64
+          name: fastua-windows-${{ matrix.arch }}
           path: target/release/fastua.exe
           if-no-files-found: error
 

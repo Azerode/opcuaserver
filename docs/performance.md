@@ -37,6 +37,25 @@ All numbers come from CI (GitHub runners) and can be reproduced with `cargo run 
 | Processed read, TimeAverage, 100 values per interval, per value | 8.2 ns | 6.5 ns |
 | One-value Read round trip, HTTPS against opc.tcp (dev VM) | 41 µs | — (34 µs over opc.tcp) |
 
+### Windows
+
+Since PR #28 the CI runs the same benchmark on Windows x86_64 (`windows-2022`) and Windows on ARM (`windows-11-arm`), next to the Linux jobs; each job writes its results in the run summary. One run (2026-11-30, the four jobs of the same commit, on different runner hardware):
+
+| Measure | Linux x86_64 | Windows x86_64 | Linux aarch64 | Windows aarch64 |
+|---|---|---|---|---|
+| Read of 1 value, service layer | 38 ns | 63 ns | 59 ns | 53 ns |
+| Read of 100 values, per value | 11 ns | 20 ns | 16 ns | 17 ns |
+| Loopback round trip p50 / p99, blocking | 7.6 / 45 µs | 40 / 69 µs | 25 / 29 µs | 61 / 76 µs |
+| Loopback round trip p50 / p99, server `--busy-poll` | 8.9 / 16 µs | 33 / 51 µs | 19 / 23 µs | 42 / 53 µs |
+| Loopback round trip p50 / p99, both busy-poll | 7.7 / 11 µs | 12 / 22 µs | 8.6 / 11 µs | 29 / 39 µs |
+| Server crypto per Read, Basic256Sha256 Sign | 308 ns | 369 ns | 282 ns | 1 120 ns |
+| Server crypto per Read, Basic256Sha256 SignAndEncrypt | 448 ns | 606 ns | 422 ns | 1 259 ns |
+| Wall clock read (precise / coarse) | 23 / 3.8 ns | 35 / 6.2 ns | 32 / 8.1 ns | 30 / 1.2 ns |
+
+- The service layer is the same code: the gaps there come from the runner hardware and the MSVC toolchain, not from Windows.
+- The network gap is Windows' loopback and wake-up path: a blocking round trip is 40 to 61 µs, and there is no `SO_BUSY_POLL`. With `--busy-poll` on both sides, x86_64 gets to 12 µs (Linux 7.7 µs).
+- Windows on ARM is 4x slower on message signing: the SHA-2 assembly (`sha2` crate, `asm` feature) does not build with MSVC, so HMAC-SHA256 uses the portable code there.
+
 ## Comparison with open62541
 
 CI runs the same load client ([`examples/compare.rs`](../crates/fastua/examples/compare.rs)) against fastua and against the open62541 server (same machine, same 100 variables, in None, Basic256Sha256 SignAndEncrypt and ECC_nistP256_AesGcm SignAndEncrypt) and publishes the report in the job summary. Method and commands: [`tests/compare/README.md`](../crates/fastua/tests/compare/README.md).
