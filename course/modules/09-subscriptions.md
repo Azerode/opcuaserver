@@ -228,7 +228,7 @@ Validate: `cargo test -p fastua --test subscriptions triggering_and_monitoring_m
 
 **Encoding a NotificationMessage** · ★★☆ · `subscription.rs`
 
-Write `Subscription::build_message(now_ticks, limit, w) -> (u32, bool)`, following §2.6. It writes one NotificationMessage at the end of `w` and returns the number of notifications written and whether some remain queued (`self.has_notifications()`).
+Write `Subscription::build_message(now_ticks, limit, w) -> (u32, bool)`, following §2.6. It writes one NotificationMessage at the end of `w` and returns the number of notifications written (data changes and events together) and whether some remain queued (`self.has_notifications()`). `limit` is an absolute position in `w` (the caller passes the start of the message plus the byte budget), so the size check is `w.len() >= limit`; `params.max_notifications` is never 0 (9.1 replaced 0 by the server's cap).
 
 **The NotificationMessage:** `sequenceNumber` UInt32 (`self.seq`), `publishTime` DateTime, `notificationData`: an array of ExtensionObjects, here at most two:
 
@@ -237,12 +237,12 @@ Write `Subscription::build_message(now_ticks, limit, w) -> (u32, bool)`, followi
 
 **Steps:**
 
-1. Write the sequence number and the time. Write the count of `notificationData` as 1 and remember its position: patch it at the end if the message has 0 or 2 parts.
-2. **Data changes**, if `self.dirty` is not empty: open the ExtensionObject (`begin_extension_object`), write a placeholder count, and walk the dirty slots in order. For each item still present (`self.items[slot]`), write its queued entries from the front (`it.queue.front()`; for an entry tagged `TAG_VAR`, its variable-length value is `it.queue.front_var()`) with `it.write_entry(w, &e, var)`, popping each one, until the item is empty, the total reaches `params.max_notifications` or `w.len()` reaches `limit`. An item emptied is no longer dirty (`it.dirty = false`). Remove the finished slots from the front of `self.dirty` in one `drain(..done)`: the others stay, in order, for the next message. Patch the count, write the empty DiagnosticInfo array (an Int32 0), close the ExtensionObject.
+1. Write the sequence number (`w.u32`) and the time (a DateTime is an Int64 of ticks: `w.i64(now_ticks)`). Write the array length of `notificationData` as `w.i32(1)` and remember its position (`w.len()` before writing): patch it at the end if the message has 0 or 2 parts.
+2. **Data changes**, if `self.dirty` is not empty: open the ExtensionObject (`begin_extension_object`), write a placeholder count, and walk the dirty slots in order. For each item still present (`self.items[slot]`), write its queued entries from the front (`it.queue.front()`; for an entry tagged `TAG_VAR`, its variable-length value is `it.queue.front_var()`) with `it.write_entry(w, &e, var)`, popping each one, until the item is empty, the total reaches `params.max_notifications` or `w.len()` reaches `limit`. An item emptied is no longer dirty (`it.dirty = false`). `done` is the number of slots at the front of `self.dirty` that are finished; the walk stops at the first item that still has entries when a limit is reached, and that item and the ones after it stay dirty. Remove the finished slots in one `drain(..done)`: the others stay, in order, for the next message. Patch the count, write the empty DiagnosticInfo array (an Int32 0), close the ExtensionObject.
 3. **Events**, if there are some, the limits are not reached and `self.events_ready()`: `write_events` with what is left of `max_notifications`.
 4. Patch the part count if needed, and return.
 
-Hint: an item removed while dirty (`None` in `self.items`) is skipped but still counts as done. Patch counts with `w.patch_u32`, as the size is only known at the end; never collect entries into a vector first (§2.8).
+Hint: `it.queue.front()` returns a reference; copy the entry out (`while let Some(&e) = it.queue.front()`) before calling `write_entry` and `pop_front`. An item removed while dirty (`None` in `self.items`) is skipped but still counts as done. Patch counts with `w.patch_u32`, as the size is only known at the end; never collect entries into a vector first (§2.8).
 
 Validate: `cargo test -p fastua --test subscriptions data_changes_keep_alive_ack_and_republish`, `queue_overflow_and_deadband` and `cargo test -p fastua --test events session_and_reload_events`
 

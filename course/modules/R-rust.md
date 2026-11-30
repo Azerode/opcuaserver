@@ -412,15 +412,15 @@ Validate: `cargo test -p fastua --test end_to_end session_diagnostics_arrays` an
 
 The other exercises give you a function to write and tests that check it. This one is the other way round: the function exists, and you write the test. The course test run found that the `Count` (2352) and `NumberOfTransitions` (2355) aggregates of module 12 returned 0 on a String variable; the fix is in the code, and `tests::count_and_transitions_on_strings` guards it. `cargo course start R.11` empties that test: write it back.
 
-1. Make samples with a closure `st(t, v)` that returns a `Sample { value: Variant::string(v), status: status::GOOD, source_ts: t * S, server_ts: t * S }` (`S` is one second in the units of the module, already defined in `tests`).
-2. Build the samples `"on"` at 1 s, `"on"` at 2 s, `"off"` at 3 s, `"on"` at 4 s, and a bounding value `"off"` at 0 s, before the interval.
+1. Make samples with a closure `st(t: i64, v: &str)` that returns a `Sample { value: Variant::string(v), status: status::GOOD, source_ts: t * S, server_ts: t * S }` (`S` is one second in the units of the module, already defined in `tests`).
+2. Build the samples `"on"` at 1 s, `"on"` at 2 s, `"off"` at 3 s, `"on"` at 4 s into a local array `values`, and a bounding value `before`, `"off"` at 0 s, before the interval. Give both a `let`: the window only borrows them, so they cannot be temporaries built inside the `Window` expression.
 3. Make the window: `Window { before: Some(&before), values: &values, after: None }`.
-4. Compute each aggregate on the interval [0, 10 s): `compute(agg, builtin::STRING, true, &Config::default(), 0, 10 * S, false, 0, &w)`. Read the signature of `compute` and the other tests of the module to see what each argument means; a closure `run(agg)` avoids repeating them.
-5. Check with `assert_eq!` that `Count` is `Variant::Int32(4)` and `NumberOfTransitions` `Variant::Int32(3)`: the value before the interval counts as the starting point, so off → on, on → off, off → on.
+4. Compute each aggregate on the interval [0, 10 s): `compute(agg, builtin::STRING, true, &Config::default(), 0, 10 * S, false, 0, &w)`. Read the signature of `compute` and the other tests of the module to see what each argument means; a closure `run(agg)` avoids repeating them. (The module already has a helper function named `run`, with other arguments; your local closure hides it inside this test, which is allowed.)
+5. Check with `assert_eq!` that `Count` is `Variant::Int32(4)` and `NumberOfTransitions` `Variant::Int32(3)`: the value before the interval counts as the starting point, so off → on (1 s), on → on (2 s, no change), on → off (3 s), off → on (4 s).
 
 Concepts used: `#[test]` functions in a `#[cfg(test)] mod tests` that sees the private items of its file through `use super::*`; `assert_eq!(left, right)`, which needs both sides to implement `PartialEq` and `Debug`; building test data with a closure; borrowing local arrays into a struct (`Window` holds references, so the arrays must outlive it).
 
-`cargo course check R.11` only proves that your test compiles and passes. A test is useful when it **fails** on wrong code, so check that too: in `compute`, change the `2352` arm to count `c.good_values()` (the numeric values only, the old bug) and run the test again; it must fail. Then undo the change.
+`cargo course check R.11` only proves that your test compiles and passes. A test is useful when it **fails** on wrong code, so check that too: in `compute`, replace the first line of the `2352` arm by `let n = c.good_values().count();` (it counts only the values convertible to a number: the old bug) and run the test again; it must fail with `left: Int32(0), right: Int32(4)`. Then undo the change.
 
 Validate: `cargo test -p fastua --lib aggregates::tests::count_and_transitions_on_strings`
 
