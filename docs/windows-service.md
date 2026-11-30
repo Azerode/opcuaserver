@@ -99,7 +99,7 @@ The Windows support lives behind `#[cfg(windows)]`; the Linux build compiles exa
 | Non-blocking receive ([`net.rs`](../crates/fastua/src/net.rs)) | `recv(MSG_DONTWAIT)` | `ioctlsocket(FIONREAD)`, then `recv` (a zero-timeout `WSAPoll` is 3 times dearer and sees the data later, see [Performance, Windows wake-up](performance.md#windows-wake-up)) |
 | Waiting for data or a timer | `ppoll`, nanoseconds | `WSAPoll`, milliseconds rounded up |
 | Timer precision for subscriptions | `PR_SET_TIMERSLACK` 1 ns | `timeBeginPeriod(1)` once, when the first connection drives subscription timers |
-| `--busy-poll` | off by default; user-space spin + `SO_BUSY_POLL` | **50 µs by default** (`--busy-poll 0` turns it off); user-space spin only (no `SO_BUSY_POLL`); the adaptive limit stays at the static ceiling (no `/proc/loadavg`) |
+| `--busy-poll` | off by default; user-space spin + `SO_BUSY_POLL` | **50 µs by default** (`--busy-poll 0` turns it off); user-space spin only (no `SO_BUSY_POLL`); the adaptive limit follows the idle share of the cores (`GetSystemTimes`) instead of `/proc/loadavg` |
 | Wall clock ([`types.rs`](../crates/fastua/src/types.rs)) | `CLOCK_REALTIME(_COARSE)` + epoch shift | `GetSystemTimePreciseAsFileTime` / `GetSystemTimeAsFileTime`: already 100 ns ticks since 1601, the OPC UA DateTime |
 | Monotonic clock ([`subscription.rs`](../crates/fastua/src/subscription.rs)) | `CLOCK_MONOTONIC` | `QueryPerformanceCounter` (×100 at the usual 10 MHz, no division) |
 | Coarse millisecond clock ([`server.rs`](../crates/fastua/src/server.rs)) | `CLOCK_MONOTONIC_COARSE` | `GetTickCount64` |
