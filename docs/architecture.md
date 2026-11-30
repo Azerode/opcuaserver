@@ -131,7 +131,7 @@ sequenceDiagram
 - Request threads keep the snapshot they loaded until the end of the request. They take no lock and never wait for a reload.
 - A variable that keeps its NodeId and type **keeps the same ValueCell**: its value, history and alarm state survive the reload, and no in-flight write is lost.
 - A namespace's index stays stable for the life of the process, even if its file disappears and comes back.
-- Linux uses inotify; other systems poll modification times.
+- Linux uses inotify; other systems (Windows included) poll sizes and modification times every 250 ms.
 
 ## Sessions and subscriptions
 
@@ -148,7 +148,9 @@ The whole server lives in the [`crates/fastua`](../crates/fastua) crate.
 | [`main.rs`](../crates/fastua/src/main.rs) | Command line, startup | — |
 | [`server.rs`](../crates/fastua/src/server.rs) | Shared state, endpoints, sessions, limits, service threads | Part 4 §5.7 |
 | [`channel.rs`](../crates/fastua/src/channel.rs) | UA TCP (HEL/ACK/ERR), chunks, SecureChannel | Part 6 §6.7, §7.1 |
-| [`net.rs`](../crates/fastua/src/net.rs) | Non-blocking receive, `SO_BUSY_POLL` | — |
+| [`net.rs`](../crates/fastua/src/net.rs) | Non-blocking receive, `SO_BUSY_POLL` (Winsock version for Windows) | — |
+| [`logging.rs`](../crates/fastua/src/logging.rs) | Log sink: stderr or `--log-file`, rotation | — |
+| [`winservice.rs`](../crates/fastua/src/winservice.rs) | Windows service (binary only, [Windows](windows-service.md)) | — |
 | [`codec.rs`](../crates/fastua/src/codec.rs), [`types.rs`](../crates/fastua/src/types.rs) | UA Binary encoding, built-in types, NodeId | Part 6 §5.2 |
 | [`crypto.rs`](../crates/fastua/src/crypto.rs) | RSA policies | Part 6 §6, Part 7 |
 | [`ecc.rs`](../crates/fastua/src/ecc.rs) | ECC policies | Part 6 §6.8, Part 7 |

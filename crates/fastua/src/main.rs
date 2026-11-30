@@ -7,8 +7,13 @@ use fastua::users::{hash_password, Access, Users};
 use std::net::TcpListener;
 use std::path::PathBuf;
 
+#[cfg(windows)]
+mod winservice;
+
 const USAGE: &str = "usage: fastua [options]
        fastua hash-password            read a password on stdin, print its hash for the users file
+       fastua service install|uninstall|start|stop|status [--service-name NAME] [options]
+                                       Windows service management (see docs/windows-service.md)
 
   --config DIR            directory of namespace files, watched for changes (default: config/machines)
   --listen ADDR:PORT      address to bind (default: 0.0.0.0:4840)
@@ -41,9 +46,14 @@ const USAGE: &str = "usage: fastua [options]
   --history-dir DIR       keep the history of historized variables in DIR across restarts
                           (written every second by a background thread)
   --event-history N       keep the last N events for HistoryRead on the Server object (default: 0, off)
-  --session-diagnostics   count requests per session for SessionDiagnosticsArray (EnabledFlag true)";
+  --session-diagnostics   count requests per session for SessionDiagnosticsArray (EnabledFlag true)
+  --log-file FILE         append log lines to FILE instead of stderr, rotated to FILE.1 at 10 MB
+                          (the Windows service defaults to logs\\fastua.log beside fastua.exe)";
 
 fn fail(msg: String) -> ! {
+    if fastua::logging::is_file() {
+        fastua::log!("{msg}");
+    }
     eprintln!("{msg}");
     std::process::exit(2)
 }
@@ -97,6 +107,27 @@ fn parse_access(v: &str, allow_off: bool) -> Option<Access> {
 }
 
 fn main() {
+    let mut args = std::env::args().skip(1).peekable();
+    match args.peek().map(String::as_str) {
+        Some("hash-password") => {
+            let mut line = String::new();
+            std::io::stdin().read_line(&mut line).expect("cannot read stdin");
+            println!("{}", hash_password(line.trim_end_matches(['\r', '\n'])));
+        }
+        Some("service") => {
+            args.next();
+            #[cfg(windows)]
+            winservice::command(args.collect());
+            #[cfg(not(windows))]
+            fail("'fastua service' manages a Windows service; on Linux use systemd or Docker".into());
+        }
+        _ => run(args.collect(), false),
+    }
+}
+
+/// Parses the server options and runs the server (never returns), or only
+/// checks the options when `check_only` (used by `service install`).
+fn run(args: Vec<String>, check_only: bool) {
     let mut config_dir = PathBuf::from("config/machines");
     let mut pki_dir = PathBuf::from("pki");
     let mut listen = "0.0.0.0:4840".to_string();
@@ -118,13 +149,9 @@ fn main() {
     let mut https_endpoint: Option<String> = None;
     let mut https_clients = fastua::https::ClientAuth::Optional;
 
-    let mut args = std::env::args().skip(1).peekable();
-    if args.peek().map(String::as_str) == Some("hash-password") {
-        let mut line = String::new();
-        std::io::stdin().read_line(&mut line).expect("cannot read stdin");
-        println!("{}", hash_password(line.trim_end_matches(['\r', '\n'])));
-        return;
-    }
+    let mut log_file: Option<PathBuf> = None;
+
+    let mut args = args.into_iter();
     while let Some(a) = args.next() {
         let mut value =
             |name: &str| args.next().unwrap_or_else(|| fail(format!("missing value for {name}\n\n{USAGE}")));
@@ -182,6 +209,7 @@ fn main() {
                 event_history = v.parse().unwrap_or_else(|_| fail(format!("invalid --event-history '{v}'\n\n{USAGE}")));
             }
             "--session-diagnostics" => session_diagnostics = true,
+            "--log-file" => log_file = Some(PathBuf::from(value("--log-file"))),
             "-h" | "--help" => {
                 println!("{USAGE}");
                 return;
@@ -189,10 +217,17 @@ fn main() {
             other => fail(format!("unknown argument '{other}'\n\n{USAGE}")),
         }
     }
+    if check_only {
+        return;
+    }
+    if let Some(f) = &log_file {
+        fastua::logging::to_file(f).unwrap_or_else(|e| fail(format!("cannot open log file {}: {e}", f.display())));
+    }
 
     let hostname = std::fs::read_to_string("/proc/sys/kernel/hostname")
         .map(|s| s.trim().to_string())
         .or_else(|_| std::env::var("HOSTNAME"))
+        .or_else(|_| std::env::var("COMPUTERNAME"))
         .unwrap_or_else(|_| "localhost".into());
     let port = listen.rsplit(':').next().unwrap_or("4840");
     let endpoint = endpoint.unwrap_or_else(|| format!("opc.tcp://{hostname}:{port}"));

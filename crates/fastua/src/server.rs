@@ -279,8 +279,15 @@ pub fn random_bytes(buf: &mut [u8]) {
             return;
         }
     }
-    use std::io::Read;
-    std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(buf)).expect("no OS random source available");
+    #[cfg(windows)]
+    {
+        aws_lc_rs::rand::fill(buf).expect("no OS random source available");
+    }
+    #[cfg(not(windows))]
+    {
+        use std::io::Read;
+        std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(buf)).expect("no OS random source available");
+    }
 }
 
 fn write_application_description(w: &mut Writer, info: &ServerInfo, discovery_url: &str) {
@@ -705,18 +712,31 @@ impl Server {
 
 /// Runnable threads system-wide: 4th field of /proc/loadavg ("1/123").
 fn runnable_threads(file: &std::fs::File, buf: &mut [u8; 128]) -> Option<usize> {
-    use std::os::unix::fs::FileExt;
-    let n = file.read_at(buf, 0).ok()?;
+    #[cfg(unix)]
+    let n = std::os::unix::fs::FileExt::read_at(file, buf, 0).ok()?;
+    // Never reached on Windows (no /proc: the static ceiling is kept).
+    #[cfg(windows)]
+    let n = std::os::windows::fs::FileExt::seek_read(file, buf, 0).ok()?;
     let text = std::str::from_utf8(&buf[..n]).ok()?;
     text.split(' ').nth(3)?.split('/').next()?.parse().ok()
 }
 
 /// CLOCK_MONOTONIC_COARSE in milliseconds: read from the vDSO without touching
 /// the TSC, ~6x cheaper than `Instant::now()`.
+#[cfg(unix)]
 #[inline]
 fn coarse_ms() -> u64 {
     let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
     // SAFETY: valid pointer; CLOCK_MONOTONIC_COARSE exists on every Linux.
     unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC_COARSE, &mut t) };
     t.tv_sec as u64 * 1000 + t.tv_nsec as u64 / 1_000_000
+}
+
+/// Windows: milliseconds since boot at system tick resolution, no hardware
+/// counter read.
+#[cfg(windows)]
+#[inline]
+fn coarse_ms() -> u64 {
+    // SAFETY: no arguments.
+    unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount64() }
 }

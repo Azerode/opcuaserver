@@ -412,6 +412,7 @@ impl DataValue {
 }
 
 /// UTC "now" as OPC UA DateTime (100 ns ticks since 1601-01-01).
+#[cfg(unix)]
 #[inline]
 #[allow(clippy::unnecessary_cast)] // time_t / c_long are not i64 on every target
 pub fn now_ticks() -> i64 {
@@ -426,6 +427,7 @@ pub fn now_ticks() -> i64 {
 /// kernel tick (1-4 ms resolution), read without the hardware counter. Used
 /// where the resolution is enough (ResponseHeader timestamps): ~4x cheaper on
 /// aarch64, ~6x on x86_64.
+#[cfg(unix)]
 #[inline]
 #[allow(clippy::unnecessary_cast)] // time_t / c_long are not i64 on every target
 pub fn coarse_now_ticks() -> i64 {
@@ -434,6 +436,28 @@ pub fn coarse_now_ticks() -> i64 {
     // SAFETY: valid pointer; CLOCK_REALTIME_COARSE exists on every Linux.
     unsafe { libc::clock_gettime(libc::CLOCK_REALTIME_COARSE, &mut t) };
     (t.tv_sec as i64 + EPOCH_DIFF_SECS) * 10_000_000 + t.tv_nsec as i64 / 100
+}
+
+/// Windows FILETIME already counts 100 ns ticks since 1601-01-01, the OPC UA
+/// DateTime epoch: no conversion.
+#[cfg(windows)]
+#[inline]
+pub fn now_ticks() -> i64 {
+    let mut t = windows_sys::Win32::Foundation::FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
+    // SAFETY: valid pointer.
+    unsafe { windows_sys::Win32::System::SystemInformation::GetSystemTimePreciseAsFileTime(&mut t) };
+    ((t.dwHighDateTime as i64) << 32) | t.dwLowDateTime as i64
+}
+
+/// Windows counterpart of the coarse clock: the time of the last system
+/// tick (`GetSystemTimeAsFileTime`, no hardware counter read).
+#[cfg(windows)]
+#[inline]
+pub fn coarse_now_ticks() -> i64 {
+    let mut t = windows_sys::Win32::Foundation::FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
+    // SAFETY: valid pointer.
+    unsafe { windows_sys::Win32::System::SystemInformation::GetSystemTimeAsFileTime(&mut t) };
+    ((t.dwHighDateTime as i64) << 32) | t.dwLowDateTime as i64
 }
 
 /// Well-known namespace 0 node ids (subset used by the server).
