@@ -1,0 +1,136 @@
+# Module 6 — Attribute and View services
+
+Read and Write are the services a client calls most; Browse and TranslateBrowsePaths are how it finds what to read. This module builds them on top of the address space (module 3), the value cells (module 4) and the dispatcher (module 5), with the cases that make them correct: per-operation status codes, timestamps to return, index ranges, access rights, continuation points.
+
+| | |
+|---|---|
+| **Specification** | [Part 4 §5.9](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.9) (View: Browse, BrowseNext, TranslateBrowsePathsToNodeIds, RegisterNodes), [§5.11](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.11) (Attribute: Read, Write), Part 4 §7 (NumericRange, TimestampsToReturn) |
+| **Code** | [`services.rs`](../../crates/fastua/src/services.rs) |
+| **Documentation** | [Services](../../docs/services.md) |
+| **Exercises** | 6.1 to 6.6 · [solutions](../solutions/06-attribute-and-view.md) |
+| **Prerequisite** | Modules 3, 4 and 5 |
+
+## Learning goals
+
+- answer each operation of a request with its own status, and know which errors fail the whole request instead;
+- encode the attributes of every NodeClass;
+- apply and splice NumericRanges on arrays, strings and byte strings;
+- page a large Browse result with continuation points that survive a configuration reload;
+- resolve a relative path by browse names.
+
+## 1. What the specification says
+
+### 1.1 Read
+
+A Read request ([Part 4 §5.11.2](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.11.2)) has a `maxAge` (≥ 0), a `TimestampsToReturn` (Source 0, Server 1, Both 2, Neither 3) and a list of `ReadValueId`: NodeId, AttributeId, IndexRange, DataEncoding. The response has one DataValue per item, **in order**. An unknown node, an attribute the node does not have, an unreadable variable are per-item statuses (`BadNodeIdUnknown`, `BadAttributeIdInvalid`, `BadNotReadable`), never a failure of the whole request. The whole request fails only on its own parameters: `BadMaxAgeInvalid`, `BadTimestampsToReturnInvalid`, `BadNothingToDo` (empty list), `BadTooManyOperations`.
+
+Attributes other than Value have no source timestamp; their DataValue may carry the server timestamp.
+
+### 1.2 Write
+
+A Write ([§5.11.4](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.11.4)) carries `WriteValue`s: NodeId, AttributeId, IndexRange, DataValue. Each gets a StatusCode: `BadNotWritable` (the attribute or variable cannot be written), `BadUserAccessDenied` (this user may not), `BadTypeMismatch` (wrong type), `BadWriteNotSupported` (for example a server timestamp the server will not take from the client).
+
+### 1.3 NumericRange
+
+An IndexRange is a NumericRange string ([Part 4 §7](https://reference.opcfoundation.org/Core/Part4/v105/docs/7)): `i` (one element) or `i:j` with `i < j` (elements i to j inclusive), one per dimension separated by commas. It applies to arrays, and also to String and ByteString (their characters or bytes). On Read, a range past the end is clipped; a range that starts past the end is `BadIndexRangeNoData`. A malformed range is `BadIndexRangeInvalid`. On Write, the new value must have exactly the number of elements of the range.
+
+### 1.4 Browse
+
+A Browse ([§5.9.2](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.9.2)) lists, for each `BrowseDescription` (node, direction Forward 0 / Inverse 1 / Both 2, reference type and whether to include its subtypes, NodeClass mask, result mask), the references of the node that match. The result mask selects which fields of each `ReferenceDescription` are filled: ReferenceType (0x01), IsForward (0x02), NodeClass (0x04), BrowseName (0x08), DisplayName (0x10), TypeDefinition (0x20). When there are more references than `requestedMaxReferencesPerNode`, the server returns a **continuation point**; `BrowseNext` continues from it, or releases it.
+
+`TranslateBrowsePathsToNodeIds` ([§5.9.4](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.9.4)) follows a relative path, element by element: from each current node, the references of the given type (null = any hierarchical) and direction whose target has the given BrowseName.
+
+## 2. How fastua does it
+
+### 2.1 Read, item by item
+
+[`read`](../../crates/fastua/src/services.rs#L1154) checks the session, decodes `maxAge` and `TimestampsToReturn` into a `Timestamps { source, server }`, bounds the item count with `length(16)` (the minimal size of a ReadValueId) and `check_count`, writes the response header and the count, and then, for each item:
+
+1. decodes it with the fast path `numeric_value_id(true)` (module 1) or field by field;
+2. finds the node (`space.get`), writes `BadNodeIdUnknown` if absent;
+3. with an IndexRange, goes to the cold path `read_range`; with a DataEncoding, writes `BadDataEncodingUnsupported` (Value) or `BadDataEncodingInvalid`;
+4. otherwise `write_attribute`: the Value of a variable comes from its `ValueSource` (`Cell` → `ValueCell::encode`, module 4; `Static`, `CurrentTime`, `ServerStatus`, `Diagnostics` → encoded on the fly); every other attribute comes from `attribute_value(node, attribute, can_write)`.
+
+The response is written while the request is decoded: no list of results is built.
+
+### 2.2 Write
+
+[`write`](../../crates/fastua/src/services.rs#L1209) evaluates each `WriteValue` in a closure returning `Result<(), u32>`, so that `?` and `return Err(code)` give the per-item status. Only the Value attribute of a configured variable can be written (its source is a `Cell`); the type of the value must be exactly the cell's (no arrays, no null strings); the client may give a source timestamp (default: now) and a status, but not a server timestamp. When someone subscribes to events, each write also raises an `AuditWriteUpdateEventType` with the old and new values (module 10); otherwise auditing costs one relaxed load per request.
+
+### 2.3 Index ranges
+
+Configured variables are scalars, so ranges apply to String and ByteString values and to the arrays of namespace 0 (NamespaceArray…). `parse_range` returns `Ok((lo, hi))` for one dimension, `Err(true)` for a syntax error and `Err(false)` for a multi-dimensional range (valid syntax, but no value has more than one dimension: `BadIndexRangeNoData`). `apply_range` slices, `splice_range` replaces. Strings are ranged **by character**, not by byte. All of this is `#[cold]`: a Read without a range never reaches it.
+
+### 2.4 Browse and continuation points
+
+`browse` resolves each description, then [`browse_one`](../../crates/fastua/src/services.rs#L1388) encodes up to `max` matching references (`browse_refs`, which uses `BrowseSpec::matches` and `write_reference`). If more remain, it stores a `ContinuationPoint` in the session: 16 random bytes of id, the **snapshot** (`Arc<AddressSpace>`), the node, the filter and the index in the node's reference list where browsing resumes. Keeping the snapshot makes a continuation point stable across a reload: the client finishes browsing the version it started with. The number of continuation points per session is bounded (`max_browse_continuation_points`, `BadNoContinuationPoints` beyond).
+
+### 2.5 TranslateBrowsePaths
+
+[`translate`](../../crates/fastua/src/services.rs#L1527) keeps two vectors of node positions, `current` and `next`, swapped at each element of the path: a breadth-first walk where duplicates are removed at each step. A null reference type means `References` with subtypes. The targets are returned with `RemainingPathIndex = u32::MAX` (the whole path was resolved locally).
+
+## 3. Exercises
+
+### Exercise 6.1
+
+**Attributes of every NodeClass** · ★★☆ · `services.rs`
+
+Write `attribute_value(node, attribute, can_write) -> Option<Variant>` for every attribute except Value. Return `None` when the node's class does not have the attribute (the caller writes `BadAttributeIdInvalid`). Points to get right:
+
+- NodeId, NodeClass (as Int32), BrowseName, DisplayName for every node; Description only if the node has one; WriteMask and UserWriteMask are 0 (attributes are not writable);
+- IsAbstract for the four type classes, Symmetric and InverseName for reference types, EventNotifier for objects, Executable and UserExecutable for methods, DataTypeDefinition for data types that have one;
+- for variables: DataType, ValueRank, ArrayDimensions (only when ValueRank ≥ 1: one 0 per dimension), AccessLevel, **UserAccessLevel** (the access level without `ACCESS_WRITE` and `ACCESS_HISTORY_WRITE` when the session may not write), AccessLevelEx (UInt32), MinimumSamplingInterval (0.0), Historizing (from `ACCESS_HISTORY_READ`). DataType and ValueRank also exist on variable types.
+
+Validate: `cargo test -p fastua --test end_to_end session_read_write_browse` and `cargo test -p fastua --test subscriptions methods_cancel_index_ranges_and_capabilities`
+
+### Exercise 6.2
+
+**Read** · ★★☆ · `services.rs`
+
+Write `read`, `write_attribute` and `write_cell`, following §2.1. `write_cell` uses `ValueCell::encode` for inline kinds and builds the DataValue from `ValueCell::read` otherwise (status only when not Good, timestamps as requested). `write_attribute` writes `BadNotReadable` for a variable without `ACCESS_READ`.
+
+Validate: `cargo test -p fastua --test end_to_end session_read_write_browse`, `pipelined_requests_and_busy_poll` and `large_response_is_chunked`
+
+### Exercise 6.3
+
+**Write** · ★★☆ · `services.rs`
+
+Write `write`. The order of the per-item checks matters (the tests check the codes): node exists (`BadNodeIdUnknown`); attribute id in range (`BadAttributeIdInvalid`); node is a variable (Value on a non-variable: `BadAttributeIdInvalid`, another attribute: `BadNotWritable`); attribute is Value (`BadNotWritable`); variable writable (`BadNotWritable`); session may write (`BadUserAccessDenied`); value has a cell (`BadNotWritable`); no server timestamp given (`BadWriteNotSupported`); with an IndexRange, `write_range`; otherwise a scalar of the cell's exact type, not a null String or ByteString (`BadTypeMismatch`). Then audit the write when events are active (read the old value first).
+
+Validate: `cargo test -p fastua --test end_to_end session_read_write_browse` and `cargo test -p fastua --test events write_audit_events`
+
+### Exercise 6.4
+
+**Index ranges** · ★★☆ · `services.rs`
+
+Write `parse_range`, `apply_range` and `splice_range`, following §1.3 and §2.3. Digits only (no sign, no spaces), `i < j` strictly for `i:j`. `apply_range` clips the end and works on characters for strings; `splice_range` requires `hi` within the current value and exactly `hi − lo + 1` new elements (`BadIndexRangeInvalid` otherwise), and `BadTypeMismatch` when the new value's type differs from the current one's.
+
+Validate: `cargo test -p fastua --test subscriptions methods_cancel_index_ranges_and_capabilities` and `index_ranges_on_write_and_monitored_items`
+
+### Exercise 6.5
+
+**Browse and BrowseNext** · ★★★ · `services.rs`
+
+Write `BrowseSpec::matches`, `write_reference`, `browse_refs`, `browse_one` and `browse_next`.
+
+- `matches`: direction, reference type (with or without subtypes, `ref_type_matches`), NodeClass mask (0 = all).
+- `write_reference`: every field of a ReferenceDescription, filled according to the result mask, null or empty when not asked for; the TypeDefinition only for Objects and Variables.
+- `browse_refs(space, node, spec, from, max, scratch)`: encode the matching references from index `from`, at most `max`; return their count and the index of the next matching reference if one remains.
+- `browse_one`: write `Good`, the continuation point (or null) and the references; store a continuation point when needed, or write `BadNoContinuationPoints` if the session has too many.
+- `browse_next(release, ids)`: find and **remove** each continuation point; unknown: `BadContinuationPointInvalid`; with `release`, answer Good with nothing; otherwise continue browsing from it (which may store a new one).
+
+Validate: `cargo test -p fastua --test end_to_end session_read_write_browse`
+
+### Exercise 6.6
+
+**TranslateBrowsePaths** · ★★☆ · `services.rs`
+
+Write `translate`, following §2.5. Per path: unknown start node `BadNodeIdUnknown`, empty path `BadNothingToDo`, an element with an empty name `BadBrowseNameInvalid`, an unknown reference type `BadReferenceTypeIdInvalid`, no target `BadNoMatch`.
+
+Validate: `cargo test -p fastua --test end_to_end translate_browse_paths`
+
+## Going further
+
+- Why does `browse` load the snapshot with `load_full()` (an `Arc`) while `read` uses `cached` (a reference)?
+- `read` writes results while decoding. What happens to the half-written response if the 1 000th item fails to decode? (Module 5, `dispatch`.)
+- RegisterNodes returns the same NodeIds. Why is that a valid implementation for this server, and what would a server with string NodeIds gain from returning numeric aliases?
