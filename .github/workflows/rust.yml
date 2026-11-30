@@ -162,6 +162,19 @@ jobs:
           $lines = $out | Where-Object { $_ -notmatch '^\[' }
           "### Benchmark, Windows ${{ matrix.arch }} (${{ matrix.runner }})`n``````text`n$($lines -join "`n")`n``````" |
             Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+      - name: Loopback wake-up experiments
+        shell: pwsh
+        run: |
+          cargo run --release --locked --example win_wakeup | Tee-Object -Variable a
+          if ($LASTEXITCODE -ne 0) { throw "win_wakeup failed ($LASTEXITCODE)" }
+          # Same, with processor idle states disabled (admin power setting).
+          powercfg /setacvalueindex scheme_current sub_processor IDLEDISABLE 1
+          powercfg /setactive scheme_current
+          cargo run --release --locked --example win_wakeup | Tee-Object -Variable b
+          powercfg /setacvalueindex scheme_current sub_processor IDLEDISABLE 0
+          powercfg /setactive scheme_current
+          "### Wake-up experiments, Windows ${{ matrix.arch }}`n``````text`n$($a -join "`n")`n`n-- idle states disabled --`n$($b -join "`n")`n``````" |
+            Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
       - name: The binary does not need the Visual C++ runtime
         shell: pwsh
         run: |
