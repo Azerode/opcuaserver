@@ -139,7 +139,7 @@ jobs:
           key: windows
       - run: cargo clippy --all-targets --locked
       - name: Test
-        run: cargo test --locked
+        run: cargo test --locked --no-fail-fast
       - name: Build release
         run: cargo build --release --locked
       - name: The binary does not need the Visual C++ runtime

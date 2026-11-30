@@ -308,10 +308,11 @@ fn ecc_user_name_login() {
     let trusted = dir.join("pki/trusted/certs");
     std::fs::create_dir_all(&trusted).unwrap();
     let url = format!("opc.tcp://{addr}");
-    for suite in Suite::every() {
+    for (i, suite) in Suite::every().enumerate() {
         let (cert, key) =
             fastua::pki::generate_self_signed_ecc(suite.curve, "urn:fastua:test-client", "localhost").unwrap();
-        std::fs::write(trusted.join(format!("client-{suite:?}.der")), &cert).unwrap();
+        // Not the Debug form of the suite: ':' is not allowed in Windows file names.
+        std::fs::write(trusted.join(format!("client-{i}.der")), &cert).unwrap();
         let name = match suite.curve {
             Curve::NistP256 => "nistP256",
             Curve::NistP384 => "nistP384",
