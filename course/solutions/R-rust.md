@@ -31,6 +31,13 @@ pub fn as_ns0(&self) -> Option<u32> {
 }
 ```
 
+**Approach, step by step:**
+
+1. Write `namespace` first: one arm with four alternatives joined by `|`, each binding `ns`, returning `*ns`.
+2. Write `as_ns0`: one arm with the literal `0` in the namespace position, one `_` arm returning `None`.
+3. Write `is_null`: one arm per kind with the literal namespace 0, then test the identifier; a last `_` arm returns `false`.
+4. Run the two tests: `parse_node_ids` checks the parser that uses these methods, `session_read_write_browse` runs a whole session, which uses `as_ns0` on every request.
+
 How it works:
 
 - **One arm for four variants.** `A(ns, _) | B(ns, _) | …` is a single pattern: it matches any of the alternatives, and is allowed because every alternative binds `ns` with the same type. `_` ignores a field. Since there are no other variants, the `match` is exhaustive without a `_ =>` arm, and if someone adds a fifth kind of NodeId, the compiler will point at this function.
@@ -38,6 +45,11 @@ How it works:
 - **Literals in patterns.** `NodeId::Numeric(0, 0)` matches only that exact value; `NodeId::String(0, s)` matches a string in namespace 0 and binds the string, which the arm then tests. Arms are tried in order, so the final `_ => false` catches every other namespace and every non-empty identifier.
 - **Comparing arrays.** `g` is a `&[u8; 16]`; `g == &[0u8; 16]` compares two references to arrays, which compares the arrays element by element.
 - **Why these exist.** `as_ns0` is on the hot path of every service: method ids, type ids and reference types are numeric nodes of namespace 0, and `if let Some(id) = node.as_ns0()` is a single comparison. `#[inline(always)]` above it asks the compiler to paste the body at each call. `is_null` follows Part 3's definition of a null NodeId for each identifier type.
+
+**Common mistakes:**
+
+- `NodeId::Numeric(_, 0) => true` in `is_null`: makes `ns=2;i=0` null.
+- `_ => 0` in `namespace`: compiles, silently wrong for any future variant.
 
 ## Solution R.2
 
@@ -54,12 +66,22 @@ pub fn with_namespace(self, ns: u16) -> NodeId {
 }
 ```
 
+**Approach, step by step:**
+
+1. `match self` (not `&self`): you now own the pieces.
+2. In each arm, ignore the old namespace with `_`, bind the identifier as `v`.
+3. Build the same variant with `ns` and `v`.
+
 How it works:
 
-- **Moving out of `self`.** Because the method owns `self`, `match self` takes it apart by value: in the `String` arm, `v` is the `Box<str>` itself, moved out of the old NodeId and into the new one. No byte of the string is copied, and no memory is allocated or freed; only the 8-byte pointer and length move.
+- **Moving out of `self`.** Because the method owns `self`, `match self` takes it apart by value: in the `String` arm, `v` is the `Box<str>` itself, moved out of the old NodeId and into the new one. No byte of the string is copied, and no memory is allocated or freed; only the pointer and the length (16 bytes) move.
 - **With `&self`** the arm would only get a `&Box<str>`, and building a new NodeId would need `v.clone()`: a new allocation and a copy of the string, for every node of every configuration file loaded.
 - **The caller decides.** The loader writes `it.node_id.clone().with_namespace(ns)` where it must keep the original, and the clone is then visible in the code. That is the general Rust style: an API that consumes its argument lets the caller choose between giving it away and paying for a copy.
 - **The test.** `namespaces_are_stable_and_values_survive` builds an address space from two configuration files, then rebuilds it with one file removed and one added, and checks that each file's nodes are found in the namespace assigned to it, and that a file that stays keeps its namespace and its values.
+
+**Common mistakes:**
+
+- `NodeId::String(_, v) => NodeId::String(ns, v.clone())`: compiles, allocates for nothing.
 
 ## Solution R.3
 
@@ -96,6 +118,12 @@ pub fn uri(self) -> &'static str {
 }
 ```
 
+**Approach, step by step:**
+
+1. `Mode::from_u32`: a `match` on the number, three arms and `_ => None`.
+2. `Policy::from_uri`: a `match` on the string with the four constants; for anything else, ask `Suite::from_uri` and wrap its result.
+3. `Policy::uri`: the reverse `match`, with `Policy::Ecc(s) => s.uri()`.
+
 How it works:
 
 - **Constants as patterns.** `URI_NONE` and the others are `const` items of type `&str`; a `match` on a string compares it with each of them in turn. A `let` variable could not be used this way: a name in a pattern that is not a constant would *bind* the value instead of comparing with it.
@@ -103,6 +131,11 @@ How it works:
 - **`map(Policy::Ecc)`.** A tuple-like enum variant is also a function: `Policy::Ecc` has type `fn(Suite) -> Policy`. `Option<Suite>::map(Policy::Ecc)` gives `Some(Policy::Ecc(suite))` or `None`, the same as `.map(|s| Policy::Ecc(s))`.
 - **`self` by value.** `Policy` is `Copy` (two words at most), so `uri(self)` costs nothing and the caller keeps its value. The result is `&'static str` because every URI is a constant compiled into the program: there is nothing to own or free.
 - **Why `Option`.** Both conversions read values sent by a client (the SecurityPolicyUri of an OpenSecureChannel, the MessageSecurityMode of a request). An unknown value is not a bug of the server but an input to refuse, and `None` forces the caller to answer it with a proper status code.
+
+**Common mistakes:**
+
+- Mapping 0 to `Mode::None`.
+- Comparing URIs case-insensitively: OPC UA URIs are compared exactly.
 
 ## Solution R.4
 
@@ -128,12 +161,22 @@ pub fn encode(&self, w: &mut crate::codec::Writer) {
 }
 ```
 
+**Approach, step by step:**
+
+1. Write `Ok(Config { … })` with the five fields in wire order, each value being a read followed by `?`.
+2. Write `encode` as five writes in the same order.
+3. Run the test: the server decodes the filter and writes it back, so a mismatch between the two functions shows up.
+
 How it works:
 
 - **Field order is evaluation order.** The fields of a struct expression are evaluated in the order they are written, so the five reads happen in wire order. Writing the fields in another order would read the wrong bytes into them: the compiler cannot catch that, the round trip of the test can.
 - **`?` inside an expression.** Each `r.bool()?` either gives a `bool` or returns `Err(DecodeError)` from `decode` at once, leaving the struct unbuilt. There is no partially filled `Config` to clean up.
 - **`&mut Reader`.** Decoding advances the reader's position, so it needs exclusive access; the caller keeps the reader and continues with the next field of the message after this call.
 - **The test.** `aggregate_filter_on_monitored_items` creates monitored items with an AggregateFilter. The server decodes the filter's configuration here and writes it back with `encode` in the filter result of the response (`sub_services.rs`); the test client encodes its own with the same function.
+
+**Common mistakes:**
+
+- Reading into local variables in a different order from the struct, then building the struct: correct only if the reads are in wire order.
 
 ## Solution R.5
 
@@ -154,6 +197,12 @@ fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 }
 ```
 
+**Approach, step by step:**
+
+1. Compute `ns` with `self.namespace()` and write the prefix if it is not 0, with `?`.
+2. `match self` and write the identifier part; the `match` is the last expression, so its value is returned.
+3. Run `parse_node_ids`: it formats parsed ids and compares with the input text.
+
 How it works:
 
 - **The trait's contract.** `Display::fmt` receives a `Formatter`, a destination for text, and returns `fmt::Result`, which is `Result<(), fmt::Error>`. Every `write!` returns one; the `?` after the prefix stops at the first failure, and the `match` returns the result of the last `write!` as the function's result (no `;`, so it is the value of the block).
@@ -161,6 +210,10 @@ How it works:
 - **Inline arguments.** `"ns={ns};"` prints the variable `ns`; this works for plain variable names. A call such as `format_guid(g)` must be passed as an argument to `{}`.
 - **Opaque identifiers.** They print as `b=` and the length, not as base64: the output is for logs, and the opaque NodeIds a client could send are arbitrary bytes that would only make log lines long. (The JSON encoding, which must round-trip, writes them in base64 with its own function.)
 - **The test.** `parse_node_ids` parses `ns=1;g=…` and checks that `to_string()` gives back the same text, which needs the prefix, the separator and the GUID formatting to be right.
+
+**Common mistakes:**
+
+- `write!(f, "ns={};", ns);` with a `;` and no `?`: the error is ignored, and clippy warns about an unused `Result`.
 
 ## Solution R.6
 
@@ -177,6 +230,13 @@ pub fn array<T>(&mut self, min_size: usize, mut f: impl FnMut(&mut Self) -> DRes
 }
 ```
 
+**Approach, step by step:**
+
+1. Read the count: `self.length(min_size)?` gives `Option<usize>`; `unwrap_or(0)` turns a null array into 0 elements.
+2. Allocate once with `Vec::with_capacity(n)`.
+3. Loop `n` times, call `f(self)?`, push the result.
+4. Return `Ok(v)`.
+
 How it works:
 
 - **Generic over the element.** `T` is whatever `f` decodes: a `u32` for a list of ids (`r.array(4, |r| r.u32())`), a tuple for the elements of a TranslateBrowsePaths path. The compiler makes one copy of `array` per closure, with the closure's body inlined into the loop, so a generic helper costs the same as writing the loop at each call site.
@@ -184,6 +244,10 @@ How it works:
 - **Passing `self` to the closure.** Inside the method, `self` is a `&mut Reader`. Passing it to `f(self)` lends it to the closure for the duration of that call only ("reborrowing"); when the call returns, the method can use `self` again for the next element.
 - **One allocation, bounded.** `length(min_size)` has already refused a count that cannot fit in the remaining bytes (module 1), so `with_capacity(n)` cannot be turned into a huge allocation by a hostile count, and the vector never grows inside the loop. A null array (`None`) and an empty one both give an empty vector, which is what every caller wants.
 - **Error propagation.** The `?` after `f(self)` stops at the first element that fails to decode; the partly filled vector is dropped (freed) automatically.
+
+**Common mistakes:**
+
+- Declaring `f` without `mut`: calling an `FnMut` needs mutable access, so the compiler refuses.
 
 ## Solution R.7
 
@@ -199,12 +263,23 @@ pub fn property<'a>(&self, space: &'a AddressSpace, name: &str) -> Option<&'a No
 }
 ```
 
+**Approach, step by step:**
+
+1. Start from `self.refs.iter()`.
+2. `filter` on `r.forward && r.type_id == ids::HAS_PROPERTY`.
+3. `map` each reference to `space.node(r.target)`.
+4. `find` the node whose BrowseName is `(0, name)`.
+
 How it works:
 
 - **Lazy chain.** `iter()` yields `&Ref`; `filter` keeps the forward HasProperty references; `map` turns each into the target `&Node`; `find` pulls items until one matches and returns it in `Some`, or `None` at the end. Nothing is collected: no vector, no allocation, and the iteration stops at the first match.
 - **`&*` on a `Box<str>`.** `n.browse_name.name` is a `Box<str>`. `*` gives the `str` inside and `&` borrows it, giving a `&str` that can be compared with `name`. (`n.browse_name.name.as_ref() == name` would do the same.)
 - **The lifetime.** Without annotations, the compiler would assume the result borrows from `self` (the rule for methods). The signature says instead that it borrows from `space`: the nodes live in the address space, `self` is only where the search starts. The caller can therefore keep the property after it stops using the node it started from, as long as the address space is alive.
 - **Where it is used.** `Node::eu_range` calls `self.property(space, "EURange")?` to find the engineering range of a variable; the `?` works on `Option` and returns `None` when there is no such property. The percent deadband of a monitored item converts a percentage into an absolute change with that range, which is what `percent_deadband_uses_eu_range` checks.
+
+**Common mistakes:**
+
+- Comparing only the name, not the namespace: a property `2:EURange` from a user file would be taken for the standard one.
 
 ## Solution R.8
 
@@ -218,12 +293,22 @@ fn lock(&self) -> std::sync::MutexGuard<'_, Store> {
 }
 ```
 
+**Approach, step by step:**
+
+1. Lock, with `unwrap_or_else(|e| e.into_inner())` to survive poisoning; keep the guard in a `mut` variable.
+2. Call `self.drain(&mut st)`: `&mut st` gives `&mut Store` through the guard.
+3. Return the guard.
+
 How it works:
 
 - **The guard.** `Mutex::lock` returns a `LockResult<MutexGuard<Store>>`. The guard dereferences to the `Store` and unlocks the mutex in its `Drop`, when the caller is done with it. The function returns the guard itself, so the lock is held exactly as long as the caller keeps it, and cannot be forgotten.
 - **Poisoning.** `lock()` returns `Err(PoisonError)` if another thread panicked while it held the lock. `PoisonError::into_inner()` gives the guard anyway. `unwrap_or_else(|e| e.into_inner())` therefore never panics: a panic in one request (a bug) does not turn into a panic in every later request that reads this variable's history.
 - **`'_` in the return type.** The guard borrows the mutex, which lives in `self`; `'_` tells the compiler to tie the guard's lifetime to `&self`, so the `History` cannot be dropped while the guard is alive.
 - **Draining under the lock.** Values written since the last read are still in the staging area. Moving them into the store before handing the guard out means every reader sees all the values written before it took the lock, while writers, in the common case, do not wait for readers.
+
+**Common mistakes:**
+
+- `self.store.lock().unwrap()`: works in the tests, panics forever after the first panic in production.
 
 ## Solution R.9
 
@@ -259,6 +344,12 @@ pub fn get(&self, id: &NodeId) -> Option<Arc<Condition>> {
     self.lock().get(id).cloned()
 }
 ```
+
+**Approach, step by step:**
+
+1. `upsert`: lock once; look the id up; if the kind and source match, update and return it with `false`; otherwise build, insert and return with `true`.
+2. `retain`: collect `keep` into a `HashSet` of references, then `retain` on the map.
+3. `get`: lock, `get`, `cloned`.
 
 How it works:
 
@@ -315,6 +406,12 @@ fn count_request(ctx: &Ctx, header: &RequestHeader, type_id: &NodeId, result: SR
 }
 ```
 
+**Approach, step by step:**
+
+1. Write `next_channel_id` as a `loop` around `fetch_add(1, Relaxed)` that returns the first non-zero value.
+2. Copy it for subscriptions.
+3. For `count_request`, find the session with `let … else`, take the counters array, increment the totals, then the per-service pair if the type has a slot.
+
 How it works:
 
 - **`fetch_add` returns the old value.** The counter starts at 1, so the first caller gets 1 and leaves 2. The read and the write are one indivisible operation: two threads that call it together get two different values, without a lock and without waiting.
@@ -327,6 +424,10 @@ How it works:
 - **Comparing a `Result`.** `result == Err(status::BAD_USER_ACCESS_DENIED)` works because `Result<(), StatusCode>` implements `PartialEq`: it compares the variant and the code in one expression.
 - **`#[cold]` and `#[inline(never)]`.** These attributes tell the compiler that the function is rarely called (it runs only with `--session-diagnostics`), so it stays out of the hot path of `dispatch` and does not make it larger.
 - **The tests.** `session_diagnostics_arrays` enables the counters, makes requests, and reads the SessionDiagnostics array (totals, per-service counts, an unauthorized request); `data_changes_keep_alive_ack_and_republish` creates subscriptions, whose ids must be unique and non-zero, and channel ids are needed by every test.
+
+**Common mistakes:**
+
+- Forgetting the error counters (`2 * i + 1`, `TOTAL_REQUESTS + 1`): `session_diagnostics_arrays` checks them.
 
 ## Solution R.11
 
@@ -350,6 +451,13 @@ fn count_and_transitions_on_strings() {
 }
 ```
 
+**Approach, step by step:**
+
+1. Write the `st` closure and the five samples with `let`.
+2. Build the `Window` and a `run` closure around `compute`.
+3. Write the two `assert_eq!`.
+4. Break the code, watch the test fail, undo.
+
 How it works:
 
 - **`#[test]` and `#[cfg(test)]`.** The test lives in `mod tests` of `aggregates.rs`, compiled only by `cargo test`. `use super::*` brings in the items of the file, private ones included: `Sample`, `Window`, `compute`, `Config`. That is the advantage of a unit test over an integration test, which can only use the public API.
@@ -358,3 +466,7 @@ How it works:
 - **The arguments of `compute`.** The aggregate id, the variable's data type (`builtin::STRING`), `stepped` (`true`: a string cannot be interpolated between two samples anyway), the configuration, the interval `[0, 10 s)` as `start` and `end`, `partial` (`false`: the interval is complete) and the timestamp to put on the result (`0`, not checked here).
 - **What is checked.** `Count` counts the four good values, whatever their type; `NumberOfTransitions` starts from the value before the interval (`"off"`) and counts the changes: off → on, on → off, off → on, so 3. Comparing whole `Variant`s with `assert_eq!` checks the type too: an `Int32(3)` is not a `UInt32(3)`.
 - **A test must be able to fail.** With the old code, which counted `good_values()` (the values convertible to a number), both aggregates returned 0 on strings and this test fails with `left: Int32(0), right: Int32(4)`. Breaking the code on purpose and watching the test fail is the only way to know it tests something; a test that passes on wrong code is worse than none, because it gives confidence it has not earned.
+
+**Common mistakes:**
+
+- Writing a test that would also pass on the old code (for example with Double values): it would not protect against the bug it is meant to guard.

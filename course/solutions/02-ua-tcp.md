@@ -41,6 +41,13 @@ w.u32(limits.max_chunk_count);
 self.stream.write_all(&self.tx)?;
 ```
 
+**Approach, step by step:**
+
+1. Read ProtocolVersion, ReceiveBufferSize, SendBufferSize, MaxMessageSize, MaxChunkCount and the EndpointUrl; apply the two refusals.
+2. Store the sizes, each bounded by the server's own buffer size.
+3. Compute `max_response` step by step: server maximum, then `min` with each client limit that is not 0, then subtract 4 096 without going below 1 024.
+4. Write the 28-byte ACK into `self.tx` and send it with one `write_all`.
+
 How it works:
 
 - The names are from the **client's** point of view in the `HEL` and from the **server's** in the `ACK`: the client's ReceiveBufferSize bounds what the server sends (`send_buffer`), and its SendBufferSize bounds what the server receives (`recv_buffer`). The `ACK` therefore lists `recv_buffer` first: it is the server's receive size.
@@ -48,6 +55,10 @@ How it works:
 - The ACK is a fixed 28-byte message: 8 bytes of header + 5 × 4 bytes. Writing the size as a constant is safe here; for the variable-size `ERR`, [`Connection::send_error`](../../crates/fastua/src/channel.rs#L480) writes 0 and patches the length afterwards.
 - `max_response` is not a protocol field: it is what the subscription engine uses to stop adding notifications to a message before it becomes too large for this client (module 9). Computing it once here keeps that check to a comparison on the publishing path. The `chunk_body` estimate is the worst case (signature + one AES block of padding), so the bound is safe for every mode.
 - `serve` read the `HEL` with `read_chunk(MIN_BUFFER.max(self.recv_buffer))`: before negotiation, the server accepts a `HEL` up to its own buffer size.
+
+**Common mistakes:**
+
+- Computing `chunk_body` with the receive buffer instead of the send buffer.
 
 ## Solution 2.2
 
@@ -90,6 +101,13 @@ fn read_chunk(&mut self, limit: u32) -> Result<([u8; 3], u8), Fatal> {
 }
 ```
 
+**Approach, step by step:**
+
+1. `fill`: reset or compact, then one receive into the free space, then advance `in_end`; return `UnexpectedEof` on 0.
+2. `read_chunk`: loop on `fill` until 8 bytes are buffered, copy them to `hdr`, decode the size and check it.
+3. Copy what is already buffered of the body into `rx`, then read the rest straight from the socket into `rx`.
+4. Return the 3-byte message type and the chunk type byte.
+
 How it works:
 
 - `inbuf` is a window `[in_start, in_end)` over a fixed buffer. Resetting it when empty is free and is the common case (one request per `recv`); compaction (`copy_within`) only happens when unread bytes sit at the very end, so a burst of pipelined requests is moved at most once per buffer.
@@ -97,6 +115,10 @@ How it works:
 - `have < body`: the chunk is bigger than what has arrived. The rest is read directly into `rx` with `read_exact` instead of looping through `inbuf`, which saves a copy of the whole chunk.
 - `fill` chooses how to wait. With no session driven by this connection, `recv_plain` (blocking read, or busy poll when a permit is free); with sessions, `recv_with_timers`, which also wakes up for the next sampling or publishing deadline (module 9).
 - `pipelined_requests_and_busy_poll` sends up to 700 requests in one TCP write: they all land in `inbuf` and are served one `read_chunk` after another.
+
+**Common mistakes:**
+
+- Reading the rest of a large body through `inbuf`: an extra copy for nothing.
 
 ## Solution 2.3
 
@@ -121,6 +143,11 @@ fn next_sequence(&mut self) -> u32 {
 }
 ```
 
+**Approach, step by step:**
+
+1. `check_sequence`: if there is a previous number, accept `last.wrapping_add(1)`, or with `legacy_seq` a value below 1 024 when `last > u32::MAX - 1024`; otherwise return the error. Then store `seq`.
+2. `next_sequence`: remember the current value, compute the next one (1 after the legacy limit, else `wrapping_add(1)`), return the remembered value.
+
 How it works:
 
 - `wrapping_add(1)` covers the ECC rule (2³² − 1 is followed by 0) without a branch.
@@ -128,6 +155,10 @@ How it works:
 - `last_client_seq` is reset when a channel is issued (`open_channel_inner`), and `legacy_seq` is set from the policy there: the same connection object could in principle carry an ECC channel after an RSA attempt.
 - The server's own numbering starts at 1 (or 0 for ECC, set when the channel is issued) and, for legacy, wraps to 1 before the forbidden zone, so it never has to send a value the client would refuse.
 - Every chunk gets its own number: `send_response` calls `next_sequence` once per chunk.
+
+**Common mistakes:**
+
+- Returning the *new* value from `next_sequence`: the first message would carry 2 instead of 1.
 
 ## Solution 2.4
 
@@ -155,6 +186,11 @@ fn accept(&mut self, use_prev: bool, end: usize) -> Result<(u32, usize, usize), 
 }
 ```
 
+**Approach, step by step:**
+
+1. `sending`: if `prev_token_id` is set, return it with `prev_keys`; otherwise the current token and keys.
+2. `accept`: retire the previous token if the chunk used the current one; check `end >= 16`; read the two `u32` at 8 and 12; `check_sequence`; return the tuple.
+
 How it works:
 
 - After a `Renew`, three states follow one another: the client may still send with the old token (both accepted, server answers with the old one); the client sends its first message with the new token (`use_prev == false` while `prev_token_id` is set): the old token is dropped, and from now on `sending` returns the new one; afterwards only the new token is valid.
@@ -162,6 +198,10 @@ How it works:
 - `accept` is the last step of `unprotect`, after the signature or AEAD tag has been checked: retiring the old token and advancing the sequence number only happen for authentic chunks.
 - The `rx` offsets: `rx` starts after the 8-byte message header, so `rx[0..4]` is the channel id, `rx[4..8]` the token, `rx[8..12]` the sequence number, `rx[12..16]` the request id, and the body starts at 16.
 - The test `ecc_channels_end_to_end` renews the token on every ECC policy (IKM chaining for AEAD, module 8), `renew_channel_keeps_session` on the None policy, and checks that the session and the reads survive.
+
+**Common mistakes:**
+
+- Reading the sequence header before checking `end`: a short chunk then panics on the slice.
 
 ## Solution 2.5
 
@@ -213,6 +253,13 @@ self.out = out;
 r?;
 ```
 
+**Approach, step by step:**
+
+1. Write `write_msg_header` (24 bytes, little-endian fields).
+2. Write `too_big` from the two client limits, ignoring those that are 0.
+3. In `send_response`, compute `max_body`, the chunk count (`div_ceil`, at least 1), and replace the body with a fault if `too_big`.
+4. One chunk: finish it in place. Several: for each slice of `max_body` bytes, write header and body into `self.out` and finish it. Then one `write_all`.
+
 How it works:
 
 - In SignAndEncrypt, everything after the first 16 bytes (header + channel id + token) is encrypted, in whole AES blocks. The encrypted part holds the 8-byte sequence header, the body, at least one padding byte and the signature, hence `encrypted − 8 − signature − 1`.
@@ -220,6 +267,10 @@ How it works:
 - The recursion after a `BadResponseTooLarge` stops at one level: a ServiceFault is a few dozen bytes, which always fits in one chunk.
 - `self.out` is taken and given back (`mem::take`) because `finish_chunk` borrows `self`; the buffer, and its capacity, are reused for the next large response.
 - `large_response_is_chunked` reads 3 000 ServerStatus structures (a response of several hundred KB) and checks that all come back; `secure_channels_end_to_end` does the same on every RSA policy and mode, which exercises the three `max_body` formulas with signature and encryption.
+
+**Common mistakes:**
+
+- Giving all chunks the same sequence number: each chunk takes the next one.
 
 ## Solution 2.6
 
@@ -240,12 +291,22 @@ pub(crate) fn strip_padding(data: &[u8], extra: bool) -> Option<usize> {
 }
 ```
 
+**Approach, step by step:**
+
+1. Read the size from the end: the last byte, plus with `extra` the byte before it as the low byte and the last one as the high byte.
+2. Compute where the region starts; return `None` if it does not fit.
+3. OR together `byte ^ low_byte` for every padding byte; return the start only if the result is 0.
+
 How it works:
 
 - The last byte (or the one before the extra byte) gives the size; the whole region, size byte included, must repeat its low byte. `fold` with `|` accumulates every difference: the loop always runs to the end, whatever the content.
 - Example from the test: `[9, 9, 2, 2, 2]` has size 2, region of 3 bytes `2, 2, 2`, and the message is the first 2 bytes. `[9, 3, 2, 2]` claims size 2 but its region `3, 2, 2` is inconsistent: refused.
 - The extra byte exists because an RSA 4 096-bit block holds more than 255 bytes of padding. Who decides whether it is present? The size of the key used to **encrypt**: in `unprotect_asymmetric` it is the server's own key (`pki.key.size_bytes() > 256`); symmetric chunks never have it (`false`).
 - A wrong padding is reported as `BadSecurityChecksFailed` like every other cryptographic failure ([`checks_failed`](../../crates/fastua/src/channel.rs#L173)): telling the client *which* check failed would help a padding-oracle attack.
+
+**Common mistakes:**
+
+- Comparing with the whole 16-bit size instead of its low byte.
 
 ## Solution 2.7
 
@@ -291,6 +352,13 @@ match chunk {
 }
 ```
 
+**Approach, step by step:**
+
+1. `unprotect` gives the request id and the body bounds.
+2. Single-chunk message: take `rx`, handle the body, put `rx` back.
+3. Intermediate or final chunk of a multi-chunk message: check the request id, the chunk count and the total size, append; on `F`, handle `assembly`, clear it and shrink it if it grew too large.
+4. `A`: clear the message in progress. Anything else: error.
+
 How it works:
 
 - The first arm is the fast path: a single `F` chunk is handled straight from `rx`, with no copy into `assembly`.
@@ -298,3 +366,7 @@ How it works:
 - Both limits are checked **before** appending, so a client cannot grow `assembly` past `max_message_size` (16 MiB by default) even by one chunk.
 - After a large request, `assembly` keeps its capacity for the next one unless it grew beyond four buffers: a single huge request does not pin megabytes for the rest of the connection.
 - The tests of [`tests/chunked_requests.rs`](../../crates/fastua/tests/chunked_requests.rs) send a GetEndpoints cut in three chunks in the middle of fields, an aborted message followed by a good one, interleaved chunks (connection closed with `BadTcpMessageTypeInvalid`) and one chunk too many (`BadRequestTooLarge`).
+
+**Common mistakes:**
+
+- Shrinking `assembly` after every message: the next large message would allocate again.

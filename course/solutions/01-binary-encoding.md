@@ -26,6 +26,13 @@ match kind {
 }
 ```
 
+**Approach, step by step:**
+
+1. Trim the input.
+2. If it starts with `ns=`, split the rest at the first `;`, parse the left part as `u16`; otherwise the namespace is 0 and the rest is the whole text.
+3. Split the rest at the first `=` into kind and value.
+4. `match` on the kind; each arm converts the value and maps a failure to a message that includes the original text.
+
 How it works:
 
 - `split_once(';')` splits on the **first** `;` only, and `split_once('=')` on the first `=`: a string identifier such as `s=a=b;c` keeps everything after `s=`. A hand-written loop over the characters would easily cut it.
@@ -34,6 +41,11 @@ How it works:
 - An empty string identifier is refused: `s=` is the null NodeId's string form in some stacks and would silently alias it.
 
 Where it is used: [`config.rs`](../../crates/fastua/src/config.rs) parses each `NodeId` of a namespace file with it; the `ns=` part is then ignored, because the server assigns namespace indexes itself (module 3).
+
+**Common mistakes:**
+
+- `text.split(';')` then indexing: breaks string identifiers that contain `;`.
+- Losing the original text in the error message, which then says "bad GUID" without saying which line.
 
 ## Solution 1.2
 
@@ -67,6 +79,12 @@ pub fn str(&mut self) -> DResult<Option<&'a str>> {
 }
 ```
 
+**Approach, step by step:**
+
+1. `length`: read an `i32`; negative means null (`Ok(None)`); otherwise convert to `usize` and, if `min_elem_size > 0`, compare `n.saturating_mul(min_elem_size)` with `remaining()`.
+2. `bytes`: `length(1)` (each byte is one byte), then `take(n)` for the slice.
+3. `str`: `bytes()`, then `std::str::from_utf8`, mapping its error to `DecodeError`.
+
 How it works:
 
 - Any negative length is null, not only −1: the specification says so, and it avoids a special case.
@@ -77,6 +95,10 @@ How it works:
 - `std::str::from_utf8` validates without copying. `string_owned` exists for the few places that must keep a string beyond the request (session names, configuration).
 
 The test `hostile_lengths_rejected` covers the three attacks: a string claiming 1 GiB, an array claiming 2³¹−1 elements, and invalid UTF-8.
+
+**Common mistakes:**
+
+- Using `length(0)` in `bytes`: the count would not be checked against the remaining bytes before `take`, which still fails safely, but the principle is to refuse early.
 
 ## Solution 1.3
 
@@ -97,12 +119,21 @@ fn node_id_flags(&mut self, id: &NodeId, flags: u8) {
 }
 ```
 
+**Approach, step by step:**
+
+1. Encoder: `match id` with guards in order of size: two-byte (`Numeric(0, v) if v <= 255`), four-byte (`ns <= 255 && v <= 65535`), then the full numeric form, then String, Guid, Opaque. Write the encoding byte OR `flags`, then the fields.
+2. Decoder: `match enc` on 0x00 to 0x05, reading the fields in the same order; anything else is `Err(DecodeError)`.
+
 How it works:
 
 - The match arms are ordered from the most to the least specific: Rust tries them in order, so `Numeric(0, 85)` takes the two-byte form, `Numeric(5, 1000)` the four-byte form, and `Numeric(300, 1)` (namespace above 255) or `Numeric(1, 70000)` (id above 65 535) the full numeric form. The test checks the four sizes 2, 4, 7, 7.
 - `flags` lets [`Writer::expanded_node_id`](../../crates/fastua/src/codec.rs#L590) reuse the same code: an ExpandedNodeId is a NodeId whose first byte also carries 0x80 / 0x40.
 - On the decoding side, `node_id_body` is the generic `match enc { 0x00 => …, 0x05 => …, _ => Err }`. Its caller masks the flags (`enc & 0x3F`). It is only reached through the cold path [`Reader::node_id_slow`](../../crates/fastua/src/codec.rs#L208) or from `expanded_node_id`: the hot path [`Reader::node_id`](../../crates/fastua/src/codec.rs#L181) decodes the numeric and Guid forms with slice patterns before that.
 - The Guid form is in the hot path because session authentication tokens are Guids: every request of every session carries one in its RequestHeader.
+
+**Common mistakes:**
+
+- Writing the namespace of the four-byte form as `u16`: it is one byte in that form.
 
 ## Solution 1.4
 
@@ -139,6 +170,13 @@ fn variant_depth(&mut self, depth: u32) -> DResult<Variant> {
 }
 ```
 
+**Approach, step by step:**
+
+1. `scalar(ty, depth)`: one `match ty` with an arm per built-in type calling the matching Reader method; 0 gives `Empty`; 24 calls `variant_depth(depth + 1)`; 23, 25 and above give `Err`.
+2. `variant_depth`: check `depth`, read the byte, split the three parts; if not an array, refuse the dimensions bit and return `scalar`.
+3. For an array: `length(1)`, a `Vec::with_capacity`, one `scalar` per element; then, with the dimensions bit, read the dimension array, check each is ≥ 0 and their product equals the count.
+4. `Writer::variant`: a scalar is the type byte and `scalar`; an array is the flagged byte, the count, the elements, the dimensions.
+
 How it works:
 
 - `length(1)` for the elements, `length(4)` for the dimensions: these are the minimal encoded sizes (a Boolean is one byte, a dimension is an Int32). With them, the `with_capacity` calls are bounded by the message size.
@@ -162,9 +200,88 @@ Variant::Array(a) => {
 _ => { self.u8(v.type_id()); self.scalar(v); }
 ```
 
+**Common mistakes:**
+
+- Writing elements of an array of Variant as bare scalars: each needs its own encoding byte.
+- Accepting a scalar with the dimensions bit: the specification forbids it.
+
 ## Solution 1.5
 
 **DataValue** · [`Reader::data_value`](../../crates/fastua/src/codec.rs#L391), [`Writer::data_value`](../../crates/fastua/src/codec.rs#L731)
+
+```rust
+pub fn data_value(&mut self) -> DResult<DataValue> {
+    let mask = self.u8()?;
+    let mut dv = DataValue::default();
+    if mask & 0x01 != 0 {
+        dv.value = Some(self.variant()?);
+    }
+    if mask & 0x02 != 0 {
+        dv.status = Some(self.u32()?);
+    }
+    if mask & 0x04 != 0 {
+        dv.source_timestamp = Some(self.i64()?);
+    }
+    if mask & 0x10 != 0 {
+        dv.source_picoseconds = Some(self.u16()?);
+    }
+    if mask & 0x08 != 0 {
+        dv.server_timestamp = Some(self.i64()?);
+    }
+    if mask & 0x20 != 0 {
+        dv.server_picoseconds = Some(self.u16()?);
+    }
+    Ok(dv)
+}
+
+pub fn data_value(&mut self, dv: &DataValue) {
+    let mut mask = 0u8;
+    if dv.value.is_some() {
+        mask |= 0x01;
+    }
+    if dv.status.is_some_and(|s| s != 0) {
+        mask |= 0x02;
+    }
+    if dv.source_timestamp.is_some() {
+        mask |= 0x04;
+    }
+    if dv.server_timestamp.is_some() {
+        mask |= 0x08;
+    }
+    if dv.source_picoseconds.is_some() {
+        mask |= 0x10;
+    }
+    if dv.server_picoseconds.is_some() {
+        mask |= 0x20;
+    }
+    self.u8(mask);
+    if let Some(v) = &dv.value {
+        self.variant(v);
+    }
+    if mask & 0x02 != 0 {
+        self.u32(dv.status.unwrap());
+    }
+    if let Some(t) = dv.source_timestamp {
+        self.i64(t);
+    }
+    if let Some(p) = dv.source_picoseconds {
+        self.u16(p);
+    }
+    if let Some(t) = dv.server_timestamp {
+        self.i64(t);
+    }
+    if let Some(p) = dv.server_picoseconds {
+        self.u16(p);
+    }
+}
+```
+
+**Approach, step by step:**
+
+1. Decoder: read the mask, then for each field in wire order, read it if its bit is set.
+2. Encoder: compute the mask from the `Some` fields (status only if non-zero), write it, then the fields in the same wire order.
+
+How it works:
 
 Both functions follow the mask table. The two points that the test checks:
 
@@ -172,6 +289,10 @@ Both functions follow the mask table. The two points that the test checks:
 - the writer sets bit 0x02 only for a non-Good status (`dv.status.is_some_and(|s| s != 0)`): a Good status is never sent, which saves 4 bytes on nearly every value.
 
 In the server, most DataValues are not encoded through this function: a variable's value is encoded straight from its storage cell by [`encode_raw`](../../crates/fastua/src/value.rs#L160) (module 4), which produces the same bytes. The test `value::tests::encode_matches_generic_encoder` checks that both encoders agree.
+
+**Common mistakes:**
+
+- Setting the status bit for `Some(0)`: decodes fine, but wastes 4 bytes in every Good value of every response.
 
 ## Solution 1.6
 
@@ -199,6 +320,13 @@ pub fn numeric_value_id(&mut self, encoding: bool) -> Option<(NodeId, u32)> {
 }
 ```
 
+**Approach, step by step:**
+
+1. Match the start of `buf[pos..]` with three slice patterns (forms 0x00, 0x01, 0x02) to get the NodeId and its encoded length; anything else returns `None`.
+2. Get the tail in one call: 8 bytes (attribute id and IndexRange) plus 6 with `encoding` (namespace and name of the DataEncoding).
+3. Check that the IndexRange and the name are null or empty and the namespace is 0.
+4. Read the attribute id, advance `pos` past everything, return.
+
 How it works:
 
 - The tail is fixed: 4 bytes of AttributeId, 4 bytes of IndexRange length, and with `encoding` 2 bytes of QualifiedName namespace and 4 bytes of name length. 8 or 14 bytes, fetched with **one** `get(..)` that also rejects a truncated buffer.
@@ -207,3 +335,7 @@ How it works:
 - The slice patterns (`[0x01, ns, lo, hi, ..]`) compile to a length check and direct loads: no loop, no call.
 
 The gain is measured, not guessed: with this path and the RequestHeader fast path (module 5), a one-value Read costs about 36 ns in the service layer on x86_64 CI ([Performance](../../docs/performance.md)). The caller is the Read handler, [`read`](../../crates/fastua/src/services.rs#L1154).
+
+**Common mistakes:**
+
+- Returning `None` with `pos` already moved: the slow path then decodes from the middle of the structure.

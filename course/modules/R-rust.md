@@ -273,6 +273,21 @@ Write three methods of `NodeId` (the enum of section 3) with `match`:
 
 In a `match self` where `self` is `&NodeId`, the bindings are references (`v: &u32`): write `*v` to get the number.
 
+**Why it matters.** A NodeId names every node of the server, and almost every request carries several. `namespace` and `as_ns0` are called on each of them (to find the node, to recognise a service or a reference type), so they must be correct and cheap. `is_null` decides whether a client left an optional NodeId empty.
+
+**Before you start**, read:
+
+- section 3 of this page (enums and `match`), and the definition of `enum NodeId` at the top of `types.rs`: four variants, each with the namespace (`u16`) first and the identifier second;
+- section 4 (`Option`), for the return type of `as_ns0`.
+
+**Pitfalls:**
+
+- Forgetting that the null rule applies only in namespace 0: `NodeId::Numeric(2, 0)` is **not** null.
+- Writing `NodeId::Numeric(ns, v) => v` in `as_ns0`: `v` is a `&u32` there, and `Some(v)` would not have the type `Option<u32>`; write `Some(*v)`.
+- Adding a `_ =>` arm to `namespace`: it compiles, but it hides the error the compiler would give if a fifth variant were added one day.
+
+**When you are done.** Run `cargo course solution R.1` and compare: the reference has one arm in `namespace`, five in `is_null`, two in `as_ns0`.
+
 Validate: `cargo test -p fastua --lib types::tests::parse_node_ids` and `cargo test -p fastua --test end_to_end session_read_write_browse`
 
 ### Exercise R.2
@@ -282,6 +297,20 @@ Validate: `cargo test -p fastua --lib types::tests::parse_node_ids` and `cargo t
 Write `NodeId::with_namespace(self, ns: u16) -> NodeId`, which returns the same identifier in another namespace. The configuration loader uses it to put the NodeIds of a file into the namespace that the server assigned to that file.
 
 The method takes `self` **by value**: it consumes the NodeId. Use that: move the identifier (`v`, which may be a `Box<str>`) from the old value into the new one, without `clone()`. Ask yourself why this would not compile with `&self`, and what it would cost.
+
+**Why it matters.** The configuration loader reads each file with namespace 0 everywhere, then moves every NodeId into the namespace the server gave that file. With a million nodes, copying each string identifier would double the memory work of a reload; moving it costs nothing.
+
+**Before you start**, read:
+
+- section 5 (ownership): what "moving" a value means and why it is free for a `Box`;
+- your `namespace` from R.1, to see the shape of a `match` on all four variants.
+
+**Pitfalls:**
+
+- Writing `match &self` or `match self.clone()`: both compile but defeat the purpose, the first gives you references (so you would have to clone), the second copies the whole value.
+- Keeping the old namespace: the first field of the new variant must be the parameter `ns`, not the one you matched (ignore it with `_`).
+
+**When you are done.** Ask yourself what the caller must write if it wants to keep the original NodeId (answer in the solution).
 
 Validate: `cargo test -p fastua --lib address_space::tests::namespaces_are_stable_and_values_survive`
 
@@ -297,6 +326,21 @@ Write three conversions of `crypto.rs`:
 
 A `match` on a `&str` can compare against string constants. `Option::map` turns an `Option<Suite>` into an `Option<Policy>`; an enum variant with one field, such as `Policy::Ecc`, can be passed to `map` directly, as a function. `&'static str` is a string that lives for the whole program (here, a constant).
 
+**Why it matters.** These conversions are the first thing the server does with an OpenSecureChannel request: the client names the security policy by URI and the mode by number. A wrong mapping would refuse valid clients or, worse, accept an unknown policy as another one.
+
+**Before you start**, read:
+
+- the `Mode` and `Policy` enums and the `URI_*` constants at the top of `crypto.rs`;
+- `ecc::Suite::from_uri` and `Suite::uri` in `ecc.rs` (already written): they handle the elliptic curve policies for you.
+
+**Pitfalls:**
+
+- Using a `let` variable as a pattern: `match uri { my_var => … }` *binds* any value instead of comparing; only `const` items compare.
+- Forgetting the ECC case in `uri`: the `match` must be exhaustive, so the compiler reminds you.
+- Returning `Some(Mode::None)` for 0: 0 is `Invalid` in the specification and must give `None`.
+
+**When you are done.** Check that the round trip holds: `Policy::from_uri(p.uri()) == Some(p)` for every policy.
+
 Validate: `cargo test -p fastua --test end_to_end secure_channels_end_to_end`
 
 ### Exercise R.4
@@ -307,6 +351,21 @@ An AggregateConfiguration is five fields on the wire, in this order: `useServerD
 
 - `Config::decode(r: &mut Reader) -> DResult<Config>`: read the five fields with `r.bool()` and `r.u8()`, and build the struct. Use `?` after each read: if the message is too short, the error must come back to the caller. It fits in one `Ok(Config { … })` expression.
 - `Config::encode(&self, w: &mut Writer)`: write them in the same order with `w.bool` and `w.u8`.
+
+**Why it matters.** An AggregateConfiguration arrives inside the AggregateFilter of a monitored item (module 12). If the five fields are not read in wire order, every field after the first mistake holds the wrong value, and the error is silent: the bytes are all valid Booleans and Bytes.
+
+**Before you start**, read:
+
+- section 4 (`Result` and `?`);
+- `Reader::bool`, `Reader::u8`, `Writer::bool`, `Writer::u8` in `codec.rs` (module 1 explains the Reader and Writer);
+- the `Config` struct just above `decode` in `aggregates.rs`: its field names are not exactly the wire names (`percent_bad` for `percentDataBad`).
+
+**Pitfalls:**
+
+- Reading `percentDataBad` with `r.bool()`: both are one byte, so it compiles and silently turns 80 into `true`.
+- Calling `.unwrap()` instead of `?`: a short message from a client would then crash the connection's thread instead of returning a decoding error.
+
+**When you are done.** Explain why the order of the fields inside `Ok(Config { … })` matters (answer in the solution).
 
 Validate: `cargo test -p fastua --test history aggregate_filter_on_monitored_items`
 
@@ -320,6 +379,22 @@ Write `fmt` in `impl fmt::Display for NodeId`, which gives the textual form used
 - then `i=<number>`, `s=<string>`, `g=<guid>` (use `format_guid`), or, for an opaque identifier, `b=` followed by its **length** (logs do not need the bytes).
 
 `write!(f, "…", args)` writes into the formatter like `format!` and returns a `fmt::Result`; use `?` after the prefix, and let the `match` give the result of the last `write!`. Inside a format string, `{ns}` prints the variable `ns`.
+
+**Why it matters.** Every log line and configuration file shows NodeIds as text (`ns=2;s=Pump.Speed`). Implementing `Display` once gives `to_string()`, `format!` and `println!` for free everywhere in the code.
+
+**Before you start**, read:
+
+- section 6 (traits) of this page;
+- `format_guid` in `types.rs` (exercise 0.4) for the GUID text form;
+- `NodeId::parse` just above, which reads the same text form back: your output must be what it accepts.
+
+**Pitfalls:**
+
+- Printing `ns=0;` for namespace 0: the prefix is omitted in that case.
+- Ending the `match` arms with `;`: the arms must *return* the `fmt::Result` of `write!`.
+- Printing opaque bytes: the statement asks for their length only.
+
+**When you are done.** `format!("{}", NodeId::Numeric(0, 85))` must give `i=85`, and `NodeId::String(1, "a".into())` must give `ns=1;s=a`.
 
 Validate: `cargo test -p fastua --lib types::tests::parse_node_ids`
 
@@ -335,6 +410,22 @@ Write `Reader::array<T>(&mut self, min_size: usize, f: impl FnMut(&mut Self) -> 
 
 Why must the parameter be `mut f`? (An `FnMut` closure may change its own captured variables when called.) Why can you pass `self` to `f` inside the loop?
 
+**Why it matters.** OPC UA messages are made of arrays: the nodes to read, the references to browse, the items to monitor. One correct, bounded array reader used everywhere means one place where a hostile length is refused, instead of thirty.
+
+**Before you start**, read:
+
+- section 6 (generics) and section 7 (closures) of this page;
+- `Reader::length` in `codec.rs` (exercise 1.2): it returns `Ok(None)` for a null array and refuses a count larger than the remaining bytes allow;
+- two callers, to see how it is used: search for `.array(` in `services.rs`.
+
+**Pitfalls:**
+
+- Calling `Vec::new()` and letting it grow: correct, but it reallocates several times for large arrays.
+- Using `self.length(min_size).unwrap()`: a malformed message would panic.
+- Forgetting that `None` (null array) must give an empty vector, not an error.
+
+**When you are done.** Answer the two questions of the statement before reading the solution.
+
 Validate: `cargo test -p fastua --test end_to_end translate_browse_paths`
 
 ### Exercise R.7
@@ -347,6 +438,22 @@ Write it as one iterator chain over `self.refs`: keep the forward HasProperty re
 
 The lifetime says that the returned node is borrowed from `space`, not from `self` or `name`: the caller may drop the node it started from and keep the property. Try to remove `'a` and read the compiler's error.
 
+**Why it matters.** Some behaviours depend on a property of a variable rather than on the variable itself: the percent deadband of a subscription needs the `EURange` of an analog item. Finding a property must be quick and must not copy anything.
+
+**Before you start**, read:
+
+- section 7 (iterators) and the lifetime part of section 5;
+- the `Node` struct and `Ref` (its references: `type_id`, `target`, `forward`) in `address_space.rs`;
+- `AddressSpace::node`, which turns a target index into a `&Node`.
+
+**Pitfalls:**
+
+- Following inverse references too: an inverse HasProperty reference goes from a property to its owner, the opposite direction; keep only `r.forward`.
+- Comparing `n.browse_name.name == name` directly: a `Box<str>` is not a `&str`; dereference it (`&*`).
+- Collecting into a `Vec` and then searching it: correct but allocates for nothing; `find` stops at the first match.
+
+**When you are done.** Remove the `'a` lifetimes, read the compiler's message, and put them back.
+
 Validate: `cargo test -p fastua --test subscriptions percent_deadband_uses_eu_range`
 
 ### Exercise R.8
@@ -358,6 +465,20 @@ Validate: `cargo test -p fastua --test subscriptions percent_deadband_uses_eu_ra
 1. lock `self.store`; if the mutex is poisoned (a thread panicked while holding it), take the guard anyway with `unwrap_or_else(|e| e.into_inner())`, so that one failed request does not make the variable's history unreadable for the rest of the server's life;
 2. call `self.drain(&mut st)` so the caller sees every value written so far;
 3. return the guard. The lock is released when the caller drops it.
+
+**Why it matters.** The history of a variable is read by many sessions and written by the value updates. If one request panics while holding the lock (a bug), a plain `lock().unwrap()` would make every later history read panic too: one bug would turn into a permanent outage of that variable.
+
+**Before you start**, read:
+
+- section 9 (threads, `Mutex`, poisoning);
+- `History` and `History::drain` in `history.rs`; module 11 §2.2 explains the staging area.
+
+**Pitfalls:**
+
+- Dropping the guard before returning it (for example by returning `&mut Store`): the borrow checker refuses, because the data is only reachable while the guard lives.
+- Forgetting `drain`: the tests then miss the values written just before the read.
+
+**When you are done.** Explain in one sentence what `'_` in the return type ties together.
 
 Validate: `cargo test -p fastua --lib history::tests::raw_ranges_bounds_and_paging`
 
@@ -380,6 +501,22 @@ Concepts used:
 - **`Arc::clone`** copies the pointer and increments an atomic reference count; the `Condition` itself is not copied. That is why `c.clone()` is cheap and why everyone sees the same condition.
 - **`collect` into a set**: `keep.iter()` yields `&NodeId`; collecting into a `HashSet<&NodeId, FxBuild>` borrows the ids without cloning them. `FxBuild` is the builder of the fast hasher (section 8); the type annotation is what tells `collect` which collection to build.
 - **The guard's scope**: everything you return must be owned (`Arc`, `bool`), never a reference into the map, because the map is only reachable while the guard lives.
+
+**Why it matters.** Alarms survive configuration reloads: an operator who acknowledged an alarm must not see it come back unacknowledged because a file changed. That is exactly what `upsert` guarantees, by updating the existing condition instead of replacing it.
+
+**Before you start**, read:
+
+- sections 8 and 9 (collections, `Arc`, `Mutex`);
+- the `Alarms` struct and its `lock` method at the bottom of `alarms.rs`;
+- the caller, at the end of `address_space::build` (search for `alarms.upsert`), to see how the boolean is used.
+
+**Pitfalls:**
+
+- Taking the lock twice (`self.lock().get(…)` then `self.lock().insert(…)`): another thread can slip in between.
+- Returning `map.get(id)` from `get`: it is a reference into the map, which cannot outlive the guard.
+- Cloning the `Condition` instead of the `Arc`: it would compile only if `Condition` were `Clone`, and the copies would no longer share their state.
+
+**When you are done.** Check that the boolean is `true` only when a new condition was created.
 
 Validate: `cargo test -p fastua --test alarms limit_alarm_acknowledge_and_refresh`
 
@@ -404,6 +541,22 @@ Concepts used:
 - **Atomics behind `&self`**: the methods take `&self`, not `&mut self`, yet change the counter. Atomics (like `Mutex`) give **interior mutability**: mutation through a shared reference, made safe by the hardware instruction. That is what lets every thread hold the same `Arc<Server>`.
 - **Wrapping**: atomic `fetch_add` wraps on overflow instead of panicking, which is why the 0 check is needed.
 
+**Why it matters.** Ids must be unique across all threads: two secure channels with the same id would receive each other's messages. Diagnostics counters must be exact even when several requests finish at the same time. Atomics give both without making threads wait for each other.
+
+**Before you start**, read:
+
+- section 9 (atomics);
+- the fields `next_channel` and `next_subscription` of `Server` and their initial values in `Server::new`;
+- `diagnostics.rs`: `COUNTERS`, `TOTAL_REQUESTS`, `UNAUTHORIZED_REQUESTS`, `service_slot`, and the comment above `COUNTERS` that gives the layout.
+
+**Pitfalls:**
+
+- Using `load` then `store(v + 1)`: two threads can read the same value and both return it.
+- Returning the value *after* the addition: `fetch_add` returns the old value, which is what you want (the first id is 1).
+- Counting requests of other sessions: compare the token before counting.
+
+**When you are done.** Explain why `Ordering::Relaxed` is enough here (answer in the solution).
+
 Validate: `cargo test -p fastua --test end_to_end session_diagnostics_arrays` and `cargo test -p fastua --test subscriptions data_changes_keep_alive_ack_and_republish`
 
 ### Exercise R.11
@@ -421,6 +574,19 @@ The other exercises give you a function to write and tests that check it. This o
 Concepts used: `#[test]` functions in a `#[cfg(test)] mod tests` that sees the private items of its file through `use super::*`; `assert_eq!(left, right)`, which needs both sides to implement `PartialEq` and `Debug`; building test data with a closure; borrowing local arrays into a struct (`Window` holds references, so the arrays must outlive it).
 
 `cargo course check R.11` only proves that your test compiles and passes. A test is useful when it **fails** on wrong code, so check that too: in `compute`, replace the first line of the `2352` arm by `let n = c.good_values().count();` (it counts only the values convertible to a number: the old bug) and run the test again; it must fail with `left: Int32(0), right: Int32(4)`. Then undo the change.
+
+**Why it matters.** Every bug fixed should leave a test behind, so that it cannot come back unnoticed. Writing one is a skill of its own: choose the smallest input that shows the bug, compute the expected result by hand, and check that the test fails on the old code.
+
+**Before you start**, read:
+
+- section 11 (tests);
+- the other tests at the bottom of `aggregates.rs` (`mod tests`), for the helpers and the constant `S`;
+- the signature of `compute` in the same file and the `Window` struct.
+
+**Pitfalls:**
+
+- Asserting on a number instead of a `Variant`: `assert_eq!(run(2352).value, 4)` does not compile; compare with `Variant::Int32(4)`.
+- Forgetting the bounding value `before`: without it, NumberOfTransitions has no starting point and gives 2, not 3.
 
 Validate: `cargo test -p fastua --lib aggregates::tests::count_and_transitions_on_strings`
 

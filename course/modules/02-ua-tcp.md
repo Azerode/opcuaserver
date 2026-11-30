@@ -159,6 +159,20 @@ Write `Connection::hello`. `self.rx` holds the body of the `HEL` chunk (after th
 3. Compute `self.conn.max_response`: start from the server's `max_message_size`, bounded by the client's MaxMessageSize when it is not 0, and by `MaxChunkCount × chunk_body` when it is not 0, with `chunk_body = send_buffer − MSG_HEADER_LEN − SYM_SIGNATURE_LEN − AES_BLOCK`; subtract 4 096 (room for the PublishResponse around the message), never below 1 024.
 4. Write the `ACK` into `self.tx` (`ACKF`, size 28, protocol version, your receive size, your send size, the server's max message size and max chunk count) and send it.
 
+**Why it matters.** Hello/Acknowledge is the first exchange of every connection. The sizes agreed here bound every later message in both directions; if the server announces a buffer it does not really have, or ignores the client's limits, large responses break later, far from this function.
+
+**Before you start**, read:
+
+- §1.2 (the HEL and ACK fields) and §2.3 (which field goes where);
+- the constants `MIN_BUFFER`, `MSG_HEADER_LEN`, `SYM_SIGNATURE_LEN`, `AES_BLOCK` and the fields of `Connection` named in the statement, at the top of `channel.rs`;
+- `self.server.limits()` for the server's own sizes.
+
+**Pitfalls:**
+
+- Swapping the two buffer sizes: the client's *receive* buffer is the server's *send* buffer, and the other way round.
+- Treating 0 as a real limit: in OPC UA, 0 for MaxMessageSize or MaxChunkCount means "no limit".
+- Letting `max_response` go below 1 024 after the subtraction (use `saturating_sub` and `max`).
+
 Validate: `cargo test -p fastua --test end_to_end session_read_write_browse` and `large_response_is_chunked`
 
 ### Exercise 2.2
@@ -169,6 +183,19 @@ Write `Connection::fill` and `Connection::read_chunk`.
 
 - `fill`: if `inbuf` is empty (`in_start == in_end`), reset both to 0; if it is full up to its end, move the unread bytes to the front (`copy_within`). Then receive into `inbuf[in_end..]` with `recv_plain` when the connection drives no session (`self.conn.sessions.is_empty()`), `recv_with_timers` otherwise. Zero bytes means the peer closed: `UnexpectedEof`.
 - `read_chunk(limit)`: get 8 header bytes into `self.hdr` (calling `fill` until they are there), check `8 ≤ size ≤ limit` (`BadTcpMessageTypeInvalid` / `BadTcpMessageTooLarge`), copy the available part of the body into `self.rx`, read the rest straight from the socket into `rx`, and return the message type and chunk type.
+
+**Why it matters.** Network reads are the most expensive operation of a request. fastua reads as much as the socket has in one `recv`, which may contain several pipelined requests, and then serves them from memory. `fill` and `read_chunk` are where that happens.
+
+**Before you start**, read:
+
+- §2.1 and §2.2 (three buffers, one `recv` per request);
+- the fields `inbuf`, `in_start`, `in_end`, `hdr` and `rx` of `Connection`, and `recv_plain` / `recv_with_timers` (module 15).
+
+**Pitfalls:**
+
+- Compacting the buffer on every call: only move the unread bytes when the buffer is full up to its end, or the copies cost more than the reads save.
+- Trusting the size in the header before checking it: a client could announce 4 GB; check `8 ≤ size ≤ limit` first.
+- Treating a read of 0 bytes as "try again": it means the peer closed the connection.
 
 Validate: `cargo test -p fastua --test end_to_end pipelined_requests_and_busy_poll` and `large_response_is_chunked`
 
@@ -184,6 +211,20 @@ Write `Connection::check_sequence(seq)` and `Connection::next_sequence()`.
 
 The validation tests do not reach the wrap-around (it needs four billion messages). Check those branches by reasoning, then against the solution.
 
+**Why it matters.** Sequence numbers stop an attacker from replaying or reordering secured messages: each chunk must carry exactly the next number. The two wrap-around rules exist because the RSA-era rule and the ECC-era rule differ, and a server must apply the right one per channel.
+
+**Before you start**, read:
+
+- §2.1 and Part 6 §6.7.2.4, linked from the module page;
+- the fields `last_client_seq`, `legacy_seq` and `next_seq` of `Connection`.
+
+**Pitfalls:**
+
+- Forgetting to record `seq` after a successful check: the next message is then compared with an old value.
+- Using `last + 1` without `wrapping_add`: it panics in debug builds at `u32::MAX`.
+
+**When you are done.** Trace by hand: with `legacy_seq`, last = `u32::MAX - 10`, which values of `seq` are accepted?
+
 Validate: `cargo test -p fastua --test end_to_end renew_channel_keeps_session` and `ecc_channels_end_to_end`
 
 ### Exercise 2.4
@@ -194,6 +235,18 @@ Write `Channel::sending` and `Connection::accept(use_prev, end)`.
 
 - `sending` returns the token id and keys for outgoing chunks: the previous ones while they exist, the current ones otherwise.
 - `accept` is called once a chunk is authentic. If the chunk used the **current** token while a previous one exists, retire the previous token and keys. Then check that at least 16 bytes remain (`end`), read the sequence number and request id from `rx[8..16]`, check the sequence number and return `(request_id, 16, end)`.
+
+**Why it matters.** When a channel renews its keys, messages already in flight were protected with the old ones. For a short time both tokens must work; as soon as the client uses the new one, the old one must be forgotten, or an attacker who learned an old key could keep using it.
+
+**Before you start**, read:
+
+- §2.6 (tokens and renewal);
+- the fields `token_id`, `prev_token_id`, `keys` and `prev_keys` of `Channel`.
+
+**Pitfalls:**
+
+- In `sending`, preferring the new token while the old one still exists: the client may not have switched yet, so the server keeps answering with the old keys until the client uses the new token.
+- Retiring the previous token when the chunk itself used it (`use_prev` true).
 
 Validate: `cargo test -p fastua --test end_to_end renew_channel_keeps_session` and `ecc_channels_end_to_end`
 
@@ -207,6 +260,20 @@ Write `Connection::send_response`, `Connection::too_big` and `write_msg_header`.
 - `too_big(body_len, chunks)` is true when the client set a MaxMessageSize (not 0) smaller than the body, or a MaxChunkCount (not 0) smaller than the chunk count.
 - `send_response(request_id, tx, handle)`: compute `max_body` for the channel's policy and mode (see §2.5; for SignAndEncrypt, `(send_buffer − 16)` rounded down to whole AES blocks, minus the 8 bytes of sequence header, the signature and one padding byte); count the chunks (at least 1); if too big, replace the body with `services::write_fault(.., BadResponseTooLarge)` and start again; send one chunk in place, or several through `self.out`, each finished by `finish_chunk` with its own sequence number. One `write_all` in both cases.
 
+**Why it matters.** A response can be larger than the client's receive buffer: it must then be cut into chunks, each with its own header, sequence number and protection. Doing it in place, without copying the body for each chunk, keeps large Reads fast.
+
+**Before you start**, read:
+
+- §2.5 (reserve, write, patch) and §1.3 (chunk layout);
+- `finish_chunk`, `self.out` and `services::write_fault` in the code;
+- your `hello` (2.1): `send_buffer`, `client_max_message` and `client_max_chunks` come from there.
+
+**Pitfalls:**
+
+- Computing `max_body` the same way for every mode: SignAndEncrypt rounds to whole AES blocks and needs room for padding; None and Sign do not.
+- Answering a too-big response with a truncated body: replace it with a `BadResponseTooLarge` fault, which is small.
+- Several `write_all` calls for one response: the statement asks for one, so the response leaves in one system call.
+
 Validate: `cargo test -p fastua --test end_to_end large_response_is_chunked` and `secure_channels_end_to_end`
 
 ### Exercise 2.6
@@ -216,6 +283,19 @@ Validate: `cargo test -p fastua --test end_to_end large_response_is_chunked` and
 Write `strip_padding(data, extra) -> Option<usize>`. With encryption, the plain text of a chunk ends with a padding region placed just before the signature ([Part 6 §6.7.2.5](https://reference.opcfoundation.org/Core/Part6/v105/docs/6.7.2.5)): one byte `PaddingSize`, then `PaddingSize` bytes, all equal to `PaddingSize`, and, when `extra` is set (asymmetric keys larger than 2 048 bits), a last byte `ExtraPaddingSize` holding the high byte of the size. `data` is the plain text without the signature.
 
 Return the length of what precedes the padding region, or `None` when the region does not fit in `data` or when any of its bytes differs from the low byte of the size. Compare all the bytes without an early exit (accumulate the differences), so that the time taken does not tell an attacker where the first wrong byte is.
+
+**Why it matters.** With encryption, the plain text is padded to a whole number of blocks, and the receiver must find where the real data ends. If the check leaks which byte was wrong (by returning early), an attacker can decrypt messages byte by byte: the padding oracle attack.
+
+**Before you start**, read:
+
+- Part 6 §6.7.2.5 (linked in the statement) and module 7 §2.4;
+- the test `padding_stripping` at the bottom of `channel.rs`, which shows valid and invalid inputs.
+
+**Pitfalls:**
+
+- Returning as soon as a byte differs: the time taken then reveals the position.
+- Forgetting the extra byte: with `extra`, the size is 16 bits, its low byte before the padding bytes and its high byte last.
+- Underflowing when the size is larger than `data`: check that the region fits before subtracting.
 
 Validate: `cargo test -p fastua --lib channel::tests::padding_stripping` and `cargo test -p fastua --test end_to_end secure_channels_end_to_end`
 
@@ -229,6 +309,20 @@ Write `Connection::message(chunk)`. Call `unprotect` to get `(request_id, body_a
 - `C`, or `F` ending a message in progress: a chunk with another request id than the message in progress is `BadTcpMessageTypeInvalid` (interleaved chunks); count the chunk, refuse more than `max_chunk_count` chunks or more than `max_message_size` bytes (`BadRequestTooLarge`), append the body to `assembly`; on `F`, handle the whole body, then clear `assembly` and shrink it if it grew beyond 4 × the buffer size;
 - `A`: drop the message in progress;
 - any other chunk type: `BadTcpMessageTypeInvalid`.
+
+**Why it matters.** A client may split a large request (a Write of many values, a big method call) into several chunks. The server must put them back together, refuse a message that grows beyond the agreed limits, and refuse chunks of two requests mixed together.
+
+**Before you start**, read:
+
+- §1.3 (chunk types `F`, `C`, `A`);
+- your `unprotect` (or exercise 8.9) and the fields `assembly`, `assembly_chunks`, `assembly_request` of `Connection`;
+- `std::mem::take`, which swaps a value out of a struct and leaves an empty one.
+
+**Pitfalls:**
+
+- Calling `self.handle_request(&self.rx[..])`: the borrow checker refuses, because `handle_request` needs `&mut self`. Take `rx` out first.
+- Forgetting to reset `assembly` after the final chunk, or after an abort.
+- Checking the size limit after appending: append only if it still fits.
 
 Validate: `cargo test -p fastua --test end_to_end session_read_write_browse` and `cargo test -p fastua --test chunked_requests`
 

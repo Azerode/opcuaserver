@@ -199,6 +199,20 @@ Each concept of this module and the exercises where you write its code.
 
 Write `status::is_good(code: u32) -> bool`, which says whether a StatusCode has the severity Good (section 2.1). One line is enough. `Uncertain` and `Bad` codes, and codes with the reserved severity `11`, are not good; the sub-code and the low 16 bits must not change the answer (`0x00A5_0000`, GoodNoData, is good).
 
+**Why it matters.** Every value the server returns carries a StatusCode, and many decisions depend only on its severity: an aggregate counts good values, an alarm ignores bad ones, a client knows whether to trust a reading. A wrong test here silently changes all of those.
+
+**Before you start**, read:
+
+- section 2.1 (hexadecimal, masks and shifts) and the StatusCode layout in section 5: the severity is the top two bits, `00` Good, `01` Uncertain, `10` Bad, `11` reserved;
+- the other functions of `mod status` in `types.rs`, which use the same mask.
+
+**Pitfalls:**
+
+- Comparing the whole code with `0` (`code == 0`): GoodNoData (`0x00A5_0000`) and every other good code with a sub-code would be treated as not good.
+- Testing only the top bit (`code & 0x8000_0000 == 0`): that also accepts Uncertain codes (`01`).
+
+**When you are done.** Check by hand: `is_good(0x00A5_0000)` is true, `is_good(0x4000_0000)` and `is_good(0x8000_0000)` are false.
+
 Validate: `cargo test -p fastua --lib aggregates::tests::quality_aggregates`
 
 ### Exercise 0.2
@@ -213,6 +227,19 @@ A [`Reader`](../../crates/fastua/src/codec.rs#L24) holds a buffer `buf: &'a [u8]
 
 Then read the `read_le!` macro at the top of the file: every integer and float reader is built on `take`.
 
+**Why it matters.** Everything the server reads from the network goes through `take`. If it trusted a length sent by a client, a few bytes could make the server read past its buffer or allocate gigabytes. Writing it correctly once protects every decoder built on top of it.
+
+**Before you start**, read:
+
+- section 2.2 (integer sizes) and section 1 (`Option`, `Result`, slices);
+- the `Reader` struct and `remaining()` in `codec.rs`, and the `read_le!` macro just below, which shows how `take` is used.
+
+**Pitfalls:**
+
+- Computing `self.pos + n` before checking it: with `n = usize::MAX` the addition overflows (a panic in debug builds). Compare `n` with `remaining()` instead.
+- Returning `&self.buf[..]` with the lifetime of `&mut self` instead of `'a`: the slice could then not be kept after the next read; take the slice from `self.buf` (which is `&'a [u8]`), not through `self`.
+- Treating only `1` as true in `bool`: the specification says any non-zero byte is true.
+
 Validate: `cargo test -p fastua --lib codec::tests::variants_roundtrip` and `codec::tests::hostile_lengths_rejected`
 
 ### Exercise 0.3
@@ -225,6 +252,18 @@ A [`Writer`](../../crates/fastua/src/codec.rs#L436) appends to a `Vec<u8>`. Writ
 - `Writer::bytes(b: Option<&[u8]>)`: a null ByteString (`None`) is the length `-1`; otherwise the `Int32` length, then the bytes. `Writer::i32` and `Writer::raw` exist.
 - `Writer::string(s: &str)`, for a string that is never null.
 
+**Why it matters.** The Writer builds every response. A ByteString or String written with a wrong length makes the client read the rest of the message shifted by a few bytes, and the error appears far from its cause. Null versus empty is a classic interoperability bug: `-1` and `0` mean different things.
+
+**Before you start**, read:
+
+- section 2.4 (strings, byte strings and null);
+- the `Writer` struct, `Writer::i32` and `Writer::raw` in `codec.rs`.
+
+**Pitfalls:**
+
+- Writing an empty ByteString (`Some(&[])`) as `-1`: it must be length `0`; only `None` is `-1`.
+- Writing the length as `usize` (8 bytes): the wire length is an `Int32` (4 bytes).
+
 Validate: `cargo test -p fastua --lib codec::tests::variants_roundtrip` and `codec::tests::data_value_roundtrip`
 
 ### Exercise 0.4
@@ -235,6 +274,21 @@ Write `parse_guid(text: &str) -> Option<[u8; 16]>` and `format_guid(g: &[u8; 16]
 
 - `parse_guid` accepts the 36-character form with dashes (`09087e75-8e5e-499b-954f-f2a9603db28a`), upper or lower case hex, and returns the 16 bytes in **wire order**: the first three groups reversed byte by byte, the last two as written. Return `None` unless the text is 36 characters long and has exactly 32 hex digits once the dashes are removed. Braces (`{…}`) and the form without dashes are not accepted; you do not need to check where the dashes are.
 - `format_guid` does the reverse: lower-case hex in groups of 8-4-4-4-12 separated by dashes.
+
+**Why it matters.** GUID NodeIds appear in configuration files and in JSON as text, and on the binary wire as 16 bytes in a mixed byte order. Getting the order wrong gives a GUID that looks right in logs but names another node for every binary client.
+
+**Before you start**, read:
+
+- section 2.6 (GUID): the four fields `Data1` (UInt32), `Data2`, `Data3` (UInt16), `Data4` (8 bytes) and why the first three are reversed on the wire;
+- `u8::from_str_radix` in the standard library documentation.
+
+**Pitfalls:**
+
+- Reversing all 16 bytes, or none: only the first 4, the next 2 and the next 2 are reversed.
+- Checking only the digit count: a 40-character string with 8 dashes would pass. Check the total length (36) too.
+- Formatting with `{:x}` instead of `{:02x}`: a byte below 16 would lose its leading zero.
+
+**When you are done.** Test with the example of the statement: its wire bytes start with `75 7e 08 09`.
 
 Validate: `cargo test -p fastua --lib types::tests::parse_node_ids` and `json::tests::builtins_round_trip`
 
@@ -248,6 +302,19 @@ Write `decode_base64(text: &str) -> Option<Vec<u8>>` in `types.rs` and `encode_b
 - `decode_base64` returns `None` for a character outside the alphabet, and for an input whose last group has a single character (6 bits cannot make a byte).
 
 Hints: work on groups of 3 bytes and 4 characters, and gather each group in a `u32` with shifts; `slice::chunks` gives the groups and the shorter last one.
+
+**Why it matters.** ByteStrings travel as base64 in JSON (module 14) and in textual opaque NodeIds (`b=…`), and PEM certificates and password hashes are base64 too. The project has no base64 dependency, so this is the one implementation everything uses.
+
+**Before you start**, read:
+
+- section 2.5 (base64): 3 bytes become 4 characters of 6 bits, `=` pads the last group;
+- `slice::chunks` and the shift operators `<<`, `>>`, `&`, `|` (section 2.1).
+
+**Pitfalls:**
+
+- Forgetting the padding in `encode_base64`: the JSON tests expect `AAECAwQ=`, not `AAECAwQ`.
+- Accepting a last group of one character in `decode_base64`: 6 bits cannot make a byte; return `None`.
+- Pushing three bytes for every group when decoding: a last group of 2 characters gives 1 byte, of 3 characters 2 bytes.
 
 Validate: `cargo test -p fastua --lib types::tests::parse_node_ids` and `json::tests::builtins_round_trip`
 

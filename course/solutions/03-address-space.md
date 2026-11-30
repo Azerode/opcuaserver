@@ -32,15 +32,34 @@ pub fn parse_type(name: &str) -> Option<u8> {
 }
 ```
 
+**Approach, step by step:**
+
+1. Trim and lower-case the name once.
+2. Remove an optional `system.` prefix.
+3. `match` on the result, listing each type name and its aliases in one arm with `|`, returning `Some(builtin::…)`; `_ => None`.
+
 How it works:
 
 - The `System.` prefix comes from the configuration files of the original C prototype of this repository, which used .NET type names (`System.Int16`). Keeping them accepted means old files still load.
 - `strip_prefix` is case-sensitive, and runs before lowercasing: `system.int16` is therefore not accepted. That is deliberate; only the .NET spelling exists in the wild.
 - The returned id is the built-in type id, which is also the numeric NodeId of the DataType in namespace 0 (Int16 is `i=4`). The address space builder uses it directly: `data_type: NodeId::ns0(it.data_type as u32)`.
 
+**Common mistakes:**
+
+- `byte[]` mapped to Byte: it is ByteString.
+
 ## Solution 3.2
 
 **Validating a namespace file** · [`parse_file`](../../crates/fastua/src/config.rs#L185)
+
+**Approach, step by step:**
+
+1. Deserialize with `serde_json::from_str::<RawFile>`; map the error with the path.
+2. Check the namespace URI; default the name to the URI.
+3. For each group and item: parse the NodeId, the type, the EURange, the history and the alarm or dialog, returning an error with path and item name at the first failure.
+4. Build and return the `NamespaceConfig`.
+
+How it works:
 
 The structure is a loop over groups and items that converts each `RawItem` into an `ItemConfig`, with an early `return Err(..)` at each failed check. The details worth noticing:
 
@@ -86,6 +105,10 @@ let alarm = match (it.alarm, it.dialog) {
 
 Error messages carry the file path and the item name because they are shown to an operator in the log and in the configuration error event (module 4), with nothing else to locate the problem.
 
+**Common mistakes:**
+
+- Collecting all errors and reporting them together: nicer, but the tests expect the first error; the reference stops at the first one.
+
 ## Solution 3.3
 
 **Loading a directory** · [`list_files`](../../crates/fastua/src/config.rs#L340), [`load_dir`](../../crates/fastua/src/config.rs#L361)
@@ -110,6 +133,11 @@ pub fn list_files(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
 }
 ```
 
+**Approach, step by step:**
+
+1. `list_files`: walk the directory recursively (a stack or a recursive function), keep files whose extension equals `json` ignoring case, sort.
+2. `load_dir`: read and parse each file; keep a map from URI to path; on a duplicate, return an error naming both paths.
+
 How it works:
 
 - An explicit stack instead of recursion: no depth limit to worry about, and the order of traversal does not matter since the result is sorted.
@@ -118,6 +146,10 @@ How it works:
 - Temporary files written by editors and by the "write then rename" pattern (`.m.json.tmp`) do not end in `.json` and are ignored.
 
 `load_dir` parses each file and refuses a duplicate URI with `out.iter().find(|n| n.uri == ns.uri)`: a linear search, fine for tens of files, and it gives both paths in the message. Any error returns immediately: the caller (the reload thread) keeps the previous snapshot.
+
+**Common mistakes:**
+
+- Comparing `ext == "json"` on an `OsStr` without converting: use `eq_ignore_ascii_case` on `to_str()`.
 
 ## Solution 3.4
 
@@ -136,11 +168,20 @@ pub fn index_of(&mut self, uri: &str) -> Result<u16, String> {
 }
 ```
 
+**Approach, step by step:**
+
+1. Search the URI with `iter().position`; if found, return its index.
+2. Otherwise refuse if the registry already holds 65 536 URIs, else push and return the new index.
+
 How it works:
 
 - The registry only grows. In the test, namespace `A` disappears in the second build: `B` keeps index 3 and the new `C` gets 4, not 2. `NamespaceArray` therefore keeps `A` at index 2 even when no node uses it, which is allowed and is what makes cached indexes safe.
 - The `Arc<str>` entries are shared with every snapshot (`registry.uris().to_vec()` clones pointers, not strings).
 - The registry is built with `NS0_URI` at 0 and the application URI at 1, as Part 5 requires for the NamespaceArray.
+
+**Common mistakes:**
+
+- A `HashMap` from URI to index: correct and faster for many namespaces, but the registry is small and the `Vec` order is the index itself.
 
 ## Solution 3.5
 
@@ -175,6 +216,13 @@ for (i, n) in nodes.iter().enumerate() {
 }
 ```
 
+**Approach, step by step:**
+
+1. First pass over `nodes`: per namespace, count numeric nodes and track the largest id.
+2. Decide per namespace with the rule; allocate `max + 1` entries of `u32::MAX` for the chosen ones.
+3. Second pass: write each numeric node's position into its namespace's table.
+4. `find`: for a numeric id whose namespace has a table, read the entry (with `get`, since the id may be out of range) and map `u32::MAX` to `None`; otherwise use the hash index.
+
 How it works:
 
 - The density rule bounds memory: with `len <= 4 × count + 64` and 4 bytes per entry, a table costs at most 16 bytes per numeric node (plus 256 bytes). A namespace with ids 5 and 1 000 000 would need 4 MB for 2 nodes: it keeps the hash table. That is the `S` namespace of the test.
@@ -182,6 +230,10 @@ How it works:
 - A non-empty table is **authoritative** for numeric ids of its namespace: `find` returns its answer, hit or miss, without falling back to the hash table. A numeric id outside the table (`v` above `max`) is a miss too, which `t.get(v)` returns as `None`.
 - `Box<[u32]>` rather than `Vec<u32>`: no capacity field, and the table never grows.
 - The test compares `find` with the hash index for every id from 0 to 120 in five namespaces, plus large ids; both must always agree.
+
+**Common mistakes:**
+
+- Indexing the table with `table[id]`: an id beyond the table panics; use `table.get(id)`.
 
 ## Solution 3.6
 
@@ -204,12 +256,21 @@ pub fn ref_type_matches(t: u32, base: u32, include_subtypes: bool) -> bool {
 }
 ```
 
+**Approach, step by step:**
+
+1. `ref_type_parent`: binary search the child in the table by its first element and return the second.
+2. `ref_type_matches`: true if `t == base` or `base == 0`; otherwise, with subtypes, walk up from `t` with `ref_type_parent` until reaching `base` (true) or the top (false).
+
 How it works:
 
 - `REF_TYPE_PARENT` is generated by `gen_ns0.py`, sorted by child id; the test checks it is sorted (`windows(2)`), since a binary search on unsorted data silently gives wrong answers.
 - The walk goes **up** from `t`: a reference type has one parent, so the cost is the depth of the tree (at most 5 or 6 levels: `HasComponent → Aggregates → HasChild → HierarchicalReferences → References`). Walking down from `base` would visit every subtype.
 - `References` (31) has no parent: `ref_type_parent(31)` is `None`, which ends the loop.
 - A `base` of 0 is the null NodeId: in a Browse, "no reference type filter" (Part 4 §5.9.2).
+
+**Common mistakes:**
+
+- A linear search in the table: correct but runs on every reference of every Browse.
 
 ## Solution 3.7
 
@@ -245,12 +306,24 @@ fn node(r: &mut Reader) -> DResult<Ns0Node> {
 }
 ```
 
+**Approach, step by step:**
+
+1. Read the layout from the generator and list the fields in order: id, node class, BrowseName, DisplayName, optional Description, then fields that depend on the class, then the references.
+2. Decode the common fields with the matching `Reader` methods.
+3. `match` on the node class (1 Object, 2 Variable, 4 Method, 8 ObjectType, 16 VariableType, 32 ReferenceType, 64 DataType) and read that class's fields; any other class is a decoding error.
+4. Apply the two overrides: `ACCESS_READ` for variables (the access byte is read and dropped), non-executable for methods.
+5. Read the reference count, then each reference as (type, forward flag, target).
+
 How it works:
 
 - The file reuses the UA Binary encoders of module 1 for strings, LocalizedText and Variant (`gen_ns0.py` writes them in that encoding): no second format to maintain.
 - The access level byte is read and dropped: namespace 0 variables are served read-only by fastua, because their values are static copies from the nodeset (the live ones, such as ServerStatus, are built by `build_ns0` and take precedence in `merge_nodeset`).
 - `r.u32()? as usize` with `Vec::with_capacity(n)` is safe here even though it skips `length()`: the data is compiled into the binary, not received from a client. `nodes()` panics with a clear message if the file is corrupted, which CI would have caught.
 - Careful with argument evaluation order in the reference tuple: Rust evaluates tuple fields left to right, so `(r.u32()?, r.u8()? != 0, r.u32()?)` reads type, direction, target in that order; the reference code spells it out with named locals, which is clearer.
+
+**Common mistakes:**
+
+- Skipping the access byte of a variable instead of reading it: every following field is then shifted by one byte.
 
 ## Solution 3.8
 
@@ -288,6 +361,12 @@ for (s, t, d) in refs {
 }
 ```
 
+**Approach, step by step:**
+
+1. Nodes: for each nodeset node, if the builder has it, copy the missing Description and DataTypeDefinition; otherwise add it.
+2. References: for each forward reference whose two ends exist, check the four rules against the source's existing references; add it if none applies.
+3. Use `ref_type_matches` (3.6) to recognise hierarchical references.
+
 How it works:
 
 - Two passes: all nodes first, then all references, because a reference may point to a node that comes later in the file.
@@ -295,3 +374,7 @@ How it works:
 - A node built live keeps its kind (its value source is a live cell or a dynamic value); the nodeset only contributes what the hand-built node lacks.
 - The duplicate rules are what the consistency test checks: one type definition per instance, one supertype per type, no twin hierarchical references. The hierarchical rule is the subtle one: `build_ns0` may link `Server` to `ServerStatus` with `HasComponent`, and the nodeset links them with `HasComponent` too, but for other pairs a hand-built `HasProperty` and a nodeset `HasComponent` would give the same child two parents for a Browse with subtypes.
 - This runs at every (re)load, not on the request path. It costs a few milliseconds for 5 477 nodes; the snapshot is then immutable.
+
+**Common mistakes:**
+
+- Testing "already has a parent" with `HasComponent` only: `Organizes` and `HasProperty` are hierarchical too.

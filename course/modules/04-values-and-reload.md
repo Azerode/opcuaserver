@@ -111,6 +111,19 @@ Write `to_bits(v)`, `from_bits(kind, b)` and `inline_size(kind)`.
 - `from_bits`: the inverse, giving a `Variant` of the cell's `kind`; `Variant::Empty` for a non-inline kind.
 - `inline_size`: encoded size in bytes (1, 2, 4 or 8), 0 for non-inline kinds.
 
+**Why it matters.** Most variables hold a number or a Boolean. Storing every such value as 64 raw bits lets one `ValueCell` type, with plain atomics, hold any of them without a lock and without an enum tag per write. These three functions are the conversion between the 64 bits and the typed `Variant`.
+
+**Before you start**, read:
+
+- §2.1 (the ValueCell: inline kinds and the rest);
+- `f32::to_bits`, `f64::to_bits` and `from_bits` in the standard library, and the `Variant` enum.
+
+**Pitfalls:**
+
+- Sign-extending a negative integer: `-1i8 as u64` gives `0xFFFF…FF`; the statement asks for zero extension, so go through `u8` first (`v as u8 as u64`).
+- Forgetting DateTime: it is an inline 64-bit kind too.
+- Returning a non-zero size for String or ByteString in `inline_size`.
+
 Validate: `cargo test -p fastua --lib value::tests::encode_matches_generic_encoder` and `value::tests::write_then_read`
 
 ### Exercise 4.2
@@ -120,6 +133,19 @@ Validate: `cargo test -p fastua --lib value::tests::encode_matches_generic_encod
 Write `encode_raw(kind, size, bits, st, src, srv, source, server, out) -> usize`, which encodes into the fixed array `out` exactly what `Writer::data_value` would produce for this value (module 1): mask byte (value always present, status when not Good, source timestamp when asked and not `NO_SOURCE_TS`, server timestamp when asked), Variant type byte, `size` value bytes, then the optional fields. Return the length.
 
 Constraint: no branch per optional field. Write each field at the current position unconditionally (the array is large enough) and advance the position by `field_len * (present as usize)`.
+
+**Why it matters.** Reading a variable means encoding a DataValue. Doing it straight from the cell's raw bits into a small fixed array, without building a `Variant` or a `Vec`, is what lets a Read of 1 000 values take microseconds. The "no branch" constraint keeps the code free of unpredictable jumps.
+
+**Before you start**, read:
+
+- §2.1, and the DataValue mask table of module 1 (exercise 1.5), which this must match byte for byte;
+- the constant `NO_SOURCE_TS` and the encoders used for comparison in the test `encode_matches_generic_encoder`.
+
+**Pitfalls:**
+
+- Writing the fields in mask-bit order: same trap as 1.5, the order is value, status, source timestamp, server timestamp.
+- Writing more than `size` value bytes: copy only the low `size` bytes of `bits`, little-endian.
+- Using `if present { write }`: the constraint asks to write always and advance by `len * present as usize`.
 
 Validate: `cargo test -p fastua --lib value::tests::encode_matches_generic_encoder`
 
@@ -132,6 +158,19 @@ Write `ValueCell::raw()` and `ValueCell::read()`.
 - `raw()` (inline kinds only) loops: load `seq` with Acquire; if odd, a write is in progress: `spin_loop()` and retry. Load the four fields with Relaxed, then `fence(Acquire)`, then load `seq` again (Relaxed); if unchanged, return the `Raw`, otherwise retry.
 - `read()` does the same and builds a `Sample` with `from_bits`; for a non-inline kind, it locks `blob` (recovering from poisoning with `unwrap_or_else(|e| e.into_inner())`) and clones the value.
 
+**Why it matters.** A value may be written by one thread while thousands of readers read it. A seqlock lets readers proceed without any lock: they read, then check that no write happened meanwhile, and retry if one did. Readers never block writers, and never see half a value.
+
+**Before you start**, read:
+
+- §2.2 (the seqlock), and module 0 §3.3 for atomics and memory orderings;
+- the `ValueCell` fields (`seq`, `bits`, `status`, the timestamps, `blob`) and the `Raw` and `Sample` structs.
+
+**Pitfalls:**
+
+- Reading the fields before checking that `seq` is even: you might read during a write and, if `seq` is the same afterwards, accept torn data.
+- Omitting the `fence(Acquire)` between the field loads and the second `seq` load: the processor may move the field loads after it.
+- Calling `lock().unwrap()` on `blob`: use the poison-tolerant form (R.8).
+
 Validate: `cargo test -p fastua --lib value::tests::write_then_read` and `value::tests::readers_never_see_torn_values`
 
 ### Exercise 4.4
@@ -143,6 +182,19 @@ Write `ValueCell::write(value, status, source_ts, server_ts)`.
 - Non-inline kinds: lock `blob`, replace the value, store status and timestamps, add 2 to `seq` (Release), release the lock, `publish` the new sequence, then run the hooks if any (`run_hooks`).
 - Inline kinds: acquire the cell by CAS-ing `seq` from an even value `s` to `s + 1` (`compare_exchange_weak`, Acquire on success; spin while it is odd); `fence(Release)`; store the bits, status and timestamps (Relaxed); load the hooks and, if history is on, stage the sample (`stage_history`, while the cell is still held: it makes this writer the only producer of the staging buffer); release with `seq = s + 2` (Release); `publish`; then run `run_inline_hooks` if the staging asked for a flush or an alarm is set.
 
+**Why it matters.** The writer is the other half of the seqlock: it marks the cell busy (odd `seq`), writes, and marks it done (even `seq`). It also feeds history and alarms while it still owns the cell, which is what makes those features consistent with the value readers see.
+
+**Before you start**, read:
+
+- §2.2 and §2.3 (change stamps and hooks);
+- your `raw` (4.3), and `publish`, `run_hooks`, `run_inline_hooks`, `stage_history` in `value.rs`.
+
+**Pitfalls:**
+
+- Storing `seq + 1` with a plain `store`: two writers could both do it; acquire with `compare_exchange_weak` from an even value.
+- Staging history after releasing the cell: two writers could then stage out of order, and the staging buffer assumes one producer at a time.
+- Running hooks while holding the cell: hooks can be slow (alarms emit events) and readers would spin meanwhile.
+
 Validate: `cargo test -p fastua --lib value::tests::readers_never_see_torn_values` and `value::staging_tests::concurrent_history_writes`
 
 ### Exercise 4.5
@@ -153,6 +205,19 @@ Write `ValueCell::extras()` and `ValueCell::set_history(capacity)`.
 
 - `extras()` returns the cell's `Extras`, allocating it on first use. Several threads may race: allocate a `Box<Extras>`, try to install it with `compare_exchange(null, new)`; the loser frees its box and uses the winner's. Every `unsafe` block needs a `SAFETY:` comment saying why it is sound.
 - `set_history(Some(cap))` creates the history on first use (`OnceLock::get_or_init`), sets its capacity and sets `HOOK_HISTORY`; `set_history(None)` clears the hook but **keeps** the history, so that a reload that switches history back on finds its data.
+
+**Why it matters.** History and alarms are rare: most variables have neither. Keeping them in a separately allocated `Extras`, created on first use, keeps every `ValueCell` small. The allocation must be safe when two threads ask for it at the same moment.
+
+**Before you start**, read:
+
+- §2.1 (extras);
+- `AtomicPtr::compare_exchange`, `Box::into_raw`, `Box::from_raw`, and `OnceLock::get_or_init` in the standard library;
+- the `SAFETY:` comments elsewhere in `value.rs`, for their style.
+
+**Pitfalls:**
+
+- Leaking the loser's box: if the exchange fails, turn the raw pointer back into a `Box` and drop it.
+- Dropping the history when it is switched off: the statement says keep it, so a reload that switches it on again finds the data.
 
 Validate: `cargo test -p fastua --lib value::staging_tests::concurrent_history_writes` and `cargo test -p fastua --test history writes_are_recorded_and_read_back`
 
@@ -166,6 +231,19 @@ Write `Store::reload()` and `Store::cached(cache)`.
 - `cached`: load the generation (Acquire); if the cached snapshot is missing or has another generation, replace it with `load_full()`; return a reference to it.
 
 Why must the generation be stored after the snapshot, and not before? Answer before you code.
+
+**Why it matters.** Editing a configuration file must change the server's nodes without restarting it and without stopping requests. The Store builds a new snapshot beside the live one and swaps it in; each connection notices the change with one atomic load and refreshes its own cached copy.
+
+**Before you start**, read:
+
+- §2.4 (snapshots and the Store);
+- the `Store` fields (the snapshot holder, `generation`, the registry) and `address_space::build`;
+- the question at the end of the statement.
+
+**Pitfalls:**
+
+- Publishing the generation before storing the snapshot: a connection could see the new number, load the old snapshot, and cache it under the new number forever.
+- Touching the live snapshot when loading fails: return the error first.
 
 Validate: `cargo test -p fastua --lib reload::tests::hot_reload_follows_the_directory` and `cargo test -p fastua --test end_to_end hot_reload_is_visible_to_connected_clients`
 

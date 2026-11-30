@@ -172,6 +172,22 @@ Rules:
 3. Then `<kind>=<value>` with kind `i` (UInt32), `s` (non-empty string, taken as is: it may contain `=` or `;`), `g` (Guid, use the existing `parse_guid`) or `b` (base64, use `decode_base64`).
 4. Any other kind, or a missing `=`, is an error. The error message names the input.
 
+**Why it matters.** Every node of a configuration file is named by a textual NodeId, and the server reads thousands of them at each load. A lenient parser would accept typos and create nodes nobody can find; a strict one with a clear message tells the user which line is wrong.
+
+**Before you start**, read:
+
+- §1.2 (the textual form `ns=<n>;<kind>=<value>`);
+- `parse_guid` and `decode_base64` (module 0), which you reuse;
+- `str::trim`, `str::strip_prefix`, `str::split_once` and `str::parse` in the standard library.
+
+**Pitfalls:**
+
+- Splitting the string identifier on `=` or `;` more than once: `s=a=b;c` is the string `a=b;c`. Use `split_once`, which cuts at the **first** separator only.
+- Accepting `s=` (empty string): rule 3 says the string must not be empty.
+- Parsing the namespace as `u32`: `ns=70000;i=1` must be an error, a namespace is a `u16`.
+
+**When you are done.** Try by hand `ns=1;s=a=b`, `i=85`, `ns=x;i=1` and `z=1`, and say what each should give.
+
 Validate: `cargo test -p fastua --lib types::tests::parse_node_ids`
 
 ### Exercise 1.2
@@ -186,6 +202,20 @@ Write `Reader::length`, `Reader::bytes` and `Reader::str`.
 
 Questions to answer in your head before coding: why does `length` take a minimal element size instead of checking after decoding? What happens with `min_elem_size = 0`?
 
+**Why it matters.** Lengths are the most dangerous field of a message: a client controls them, and a decoder that trusts a length allocates or reads whatever the client asks. `length` checks every count against the bytes that are really there before anything is allocated, so a 20-byte message can never cost more than 20 bytes of work.
+
+**Before you start**, read:
+
+- §2.1 and §2.2 (the Reader and the hostile client rule);
+- your `take` from exercise 0.2;
+- `usize::saturating_mul` in the standard library.
+
+**Pitfalls:**
+
+- Multiplying `n * min_elem_size` without saturation: on 32-bit targets, or with a large element size, it overflows and the check passes.
+- Rejecting every count when `min_elem_size` is 0: 0 means "elements may be empty" (for example an array of null Variants could not be bounded), so no size check is possible; accept the count.
+- Copying the bytes in `bytes()`: it must return a slice borrowed from the message, not a `Vec`.
+
 Validate: `cargo test -p fastua --lib codec::tests::hostile_lengths_rejected` and `codec::tests::variants_roundtrip`
 
 ### Exercise 1.3
@@ -196,6 +226,20 @@ Write the encoder `Writer::node_id_flags(id, flags)` and the generic decoder `Re
 
 - The encoder picks the smallest form (table 1.2): two-byte for namespace 0 and id ≤ 255, four-byte for namespace ≤ 255 and id ≤ 65 535, numeric otherwise; String, Guid and Opaque have one form each. `flags` (the ExpandedNodeId bits) is OR-ed into the first byte.
 - The decoder receives the encoding byte already stripped of its flags and reads the body. An unknown form is an error. A null String or ByteString identifier is read as empty.
+
+**Why it matters.** NodeIds are in every request and response, so their size matters: the two-byte form encodes `i=85` in 2 bytes instead of 7. A server must decode all six forms, and should encode the smallest one; some clients compare encodings byte for byte.
+
+**Before you start**, read:
+
+- table 1.2 (the six forms and their encoding bytes 0x00 to 0x05);
+- §2.3 (NodeId in memory);
+- `Reader::guid`, `Writer::string`, `Writer::bytes` and `Writer::raw` in `codec.rs`.
+
+**Pitfalls:**
+
+- Choosing the four-byte form for `ns=0;i=200`: the two-byte form is smaller and must be preferred; the order of the `match` arms matters.
+- Forgetting to OR `flags` into the first byte of every form, not only the numeric ones.
+- Decoding a null String identifier as an error: the statement says to read it as empty.
 
 Validate: `cargo test -p fastua --lib codec::tests::node_id_compact_encodings`
 
@@ -211,6 +255,20 @@ Write `Reader::variant_depth`, `Reader::scalar` and `Writer::variant`.
 
 **How to proceed:** write `scalar` first, as one `match` over the type ids of `types::builtin` (each arm calls the matching `Reader` method: `i32`, `string_owned`, `node_id`, `localized_text`, `extension_object`…), then `variant_depth` for scalars, then arrays and dimensions, then `Writer::variant`. `variants_roundtrip` covers each case; `hostile_lengths_rejected` sends an array that claims 2³¹ − 1 elements and 100 nested Variants, which must fail without allocating or panicking.
 
+**Why it matters.** A Variant can hold any value, arrays and Variants inside Variants. That flexibility is what attackers use: a few bytes can claim two billion elements or nest a thousand levels deep. This decoder is where the server must refuse both, without allocating and without overflowing its stack.
+
+**Before you start**, read:
+
+- §1.3 (the encoding byte: type in bits 0-5, dimensions bit 6, array bit 7) and §2.2 (the hostile client rule);
+- `types::builtin` (the type ids), the `Variant` enum and `VariantArray` in `types.rs`;
+- `Writer::scalar` (already written) and `Reader::diagnostic_info_depth`, which shows the depth check pattern.
+
+**Pitfalls:**
+
+- Allocating with the claimed count before checking it: always go through `length(1)`.
+- Forgetting the depth limit on type 24: a chain of nested Variants then recurses until the stack overflows.
+- Multiplying dimensions with `*`: a hostile product overflows; use `saturating_mul` and compare with the element count.
+
 Validate: `cargo test -p fastua --lib codec::tests::variants_roundtrip` and `codec::tests::hostile_lengths_rejected`
 
 ### Exercise 1.5
@@ -218,6 +276,18 @@ Validate: `cargo test -p fastua --lib codec::tests::variants_roundtrip` and `cod
 **DataValue** · ★☆☆ · `codec.rs`
 
 Write `Reader::data_value` and `Writer::data_value`, following table 1.4. The encoder omits the status when it is Good (0) even if it is `Some(0)`.
+
+**Why it matters.** A DataValue is what a Read returns and what a subscription reports: value, status and timestamps, each optional. The mask byte says which fields follow; a wrong bit or a wrong order shifts every field after it.
+
+**Before you start**, read:
+
+- table 1.4 (the mask bits and the **order** of the fields, which is not the order of the bits: source picoseconds come before the server timestamp);
+- the `DataValue` struct in `types.rs`.
+
+**Pitfalls:**
+
+- Writing the fields in bit order: the source picoseconds (bit 0x10) come right after the source timestamp (0x04), before the server timestamp (0x08).
+- Writing a Good status: the encoder must omit it (no bit, no field) even when it is `Some(0)`.
 
 Validate: `cargo test -p fastua --lib codec::tests::data_value_roundtrip`
 
@@ -230,6 +300,20 @@ Write `Reader::numeric_value_id(encoding: bool) -> Option<(NodeId, u32)>`.
 A ReadValueId is NodeId, AttributeId (UInt32), IndexRange (String), DataEncoding (QualifiedName = UInt16 + String). A WriteValue starts the same way without the DataEncoding (`encoding = false`). Recognise in one go the layout: numeric NodeId (forms 0x00, 0x01, 0x02), attribute id, IndexRange null (`FF FF FF FF`) or empty (`00 00 00 00`), and with `encoding` a namespace 0 and a null or empty name. Return the NodeId and attribute id and advance past the whole prefix. For **any** other input, including a truncated buffer, return `None` and leave the position unchanged.
 
 Constraint: a single slice access for the tail (`buf.get(a..b)?`), no per-field bounds checks.
+
+**Why it matters.** Most Read requests ask for the Value of numeric NodeIds with no range and no encoding: the most common message of a SCADA system. Recognising that exact layout in one comparison, instead of decoding six fields one by one, is one of the reasons fastua answers a Read in microseconds.
+
+**Before you start**, read:
+
+- §2.4 (fast paths);
+- the layouts of ReadValueId and WriteValue in the statement, and the numeric NodeId forms of table 1.2;
+- slice patterns (`[0x00, v, ..]`) in the Rust reference: they match the first bytes of a slice.
+
+**Pitfalls:**
+
+- Advancing `pos` before every check has passed: on `None` the position must be unchanged, so that the slow path can decode the same bytes.
+- Indexing `self.buf[i]` field by field: each index is a bounds check; the constraint asks for one `get(a..b)?` for the tail.
+- Accepting a non-empty IndexRange or a non-zero DataEncoding namespace: those must go to the slow path.
 
 Validate: `cargo test -p fastua --lib codec::tests::numeric_value_id_fast_path`
 
