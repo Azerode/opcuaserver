@@ -9,7 +9,7 @@ The project's rule is that **every CPU cycle counts**. In practice:
 - SignAndEncrypt security adds only a few hundred nanoseconds per request;
 - a feature you do not use (history, alarms, events, detailed diagnostics) costs nothing, or one bit test, to the requests that do not use it.
 
-All numbers come from CI (GitHub runners) and can be reproduced with `cargo run --release --example bench`.
+All numbers come from CI (GitHub runners) and can be reproduced with `cargo run --release --example bench`. They are loopback measurements on one machine; [Load testing](load-testing.md) has the tools for two machines over a network, endurance runs and constrained resources.
 
 ## Measurements
 
@@ -182,3 +182,4 @@ Attempts that did not improve the measurements are not kept, but their result is
 - GitHub runners vary a lot from one job to another (x86 loopback round trip from 7.7 to 30 µs, service from 36 to 54 ns): only compare numbers from **one run**.
 - Before keeping an optimisation, both binaries are compared in an interleaved A/B on the same machine.
 - `cargo test --release --test https latency -- --ignored --nocapture` measures the HTTPS round trip.
+- Every number above is loopback on one machine. For a real network (client and server on two machines), for hours of sustained load, or with limited CPU and memory, see [Load testing](load-testing.md).

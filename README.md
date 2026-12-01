@@ -80,6 +80,7 @@ Each row links to the page that explains the feature (usage and internals) and t
 | [Configuration and operation](docs/configuration.md) | Namespace files, options, limits, Docker, recipes |
 | [Windows and the Windows service](docs/windows-service.md) | Windows build, service install/start/stop, logs, differences with Linux |
 | [Performance](docs/performance.md) | Measurements, techniques, comparison with open62541, rejected experiments |
+| [Load testing](docs/load-testing.md) | Network benchmark on two machines, endurance (soak), limited CPU / memory and noisy neighbours |
 | [Conformance and tests](docs/conformance.md) | Profile, interoperability, what is not implemented, running the tests |
 
 ## Tests
@@ -88,9 +89,11 @@ Each row links to the page that explains the feature (usage and internals) and t
 cargo test
 cargo clippy --all-targets -- -D warnings
 cargo run --release --example bench          # performance measurements
+cargo run --release --example netbench -- run host:4840            # latency over a network
+cargo run --release --example soak -- run host:4840 --duration 8h  # endurance
 ```
 
-The interoperability suites (OPC Foundation .NET stack, node-opcua, open62541, asyncua) and the comparison with open62541 run in CI on x86_64 and aarch64; Windows jobs (x86_64 and ARM64) run the test suite and the benchmark and install, start and stop the service ([`.github/workflows/rust.yml`](.github/workflows/rust.yml)). To run them locally: [Conformance and tests](docs/conformance.md#tests-and-ci).
+The interoperability suites (OPC Foundation .NET stack, node-opcua, open62541, asyncua) and the comparison with open62541 run in CI on x86_64 and aarch64; Windows jobs (x86_64 and ARM64) run the test suite and the benchmark and install, start and stop the service; every job also runs short soaks under CPU and memory limits ([Load testing](docs/load-testing.md)) ([`.github/workflows/rust.yml`](.github/workflows/rust.yml)). To run them locally: [Conformance and tests](docs/conformance.md#tests-and-ci).
 
 ## License
 MIT License
