@@ -45,17 +45,27 @@ Since PR #28 the CI runs the same benchmark on Windows x86_64 (`windows-2022`) a
 |---|---|---|---|---|
 | Read of 1 value, service layer | 35 ns | 36 ns | 61 ns | 52 ns |
 | Read of 100 values, per value | 10 ns | 9.9 ns | 16 ns | 17 ns |
-| Loopback round trip p50 / p99, blocking | 26 / 52 µs | 25 / 33 µs | 26 / 42 µs | 60 / 72 µs |
-| Loopback round trip p50 / p99, server `--busy-poll` | 17 / 25 µs | 13 / 14 µs | 19 / 25 µs | 37 / 47 µs |
-| Loopback round trip p50 / p99, both busy-poll | 8.0 / 12 µs | 6.7 / 8.4 µs | 9.2 / 12 µs | 25 / 32 µs |
 | Server crypto per Read, Basic256Sha256 Sign | 287 ns | 280 ns | 282 ns | 264 ns |
 | Server crypto per Read, Basic256Sha256 SignAndEncrypt | 417 ns | 427 ns | 428 ns | 403 ns |
 | Wall clock read (precise / coarse) | 17 / 4.1 ns | 26 / 4.0 ns | 31 / 8.1 ns | 30 / 1.0 ns |
 
+The loopback round trip varies more from run to run than the gap between the systems, so it is given over five CI runs of the same server code (2026-11-30 and 2026-12-01, the four jobs of each run together), as median (min to max):
+
+| Loopback round trip | Linux x86_64 | Windows x86_64 | Linux aarch64 | Windows aarch64 |
+|---|---|---|---|---|
+| p50, blocking | 21.6 µs (7.6 to 32) | 26.9 µs (24.5 to 48) | 25.4 µs (23.7 to 26.6) | 59.8 µs (57 to 68) |
+| p50, server `--busy-poll` | 14.7 µs (8.7 to 21) | 15.4 µs (12.2 to 26) | 17.3 µs (15.4 to 18.1) | 37.8 µs (37 to 40) |
+| p50, both busy-poll | 9.5 µs (7.7 to 12.5) | 8.3 µs (6.6 to 11.3) | 9.1 µs (8.9 to 9.6) | 25.4 µs (24.9 to 26.7) |
+| p99, blocking | 41.5 µs | 52.5 µs | 29.8 µs | 83.0 µs |
+| p99, server `--busy-poll` | 21.4 µs | 38.7 µs | 20.2 µs | 51.1 µs |
+| p99, both busy-poll | 13.3 µs | 27.9 µs | 11.8 µs | 36.5 µs |
+
 The "blocking" rows use the library default (no spin) on both sides; the `fastua` command busy-polls for 50 µs by default on Windows, which gives the "server `--busy-poll`" row to a client that blocks.
 
 - The service layer is the same code: the gaps there come from the runner hardware and the MSVC toolchain, not from Windows.
-- The network gap is the wake-up of a thread blocked on a socket, and there is no `SO_BUSY_POLL` ([Windows wake-up](#windows-wake-up) below). Since PR #30 the spin loop checks the socket with `ioctlsocket(FIONREAD)` instead of `WSAPoll`: with busy-polling on both sides, x86_64 is at the Linux level (6.7 µs; 15 µs in the PR #29 run). The Windows ARM runner stays slower on every loopback measure, spinning or not.
+- The network gap is the wake-up of a thread blocked on a socket, and there is no `SO_BUSY_POLL` ([Windows wake-up](#windows-wake-up) below). Since PR #30 the spin loop checks the socket with `ioctlsocket(FIONREAD)` instead of `WSAPoll`: with busy-polling on both sides, x86_64 is at the Linux level (median p50 8.3 µs against 9.5 µs on Linux; 15 µs in the PR #29 run). The Windows ARM runner stays slower on every loopback measure, spinning or not.
+- **Linux x86_64 is not slower than Windows.** In a single run the Windows x86_64 p50 can come out 1 to 4 µs lower, and in another run it is the other way round: the two jobs run on different machines and these gaps are within the run-to-run spread. Two things do not change between runs: Linux has a tail half as long (p99 13 µs against 28 µs with both sides spinning), and with 4 or 16 clients it serves 4 to 6 times as many requests per second ([Adaptive busy polling](#adaptive-busy-polling)). Some Linux x86_64 runners even wake a blocked thread almost at once (7.6 µs blocking, the same as spinning), most likely because of the host hardware.
+- Windows busy-polls by default only to make up for its slower wake-up; on Linux the same gain is one option away (`--busy-poll 50`), and spinning costs CPU, so Linux keeps it opt-in.
 - Message signing uses the ARMv8 SHA-2 instructions on Windows on ARM too. The `sha2` crate's own aarch64 backend is behind its `asm` feature, whose assembly does not build with MSVC, so fastua has its own intrinsics backend for that target (`crypto.rs`, `sha256_arm`), chosen at run time. Before PR #29 the portable code ran there: 1 120 ns per Read in Sign mode instead of 265 ns.
 
 ### Windows wake-up
