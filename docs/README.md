@@ -13,6 +13,7 @@ fastua is an OPC UA server written from scratch in Rust, built for the lowest po
 | Secure the traffic, manage certificates and users | [Security](security.md) |
 | Know what fastua implements of the specification | [Conformance and tests](conformance.md) and the map below |
 | See the performance numbers and where they come from | [Performance](performance.md) |
+| Learn by rebuilding the server, with exercises checked by the tests | [Course](../course/README.md) |
 
 ## Contents
 

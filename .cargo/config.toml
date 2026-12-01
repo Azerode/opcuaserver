@@ -2,3 +2,7 @@
 # Visual C++ redistributable (docs/windows-service.md).
 [target.'cfg(all(windows, target_env = "msvc"))']
 rustflags = ["-C", "target-feature=+crt-static"]
+
+# The course's exercise runner: `cargo course list`, `cargo course start 9.3`…
+[alias]
+course = "run --quiet --package fastua-course --"

@@ -110,6 +110,70 @@ fn session_read_write_browse() {
     c.close().unwrap();
 }
 
+/// TranslateBrowsePathsToNodeIds: standard and configured paths, with and
+/// without a reference type, and the failures.
+#[test]
+fn translate_browse_paths() {
+    let dir = temp_config("translate", MACHINE);
+    let addr = start(&dir, Limits::default());
+    let mut c = Client::connect(&addr, "opc.tcp://x").unwrap();
+    c.create_session("translate").unwrap();
+    let hierarchical = NodeId::ns0(ids::HIERARCHICAL_REFERENCES);
+    // (start node, [(reference type, namespace, browse name)])
+    type Path<'a> = (NodeId, Vec<(NodeId, u16, &'a str)>);
+    let paths: [Path; 4] = [
+        (
+            NodeId::ns0(ids::OBJECTS_FOLDER),
+            vec![
+                (hierarchical.clone(), 0, "Server"),
+                (hierarchical.clone(), 0, "ServerStatus"),
+                (hierarchical, 0, "State"),
+            ],
+        ),
+        (
+            NodeId::ns0(ids::OBJECTS_FOLDER),
+            vec![(NodeId::NULL, 2, "Press"), (NodeId::NULL, 2, "DATA"), (NodeId::NULL, 2, "Speed")],
+        ),
+        (NodeId::ns0(ids::OBJECTS_FOLDER), vec![(NodeId::ns0(ids::ORGANIZES), 0, "Nope")]),
+        (NodeId::Numeric(9, 9), vec![(NodeId::NULL, 0, "Server")]),
+    ];
+    let (ty, body) = c
+        .call(ids::TRANSLATE_BROWSE_PATHS_REQUEST, |w| {
+            w.i32(paths.len() as i32);
+            for (start, elements) in &paths {
+                w.node_id(start);
+                w.i32(elements.len() as i32);
+                for (rt, ns, name) in elements {
+                    w.node_id(rt);
+                    w.bool(false);
+                    w.bool(true);
+                    w.qualified_name(&QualifiedName { ns: *ns, name: (*name).into() });
+                }
+            }
+        })
+        .unwrap();
+    assert_eq!(ty, ids::TRANSLATE_BROWSE_PATHS_RESPONSE);
+    let mut r = fastua::codec::Reader::new(body);
+    assert_eq!(fastua::client::skip_response_header(&mut r).unwrap(), status::GOOD);
+    assert_eq!(r.i32().unwrap(), 4);
+    let mut results = Vec::new();
+    for _ in 0..4 {
+        let code = r.u32().unwrap();
+        let n = r.i32().unwrap().max(0);
+        let mut targets = Vec::new();
+        for _ in 0..n {
+            targets.push(r.expanded_node_id().unwrap().node_id);
+            assert_eq!(r.u32().unwrap(), u32::MAX, "remaining path index");
+        }
+        results.push((code, targets));
+    }
+    assert_eq!(results[0], (status::GOOD, vec![NodeId::ns0(ids::SERVER_SERVER_STATUS_STATE)]));
+    assert_eq!(results[1], (status::GOOD, vec![NodeId::Numeric(2, 1)]));
+    assert_eq!(results[2], (status::BAD_NO_MATCH, vec![]));
+    assert_eq!(results[3], (status::BAD_NODE_ID_UNKNOWN, vec![]));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn requests_without_session_are_rejected() {
     let dir = temp_config("nosession", MACHINE);
@@ -128,6 +192,35 @@ fn requests_without_session_are_rejected() {
     let (ty, body) = c.call(999_999, |_| {}).unwrap();
     assert_eq!(ty, ids::SERVICE_FAULT);
     assert_eq!(fastua::client::service_result(body), status::BAD_SERVICE_UNSUPPORTED);
+}
+
+/// A session whose client stops talking expires after its timeout (checked
+/// by the once-a-second sweeper); one that keeps talking does not.
+#[test]
+fn idle_session_expires() {
+    let dir = temp_config("expiry", MACHINE);
+    let limits = Limits { min_session_timeout_ms: 300.0, max_session_timeout_ms: 300.0, ..Limits::default() };
+    let addr = start(&dir, limits);
+    let mut idle = Client::connect(&addr, "opc.tcp://x").unwrap();
+    idle.create_session("idle").unwrap();
+    let mut busy = Client::connect(&addr, "opc.tcp://x").unwrap();
+    busy.create_session("busy").unwrap();
+    let state = [(NodeId::ns0(ids::SERVER_SERVER_STATUS_STATE), 13)];
+    let t = Instant::now();
+    while t.elapsed() < Duration::from_millis(2500) {
+        assert_eq!(busy.read(&state).unwrap()[0].value, Some(Variant::Int32(0)), "an active session stays");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let (ty, body) = idle
+        .call(ids::READ_REQUEST, |w| {
+            w.f64(0.0);
+            w.u32(0);
+            w.i32(0);
+        })
+        .unwrap();
+    assert_eq!(ty, ids::SERVICE_FAULT);
+    assert_eq!(fastua::client::service_result(body), status::BAD_SESSION_ID_INVALID);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

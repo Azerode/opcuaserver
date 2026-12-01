@@ -281,21 +281,25 @@ pub fn compute(
             }
         }
         2351 => out(Variant::Int32(0), status::GOOD | CALCULATED),
-        2352 => out(Variant::Int32(c.good_values().count() as i32), c.count_status_or_good() | CALCULATED),
+        // Count and NumberOfTransitions accept every type (`accepts`): they
+        // look at the raw values, not at their numeric form.
+        2352 => {
+            let n = c.w.values.iter().filter(|s| c.counts_as_good(s.status)).count();
+            out(Variant::Int32(n as i32), c.count_status_or_good() | CALCULATED)
+        }
         11307 | 11308 => {
             let zero = agg == 11307;
             let d = c.state_duration(|f| (f == 0.0) == zero);
             out(dbl(d), c.duration_status() | CALCULATED)
         }
         2355 => {
-            let mut last =
-                c.w.before.filter(|s| c.counts_as_good(s.status)).and_then(|s| value::variant_as_f64(&s.value));
+            let mut last = c.w.before.filter(|s| c.counts_as_good(s.status)).map(|s| &s.value);
             let mut n = 0;
-            for (_, f, _) in c.good_values() {
-                if last.is_some_and(|l| l != f) {
+            for s in c.w.values.iter().filter(|s| c.counts_as_good(s.status)) {
+                if last.is_some_and(|l| *l != s.value) {
                     n += 1;
                 }
-                last = Some(f);
+                last = Some(&s.value);
             }
             out(Variant::Int32(n), c.count_status_or_good() | CALCULATED)
         }
@@ -712,6 +716,24 @@ mod tests {
         let zero = [s(0, 0.0, g), s(3, 1.0, g), s(5, 0.0, g)];
         assert_eq!(val(&run(11307, &zero, 0, 10)), 8000.0);
         assert_eq!(val(&run(11308, &zero, 0, 10)), 2000.0);
+    }
+
+    /// Count and NumberOfTransitions accept strings (`accepts`).
+    #[test]
+    fn count_and_transitions_on_strings() {
+        let st = |t: i64, v: &str| Sample {
+            value: Variant::string(v),
+            status: status::GOOD,
+            source_ts: t * S,
+            server_ts: t * S,
+        };
+        let values = [st(1, "on"), st(2, "on"), st(3, "off"), st(4, "on")];
+        let before = st(0, "off");
+        let w = Window { before: Some(&before), values: &values, after: None };
+        let run = |agg| compute(agg, builtin::STRING, true, &Config::default(), 0, 10 * S, false, 0, &w);
+        assert_eq!(run(2352).value, Variant::Int32(4));
+        // off -> on, on -> off, off -> on.
+        assert_eq!(run(2355).value, Variant::Int32(3));
     }
 
     #[test]
