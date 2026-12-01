@@ -30,8 +30,11 @@ windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Media",
     "Win32_Networking_WinSock",
+    "Win32_Security",
     "Win32_System_IO",
+    "Win32_System_JobObjects",
     "Win32_System_Performance",
+    "Win32_System_ProcessStatus",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
 ] }

@@ -123,10 +123,32 @@ jobs:
           crates/fastua/tests/compare/run.sh target/release/fastua target/release/examples/compare \
             ./open62541_server compare-out
           { echo "### fastua vs open62541 (${{ matrix.arch }})"; cat compare-out/report.md; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Load tests (network benchmark client, soak under resource limits)
+        run: |
+          cargo build --release --locked --example netbench --example soak
+          # netbench against a local server (on two machines: docs/load-testing.md).
+          WORK=$(mktemp -d) crates/fastua/tests/load/server.sh target/release/fastua blocking 24690 &
+          srv=$!
+          for _ in $(seq 100); do (exec 3<>/dev/tcp/127.0.0.1/24690) 2>/dev/null && break; sleep 0.1; done
+          target/release/examples/netbench run 127.0.0.1:24690 --samples 2000 --duration 1 --clients 1,4,16
+          kill "$srv"; wait "$srv" || true
+          # Short soak per scenario; the latency checks are off on shared runners.
+          DURATION=30s WARMUP=10s SOAK_ARGS="--max-p99-ratio 1000 --min-throughput-ratio 0" \
+            crates/fastua/tests/load/constrained.sh target/release/fastua target/release/examples/soak load-out \
+            || status=$?
+          { echo "### Soak under resource limits, Linux ${{ matrix.arch }}"; cat load-out/report.md; } >> "$GITHUB_STEP_SUMMARY"
+          exit ${status:-0}
       - uses: actions/upload-artifact@v4
         with:
           name: fastua-linux-${{ matrix.arch }}
           path: target/release/fastua
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fastua-load-tools-linux-${{ matrix.arch }}
+          path: |
+            target/release/examples/netbench
+            target/release/examples/soak
           if-no-files-found: error
 
   windows:
@@ -222,10 +244,40 @@ jobs:
           & $exe service stop; Check 'stop'
           & $exe service uninstall; Check 'uninstall'
           if (Get-Service fastua -ErrorAction SilentlyContinue) { throw 'service still registered' }
+      - name: Load tests (network benchmark client, soak under resource limits)
+        shell: pwsh
+        run: |
+          cargo build --release --locked --example netbench --example soak
+          if ($LASTEXITCODE -ne 0) { throw "build failed ($LASTEXITCODE)" }
+          # netbench against a local server (on two machines: docs/load-testing.md).
+          $srv = Start-Process -FilePath target\release\fastua.exe -NoNewWindow -PassThru -ArgumentList @(
+            '--config', 'crates\fastua\tests\compare\config', '--pki', (Join-Path $env:RUNNER_TEMP 'netbench-pki'),
+            '--listen', '127.0.0.1:24690', '--trust-all-clients', '--anonymous', 'write',
+            '--endpoints', 'none,basic256sha256-encrypt,ecc-nistp256-aesgcm-encrypt', '--busy-poll', '0')
+          Start-Sleep -Seconds 2
+          target\release\examples\netbench.exe run 127.0.0.1:24690 --samples 2000 --duration 1 --clients 1,4,16
+          $code = $LASTEXITCODE
+          Stop-Process -Id $srv.Id -Force
+          if ($code -ne 0) { throw "netbench failed ($code)" }
+          # Short soak per scenario; the latency checks are off on shared runners.
+          ./crates/fastua/tests/load/constrained.ps1 -Fastua target\release\fastua.exe `
+            -Soak target\release\examples\soak.exe -Out load-out -Duration 30s -Warmup 10s `
+            -SoakArgs @('--max-p99-ratio', '1000', '--min-throughput-ratio', '0')
+          $code = $LASTEXITCODE
+          "### Soak under resource limits, Windows ${{ matrix.arch }}`n$(Get-Content -Raw load-out\report.md)" |
+            Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+          if ($code -ne 0) { throw "load scenarios failed ($code)" }
       - uses: actions/upload-artifact@v4
         with:
           name: fastua-windows-${{ matrix.arch }}
           path: target/release/fastua.exe
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fastua-load-tools-windows-${{ matrix.arch }}
+          path: |
+            target/release/examples/netbench.exe
+            target/release/examples/soak.exe
           if-no-files-found: error
 
   docker:
