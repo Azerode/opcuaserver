@@ -25,7 +25,9 @@ $report = Join-Path $Out 'report.md'
 $config = Join-Path $PSScriptRoot '..\compare\config'
 $work = Join-Path ([IO.Path]::GetTempPath()) ("fastua-load-" + [guid]::NewGuid())
 $cores = [Environment]::ProcessorCount
-$port = 48700
+# Below the ephemeral port range (49152+): the soak clients' own
+# connections cannot hold the next server's port.
+$port = 24700
 $failed = $false
 
 function Wait-Port([int] $p) {

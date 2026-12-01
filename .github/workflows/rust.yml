@@ -127,10 +127,10 @@ jobs:
         run: |
           cargo build --release --locked --example netbench --example soak
           # netbench against a local server (on two machines: docs/load-testing.md).
-          WORK=$(mktemp -d) crates/fastua/tests/load/server.sh target/release/fastua blocking 48690 &
+          WORK=$(mktemp -d) crates/fastua/tests/load/server.sh target/release/fastua blocking 24690 &
           srv=$!
-          for _ in $(seq 100); do (exec 3<>/dev/tcp/127.0.0.1/48690) 2>/dev/null && break; sleep 0.1; done
-          target/release/examples/netbench run 127.0.0.1:48690 --samples 2000 --duration 1 --clients 1,4,16
+          for _ in $(seq 100); do (exec 3<>/dev/tcp/127.0.0.1/24690) 2>/dev/null && break; sleep 0.1; done
+          target/release/examples/netbench run 127.0.0.1:24690 --samples 2000 --duration 1 --clients 1,4,16
           kill "$srv"; wait "$srv" || true
           # Short soak per scenario; the latency checks are off on shared runners.
           DURATION=30s WARMUP=10s SOAK_ARGS="--max-p99-ratio 1000 --min-throughput-ratio 0" \
@@ -252,10 +252,10 @@ jobs:
           # netbench against a local server (on two machines: docs/load-testing.md).
           $srv = Start-Process -FilePath target\release\fastua.exe -NoNewWindow -PassThru -ArgumentList @(
             '--config', 'crates\fastua\tests\compare\config', '--pki', (Join-Path $env:RUNNER_TEMP 'netbench-pki'),
-            '--listen', '127.0.0.1:48690', '--trust-all-clients', '--anonymous', 'write',
+            '--listen', '127.0.0.1:24690', '--trust-all-clients', '--anonymous', 'write',
             '--endpoints', 'none,basic256sha256-encrypt,ecc-nistp256-aesgcm-encrypt', '--busy-poll', '0')
           Start-Sleep -Seconds 2
-          target\release\examples\netbench.exe run 127.0.0.1:48690 --samples 2000 --duration 1 --clients 1,4,16
+          target\release\examples\netbench.exe run 127.0.0.1:24690 --samples 2000 --duration 1 --clients 1,4,16
           $code = $LASTEXITCODE
           Stop-Process -Id $srv.Id -Force
           if ($code -ne 0) { throw "netbench failed ($code)" }

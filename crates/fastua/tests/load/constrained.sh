@@ -30,7 +30,9 @@ mkdir -p "$out"
 work=$(mktemp -d)
 sudo=()
 [ "$(id -u)" -ne 0 ] && sudo=(sudo -n)
-port=48700
+# Below the ephemeral port ranges (Linux 32768+, Windows 49152+): the soak
+# clients' own connections cannot hold the next server's port.
+port=24700
 cores=$(nproc)
 server=0 hog=0
 cleanup() {
