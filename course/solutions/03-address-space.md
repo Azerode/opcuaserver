@@ -56,17 +56,29 @@ How it works:
 
 1. Deserialize with `serde_json::from_str::<RawFile>`; map the error with the path.
 2. Check the namespace URI; default the name to the URI.
-3. For each group and item: parse the NodeId, the type, the EURange, the history and the alarm or dialog, returning an error with path and item name at the first failure.
-4. Build and return the `NamespaceConfig`.
+3. For each group, map each item through `parse_item` and prefix its error with the path and the item name; stop at the first failure.
+4. `parse_item`: parse the NodeId, the type, the EURange (`parse_eu_range`), the history and the alarm or dialog.
+5. Build and return the `NamespaceConfig`.
 
 How it works:
 
-The structure is a loop over groups and items that converts each `RawItem` into an `ItemConfig`, with an early `return Err(..)` at each failed check. The details worth noticing:
+`parse_file` loops over the groups; `parse_item` converts one `RawItem` into an `ItemConfig`, with an early `return Err(..)` at each failed check. The item's errors name only the problem: the caller adds the path and the item name in one place.
 
 ```rust
-let node_id = NodeId::parse(&it.node_id)
-    .map_err(|e| format!("{}: item '{}': {e}", path.display(), it.name))?
-    .with_namespace(0);
+let items = g
+    .items
+    .into_iter()
+    .map(|it| {
+        let name = it.name.clone();
+        parse_item(it).map_err(|e| format!("{}: item '{name}': {e}", path.display()))
+    })
+    .collect::<Result<_, _>>()?;
+```
+
+- Collecting an iterator of `Result` into `Result<Vec<_>, _>` stops at the first `Err`.
+
+```rust
+let node_id = NodeId::parse(&it.node_id)?.with_namespace(0);
 ```
 
 - `with_namespace(0)`: `ItemConfig::node_id` is documented as "namespace index 0; the real index is set by the server". The builder calls `with_namespace(ns)` with the assigned index.
@@ -74,12 +86,12 @@ let node_id = NodeId::parse(&it.node_id)
 ```rust
 let eu_range = match it.eu_range {
     None => None,
-    Some(RawRange::Object { low, high } | RawRange::Pair(low, high)) => {
-        if !(low.is_finite() && high.is_finite() && low <= high) { return Err(/* invalid EURange */) }
-        if crate::value::bits_as_f64(data_type, 0).is_none() { return Err(/* EURange needs a numeric Type */) }
-        Some((low, high))
-    }
+    Some(RawRange::Object { low, high } | RawRange::Pair(low, high)) => Some(parse_eu_range(low, high, data_type)?),
 };
+// parse_eu_range:
+if !(low.is_finite() && high.is_finite() && low <= high) { return Err(/* invalid EURange */) }
+if crate::value::bits_as_f64(data_type, 0).is_none() { return Err(/* EURange needs a numeric Type */) }
+Ok((low, high))
 ```
 
 - `RawRange` is an `#[serde(untagged)]` enum: serde tries `{"Low", "High"}` then `[low, high]`. The or-pattern binds both forms at once.
@@ -95,8 +107,8 @@ let history = match (it.historizing, it.history_capacity) {
 let alarm = match (it.alarm, it.dialog) {
     (None, None) => None,
     (Some(_), Some(_)) => return Err(/* exclusive */),
-    (Some(a), None) => Some(parse_alarm(a, data_type).map_err(/* prefix */)?),
-    (None, Some(d)) => Some(parse_dialog(d, data_type).map_err(/* prefix */)?),
+    (Some(a), None) => Some(parse_alarm(a, data_type).map_err(|e| format!("Alarm: {e}"))?),
+    (None, Some(d)) => Some(parse_dialog(d, data_type).map_err(|e| format!("Dialog: {e}"))?),
 };
 ```
 
@@ -111,7 +123,7 @@ Error messages carry the file path and the item name because they are shown to a
 
 ## Solution 3.3
 
-**Loading a directory** · [`list_files`](../../crates/fastua/src/config.rs#L340), [`load_dir`](../../crates/fastua/src/config.rs#L361)
+**Loading a directory** · [`list_files`](../../crates/fastua/src/config.rs#L330), [`load_dir`](../../crates/fastua/src/config.rs#L351)
 
 **Approach, step by step:**
 

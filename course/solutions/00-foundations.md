@@ -173,7 +173,7 @@ How it works:
 
 ## Solution 0.5
 
-**Base64 by hand** · [`decode_base64`](../../crates/fastua/src/types.rs#L161), [`encode_base64`](../../crates/fastua/src/json.rs#L1068)
+**Base64 by hand** · [`decode_base64`](../../crates/fastua/src/types.rs#L161), [`encode_base64`](../../crates/fastua/src/json.rs#L1099)
 
 **Approach, step by step:**
 

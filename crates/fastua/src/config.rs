@@ -189,61 +189,51 @@ pub fn parse_file(path: &Path, text: &str) -> Result<NamespaceConfig, String> {
     }
     let mut groups = Vec::with_capacity(raw.groups.len());
     for g in raw.groups {
-        let mut items = Vec::with_capacity(g.items.len());
-        for it in g.items {
-            let node_id = NodeId::parse(&it.node_id)
-                .map_err(|e| format!("{}: item '{}': {e}", path.display(), it.name))?
-                .with_namespace(0);
-            let data_type = parse_type(&it.data_type).ok_or_else(|| {
-                format!("{}: item '{}': unsupported type '{}'", path.display(), it.name, it.data_type)
-            })?;
-            let eu_range = match it.eu_range {
-                None => None,
-                Some(RawRange::Object { low, high } | RawRange::Pair(low, high)) => {
-                    if !(low.is_finite() && high.is_finite() && low <= high) {
-                        return Err(format!("{}: item '{}': invalid EURange [{low}, {high}]", path.display(), it.name));
-                    }
-                    if crate::value::bits_as_f64(data_type, 0).is_none() {
-                        return Err(format!("{}: item '{}': EURange needs a numeric Type", path.display(), it.name));
-                    }
-                    Some((low, high))
-                }
-            };
-            let history = match (it.historizing, it.history_capacity) {
-                (false, _) => None,
-                (true, Some(0)) => {
-                    return Err(format!("{}: item '{}': HistoryCapacity must be > 0", path.display(), it.name))
-                }
-                (true, cap) => Some(cap.map_or(crate::history::DEFAULT_CAPACITY, |c| c as usize)),
-            };
-            let alarm = match (it.alarm, it.dialog) {
-                (None, None) => None,
-                (Some(_), Some(_)) => {
-                    return Err(format!("{}: item '{}': Alarm and Dialog are exclusive", path.display(), it.name))
-                }
-                (Some(a), None) => Some(
-                    parse_alarm(a, data_type)
-                        .map_err(|e| format!("{}: item '{}': Alarm: {e}", path.display(), it.name))?,
-                ),
-                (None, Some(d)) => Some(
-                    parse_dialog(d, data_type)
-                        .map_err(|e| format!("{}: item '{}': Dialog: {e}", path.display(), it.name))?,
-                ),
-            };
-            items.push(ItemConfig {
-                name: it.name,
-                node_id,
-                data_type,
-                writable: it.writable,
-                eu_range,
-                history,
-                alarm,
-            });
-        }
+        let items = g
+            .items
+            .into_iter()
+            .map(|it| {
+                let name = it.name.clone();
+                parse_item(it).map_err(|e| format!("{}: item '{name}': {e}", path.display()))
+            })
+            .collect::<Result<_, _>>()?;
         groups.push(GroupConfig { name: g.name, items });
     }
     let uri = raw.namespace.trim().to_string();
     Ok(NamespaceConfig { source: path.to_path_buf(), name: raw.name.unwrap_or_else(|| uri.clone()), uri, groups })
+}
+
+/// Checks one item of a namespace file; errors name only the problem.
+fn parse_item(it: RawItem) -> Result<ItemConfig, String> {
+    let node_id = NodeId::parse(&it.node_id)?.with_namespace(0);
+    let data_type = parse_type(&it.data_type).ok_or_else(|| format!("unsupported type '{}'", it.data_type))?;
+    let eu_range = match it.eu_range {
+        None => None,
+        Some(RawRange::Object { low, high } | RawRange::Pair(low, high)) => Some(parse_eu_range(low, high, data_type)?),
+    };
+    let history = match (it.historizing, it.history_capacity) {
+        (false, _) => None,
+        (true, Some(0)) => return Err("HistoryCapacity must be > 0".into()),
+        (true, cap) => Some(cap.map_or(crate::history::DEFAULT_CAPACITY, |c| c as usize)),
+    };
+    let alarm = match (it.alarm, it.dialog) {
+        (None, None) => None,
+        (Some(_), Some(_)) => return Err("Alarm and Dialog are exclusive".into()),
+        (Some(a), None) => Some(parse_alarm(a, data_type).map_err(|e| format!("Alarm: {e}"))?),
+        (None, Some(d)) => Some(parse_dialog(d, data_type).map_err(|e| format!("Dialog: {e}"))?),
+    };
+    Ok(ItemConfig { name: it.name, node_id, data_type, writable: it.writable, eu_range, history, alarm })
+}
+
+/// EURange: finite, ordered, and only on numeric types.
+fn parse_eu_range(low: f64, high: f64, data_type: u8) -> Result<(f64, f64), String> {
+    if !(low.is_finite() && high.is_finite() && low <= high) {
+        return Err(format!("invalid EURange [{low}, {high}]"));
+    }
+    if crate::value::bits_as_f64(data_type, 0).is_none() {
+        return Err("EURange needs a numeric Type".into());
+    }
+    Ok((low, high))
 }
 
 fn parse_alarm(a: RawAlarm, data_type: u8) -> Result<crate::alarms::AlarmConfig, String> {

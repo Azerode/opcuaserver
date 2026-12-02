@@ -134,43 +134,17 @@ pub(super) fn transfer_subscriptions(ctx: &mut Ctx, h: &RequestHeader, r: &mut R
     for &id in &ids {
         if let Some(sub) = lock(&s).find(id) {
             // Already ours.
-            w.u32(status::GOOD);
-            let avail: Vec<u32> = sub.available().collect();
-            w.i32(avail.len() as i32);
-            avail.iter().for_each(|&q| w.u32(q));
+            write_transferred(w, sub);
             continue;
         }
-        let mut found: Option<Result<Subscription, ()>> = None;
-        for other in ctx.server.sessions() {
-            if Arc::ptr_eq(&other, &s) {
-                continue;
-            }
-            let mut os = lock(&other);
-            if os.subs.iter().any(|x| x.id == id) {
-                if *other.identity.lock().unwrap_or_else(|e| e.into_inner()) != identity {
-                    found = Some(Err(()));
-                } else {
-                    let sub = os.remove(id).unwrap();
-                    // The old session learns where its subscription went.
-                    os.status_change(id, sub.sequence(), GOOD_SUBSCRIPTION_TRANSFERRED);
-                    found = Some(Ok(sub));
-                }
-                break;
-            }
-        }
-        if found.is_none() {
-            found = ctx.server.adopt(id, &identity);
-        }
+        let found = take_from_other_session(ctx, &s, id, &identity).or_else(|| ctx.server.adopt(id, &identity));
         match found {
             Some(Ok(mut sub)) => {
                 if send_initial {
                     sub.resend_initial_values();
                 }
                 sub.reset_timers(now);
-                w.u32(status::GOOD);
-                let avail: Vec<u32> = sub.available().collect();
-                w.i32(avail.len() as i32);
-                avail.iter().for_each(|&q| w.u32(q));
+                write_transferred(w, &sub);
                 lock(&s).subs.push(sub);
                 crate::log!("subscription {id} transferred to session {}", s.id);
             }
@@ -272,6 +246,36 @@ fn write_aggregate_result(w: &mut Writer, (start, interval, config): crate::subs
 }
 
 /// MonitoringParameters; `Err` is a per-item status for an unusable filter.
+/// Takes subscription `id` from another live session of the same user:
+/// `None` if no session has it, `Some(Err(()))` if its user differs.
+fn take_from_other_session(ctx: &Ctx, s: &Arc<Session>, id: u32, identity: &str) -> Option<Result<Subscription, ()>> {
+    for other in ctx.server.sessions() {
+        if Arc::ptr_eq(&other, s) {
+            continue;
+        }
+        let mut os = lock(&other);
+        if !os.subs.iter().any(|x| x.id == id) {
+            continue;
+        }
+        if **other.identity.lock().unwrap_or_else(|e| e.into_inner()) != *identity {
+            return Some(Err(()));
+        }
+        let sub = os.remove(id).unwrap();
+        // The old session learns where its subscription went.
+        os.status_change(id, sub.sequence(), GOOD_SUBSCRIPTION_TRANSFERRED);
+        return Some(Ok(sub));
+    }
+    None
+}
+
+/// Writes a TransferResult: Good and the sequence numbers still available.
+fn write_transferred(w: &mut Writer, sub: &Subscription) {
+    w.u32(status::GOOD);
+    let avail: Vec<u32> = sub.available().collect();
+    w.i32(avail.len() as i32);
+    avail.iter().for_each(|&q| w.u32(q));
+}
+
 fn read_parameters(r: &mut Reader) -> DResult<Result<(ItemParams, Special), u32>> {
     let client_handle = r.u32()?;
     let sampling_ms = r.f64()?;
@@ -290,26 +294,8 @@ fn read_parameters(r: &mut Reader) -> DResult<Result<(ItemParams, Special), u32>
     match type_id.as_ns0() {
         Some(0) if enc == 0 => {}
         Some(ids::DATA_CHANGE_FILTER_ENCODING) if enc == 1 => {
-            let mut b = Reader::new(body);
-            let (Ok(trigger), Ok(deadband_type), Ok(deadband)) = (b.u32(), b.u32(), b.f64()) else {
-                return Ok(Err(BAD_MONITORED_ITEM_FILTER_INVALID));
-            };
-            p.filter_present = true;
-            p.filter.trigger = trigger;
-            match deadband_type {
-                0 => {}
-                1 => p.filter.deadband = if deadband == 0.0 { 0.0 } else { deadband },
-                2 => {
-                    if !(0.0..=100.0).contains(&deadband) {
-                        return Ok(Err(BAD_DEADBAND_FILTER_INVALID));
-                    }
-                    p.percent_deadband = true;
-                    p.filter.deadband = deadband;
-                }
-                _ => return Ok(Err(BAD_DEADBAND_FILTER_INVALID)),
-            }
-            if deadband_type == 1 && !(deadband >= 0.0 && deadband.is_finite()) {
-                return Ok(Err(BAD_DEADBAND_FILTER_INVALID));
+            if let Err(code) = read_data_change_filter(body, &mut p) {
+                return Ok(Err(code));
             }
         }
         Some(ids::EVENT_FILTER_ENCODING) if enc == 1 => {
@@ -320,22 +306,50 @@ fn read_parameters(r: &mut Reader) -> DResult<Result<(ItemParams, Special), u32>
             return Ok(Ok((p, Special::Events(ef.0, ef.1))));
         }
         Some(ids::AGGREGATE_FILTER_ENCODING) if enc == 1 => {
-            let mut b = Reader::new(body);
-            let spec = (|| {
-                Ok::<_, crate::codec::DecodeError>(crate::subscription::AggSpec {
-                    start: b.i64()?,
-                    aggregate: b.node_id()?.as_ns0().unwrap_or(0),
-                    interval_ms: b.f64()?,
-                    config: crate::aggregates::Config::decode(&mut b)?,
-                })
-            })();
-            let Ok(spec) = spec else { return Ok(Err(BAD_MONITORED_ITEM_FILTER_INVALID)) };
+            let Ok(spec) = read_aggregate_filter(body) else { return Ok(Err(BAD_MONITORED_ITEM_FILTER_INVALID)) };
             p.filter_present = true;
             return Ok(Ok((p, Special::Aggregate(spec))));
         }
         _ => return Ok(Err(BAD_MONITORED_ITEM_FILTER_INVALID)),
     }
     Ok(Ok((p, Special::None)))
+}
+
+/// DataChangeFilter: trigger and deadband, checked (Part 4, 7.22.2).
+fn read_data_change_filter(body: &[u8], p: &mut ItemParams) -> Result<(), u32> {
+    let mut b = Reader::new(body);
+    let (Ok(trigger), Ok(deadband_type), Ok(deadband)) = (b.u32(), b.u32(), b.f64()) else {
+        return Err(BAD_MONITORED_ITEM_FILTER_INVALID);
+    };
+    p.filter_present = true;
+    p.filter.trigger = trigger;
+    match deadband_type {
+        0 => {}
+        1 => p.filter.deadband = if deadband == 0.0 { 0.0 } else { deadband },
+        2 => {
+            if !(0.0..=100.0).contains(&deadband) {
+                return Err(BAD_DEADBAND_FILTER_INVALID);
+            }
+            p.percent_deadband = true;
+            p.filter.deadband = deadband;
+        }
+        _ => return Err(BAD_DEADBAND_FILTER_INVALID),
+    }
+    if deadband_type == 1 && !(deadband >= 0.0 && deadband.is_finite()) {
+        return Err(BAD_DEADBAND_FILTER_INVALID);
+    }
+    Ok(())
+}
+
+/// AggregateFilter: start, aggregate type, processing interval and configuration.
+fn read_aggregate_filter(body: &[u8]) -> DResult<crate::subscription::AggSpec> {
+    let mut b = Reader::new(body);
+    Ok(crate::subscription::AggSpec {
+        start: b.i64()?,
+        aggregate: b.node_id()?.as_ns0().unwrap_or(0),
+        interval_ms: b.f64()?,
+        config: crate::aggregates::Config::decode(&mut b)?,
+    })
 }
 
 pub(super) fn create_monitored_items(ctx: &mut Ctx, h: &RequestHeader, r: &mut Reader, w: &mut Writer) -> SResult {

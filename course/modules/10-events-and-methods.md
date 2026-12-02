@@ -72,7 +72,7 @@ An [`EventItem`](../../crates/fastua/src/events.rs#L1065) has a queue of field l
 
 ### 2.7 Call
 
-[`call`](../../crates/fastua/src/services/subscription.rs#L647) decodes each request and asks [`call_method`](../../crates/fastua/src/services/subscription.rs#L683). Condition methods (Acknowledge, Enable, Shelve…) go to `alarms::call` first (module 13). Otherwise the object and the method must exist and be linked by HasComponent; the two server methods implemented are `GetMonitoredItems` (the server and client handles of a subscription's items) and `ResendData` (report every item's current value again). Both take one UInt32 argument, checked by [`subscription_argument`](../../crates/fastua/src/services/subscription.rs#L785).
+[`call`](../../crates/fastua/src/services/subscription.rs#L661) decodes each request and asks [`call_method`](../../crates/fastua/src/services/subscription.rs#L697). Condition methods (Acknowledge, Enable, Shelve…) go to `alarms::call` first (module 13). Otherwise the object and the method must exist and be linked by HasComponent; the two server methods implemented are `GetMonitoredItems` (the server and client handles of a subscription's items) and `ResendData` (report every item's current value again). Both take one UInt32 argument, checked by [`subscription_argument`](../../crates/fastua/src/services/subscription.rs#L799).
 
 ## 3. Exercises
 
