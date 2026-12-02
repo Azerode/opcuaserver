@@ -172,7 +172,7 @@ The whole server lives in the [`crates/fastua`](../crates/fastua) crate.
 | [`aggregates.rs`](../crates/fastua/src/aggregates.rs) | Aggregates | Part 13 |
 | [`alarms.rs`](../crates/fastua/src/alarms.rs) | Alarms and conditions | Part 9 |
 | [`diagnostics.rs`](../crates/fastua/src/diagnostics.rs) | Diagnostic counters | Part 5 §6.3 |
-| [`client.rs`](../crates/fastua/src/client.rs) | Minimal client for tests and benchmarks (not a general-purpose client) | — |
+| [`client/`](../crates/fastua/src/client/mod.rs) | Minimal client for tests and benchmarks (not a general-purpose client): connection, secure channel, session, services | — |
 
 Other directories:
 
