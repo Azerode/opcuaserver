@@ -4,7 +4,7 @@
 
 ## Solution 6.1
 
-**Attributes of every NodeClass** · [`attribute_value`](../../crates/fastua/src/services/attribute.rs#L268)
+**Attributes of every NodeClass** · [`attribute_value`](../../crates/fastua/src/services/attribute.rs#L274)
 
 The function is one `match` on `(attribute, &node.kind)`:
 
@@ -51,7 +51,7 @@ How it works:
 
 ## Solution 6.2
 
-**Read** · [`read`](../../crates/fastua/src/services/attribute.rs#L316), [`write_attribute`](../../crates/fastua/src/services/attribute.rs#L115), [`write_cell`](../../crates/fastua/src/services/attribute.rs#L57)
+**Read** · [`read`](../../crates/fastua/src/services/attribute.rs#L322), [`write_attribute`](../../crates/fastua/src/services/attribute.rs#L121), [`write_cell`](../../crates/fastua/src/services/attribute.rs#L63)
 
 The loop body:
 
@@ -93,7 +93,7 @@ How it works:
 
 ## Solution 6.3
 
-**Write** · [`write`](../../crates/fastua/src/services/attribute.rs#L371)
+**Write** · [`write`](../../crates/fastua/src/services/attribute.rs#L377)
 
 The per-item closure:
 
@@ -140,7 +140,7 @@ How it works:
 
 ## Solution 6.4
 
-**Index ranges** · [`parse_range`](../../crates/fastua/src/services/attribute.rs#L130), [`apply_range`](../../crates/fastua/src/services/attribute.rs#L154), [`splice_range`](../../crates/fastua/src/services/attribute.rs#L191)
+**Index ranges** · [`parse_range`](../../crates/fastua/src/services/attribute.rs#L136), [`apply_range`](../../crates/fastua/src/services/attribute.rs#L160), [`splice_range`](../../crates/fastua/src/services/attribute.rs#L197)
 
 **Approach, step by step:**
 
@@ -185,7 +185,7 @@ How it works:
 
 ## Solution 6.5
 
-**Browse and BrowseNext** · [`BrowseSpec::matches`](../../crates/fastua/src/services/view.rs#L18), [`write_reference`](../../crates/fastua/src/services/view.rs#L30), [`browse_refs`](../../crates/fastua/src/services/view.rs#L61), [`browse_one`](../../crates/fastua/src/services/view.rs#L87), [`browse_next`](../../crates/fastua/src/services/view.rs#L190)
+**Browse and BrowseNext** · [`BrowseSpec::matches`](../../crates/fastua/src/services/view.rs#L22), [`write_reference`](../../crates/fastua/src/services/view.rs#L34), [`browse_refs`](../../crates/fastua/src/services/view.rs#L65), [`browse_one`](../../crates/fastua/src/services/view.rs#L91), [`browse_next`](../../crates/fastua/src/services/view.rs#L194)
 
 **Approach, step by step:**
 
@@ -227,7 +227,7 @@ How it works:
 
 ## Solution 6.6
 
-**TranslateBrowsePaths** · [`translate`](../../crates/fastua/src/services/view.rs#L226), [`PathElement::decode`](../../crates/fastua/src/services/view.rs#L268), [`PathElement::reference`](../../crates/fastua/src/services/view.rs#L273), [`follow_path`](../../crates/fastua/src/services/view.rs#L286)
+**TranslateBrowsePaths** · [`translate`](../../crates/fastua/src/services/view.rs#L230), [`PathElement::decode`](../../crates/fastua/src/services/view.rs#L272), [`PathElement::reference`](../../crates/fastua/src/services/view.rs#L277), [`follow_path`](../../crates/fastua/src/services/view.rs#L290)
 
 The walk:
 

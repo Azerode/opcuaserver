@@ -1,8 +1,12 @@
 //! View service set (Part 4 §5.8): Browse, BrowseNext,
 //! TranslateBrowsePathsToNodeIds, RegisterNodes, UnregisterNodes.
 
-use super::*;
-use crate::server::{random_bytes, ContinuationPoint};
+use super::{begin, check_count, decode_err, session, Ctx, RequestHeader, SResult};
+use crate::address_space::{is_known_ref_type, ref_type_matches, AddressSpace, NodeClass, Ref};
+use crate::codec::{Reader, Writer};
+use crate::server::{random_bytes, ContinuationPoint, Session};
+use crate::types::{ids, status, NodeId, QualifiedName};
+use std::sync::Arc;
 
 #[derive(Clone, Copy)]
 struct BrowseSpec {

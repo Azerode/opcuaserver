@@ -1,8 +1,14 @@
 //! Attribute service set (Part 4 §5.10): Read and Write, index ranges,
 //! and the value of every non-Value attribute.
 
-use super::*;
+use super::{begin, check_count, decode_err, session_ref, Ctx, RequestHeader, SResult};
+use crate::address_space::{
+    encode_server_status, AddressSpace, Node, NodeKind, ValueSource, ACCESS_READ, ACCESS_WRITE,
+};
+use crate::codec::{Reader, Writer};
+use crate::types::{builtin, ids, now_ticks, status, DataValue, NodeId, Variant, VariantArray};
 use crate::value::ValueCell;
+use std::sync::atomic::Ordering;
 
 pub mod attr {
     pub const NODE_ID: u32 = 1;

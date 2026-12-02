@@ -236,7 +236,7 @@ How it works:
 
 ## Solution 8.6
 
-**Channel-bound signature data** · [`ecc_signature_data`](../../crates/fastua/src/services/session.rs#L315)
+**Channel-bound signature data** · [`ecc_signature_data`](../../crates/fastua/src/services/session.rs#L320)
 
 **Approach, step by step:**
 
@@ -271,7 +271,7 @@ How it works:
 
 ## Solution 8.7
 
-**EccEncryptedSecret** · [`decrypt_ecc_secret`](../../crates/fastua/src/services/session.rs#L53)
+**EccEncryptedSecret** · [`decrypt_ecc_secret`](../../crates/fastua/src/services/session.rs#L58)
 
 **Approach, step by step:**
 
@@ -858,7 +858,7 @@ How it works:
 
 ## Solution 8.10
 
-**CreateSession** · [`create_session`](../../crates/fastua/src/services/session.rs#L166), [`CreateSessionRequest`](../../crates/fastua/src/services/session.rs#L139), [`check_channel`](../../crates/fastua/src/services/session.rs#L221), [`revised_timeout`](../../crates/fastua/src/services/session.rs#L257), [`sign_client_nonce`](../../crates/fastua/src/services/session.rs#L267), [`audit_create_session`](../../crates/fastua/src/services/session.rs#L295)
+**CreateSession** · [`create_session`](../../crates/fastua/src/services/session.rs#L171), [`CreateSessionRequest`](../../crates/fastua/src/services/session.rs#L144), [`check_channel`](../../crates/fastua/src/services/session.rs#L226), [`revised_timeout`](../../crates/fastua/src/services/session.rs#L262), [`sign_client_nonce`](../../crates/fastua/src/services/session.rs#L272), [`audit_create_session`](../../crates/fastua/src/services/session.rs#L300)
 
 **Approach, step by step:**
 
@@ -1066,7 +1066,7 @@ How it works:
 
 ## Solution 8.11
 
-**ActivateSession and user tokens** · [`activate_session_inner`](../../crates/fastua/src/services/session.rs#L417), [`ActivateSessionRequest`](../../crates/fastua/src/services/session.rs#L390), [`verify_client_signature`](../../crates/fastua/src/services/session.rs#L447), [`authenticate`](../../crates/fastua/src/services/session.rs#L477), [`user_name_login`](../../crates/fastua/src/services/session.rs#L496), [`x509_login`](../../crates/fastua/src/services/session.rs#L522), [`bind`](../../crates/fastua/src/services/session.rs#L567)
+**ActivateSession and user tokens** · [`activate_session_inner`](../../crates/fastua/src/services/session.rs#L422), [`ActivateSessionRequest`](../../crates/fastua/src/services/session.rs#L395), [`verify_client_signature`](../../crates/fastua/src/services/session.rs#L452), [`authenticate`](../../crates/fastua/src/services/session.rs#L482), [`user_name_login`](../../crates/fastua/src/services/session.rs#L501), [`x509_login`](../../crates/fastua/src/services/session.rs#L527), [`bind`](../../crates/fastua/src/services/session.rs#L572)
 
 **Approach, step by step:**
 

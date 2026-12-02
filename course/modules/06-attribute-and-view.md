@@ -44,7 +44,7 @@ A Browse ([§5.9.2](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.9
 
 ### 2.1 Read, item by item
 
-[`read`](../../crates/fastua/src/services/attribute.rs#L316) checks the session, decodes `maxAge` and `TimestampsToReturn` into a `Timestamps { source, server }`, bounds the item count with `length(16)` (the minimal size of a ReadValueId) and `check_count`, writes the response header and the count, and then, for each item:
+[`read`](../../crates/fastua/src/services/attribute.rs#L322) checks the session, decodes `maxAge` and `TimestampsToReturn` into a `Timestamps { source, server }`, bounds the item count with `length(16)` (the minimal size of a ReadValueId) and `check_count`, writes the response header and the count, and then, for each item:
 
 1. decodes it with the fast path `numeric_value_id(true)` (module 1) or field by field;
 2. finds the node (`space.get`), writes `BadNodeIdUnknown` if absent;
@@ -55,7 +55,7 @@ The response is written while the request is decoded: no list of results is buil
 
 ### 2.2 Write
 
-[`write`](../../crates/fastua/src/services/attribute.rs#L371) evaluates each `WriteValue` in a closure returning `Result<(), u32>`, so that `?` and `return Err(code)` give the per-item status. Only the Value attribute of a configured variable can be written (its source is a `Cell`); the type of the value must be exactly the cell's (no arrays, no null strings); the client may give a source timestamp (default: now) and a status, but not a server timestamp. When someone subscribes to events, each write also raises an `AuditWriteUpdateEventType` with the old and new values (module 10); otherwise auditing costs one relaxed load per request.
+[`write`](../../crates/fastua/src/services/attribute.rs#L377) evaluates each `WriteValue` in a closure returning `Result<(), u32>`, so that `?` and `return Err(code)` give the per-item status. Only the Value attribute of a configured variable can be written (its source is a `Cell`); the type of the value must be exactly the cell's (no arrays, no null strings); the client may give a source timestamp (default: now) and a status, but not a server timestamp. When someone subscribes to events, each write also raises an `AuditWriteUpdateEventType` with the old and new values (module 10); otherwise auditing costs one relaxed load per request.
 
 ### 2.3 Index ranges
 
@@ -63,11 +63,11 @@ Configured variables are scalars, so ranges apply to String and ByteString value
 
 ### 2.4 Browse and continuation points
 
-`browse` resolves each description, then [`browse_one`](../../crates/fastua/src/services/view.rs#L87) encodes up to `max` matching references (`browse_refs`, which uses `BrowseSpec::matches` and `write_reference`). If more remain, it stores a `ContinuationPoint` in the session: 16 random bytes of id, the **snapshot** (`Arc<AddressSpace>`), the node, the filter and the index in the node's reference list where browsing resumes. Keeping the snapshot makes a continuation point stable across a reload: the client finishes browsing the version it started with. The number of continuation points per session is bounded (`max_browse_continuation_points`, `BadNoContinuationPoints` beyond).
+`browse` resolves each description, then [`browse_one`](../../crates/fastua/src/services/view.rs#L91) encodes up to `max` matching references (`browse_refs`, which uses `BrowseSpec::matches` and `write_reference`). If more remain, it stores a `ContinuationPoint` in the session: 16 random bytes of id, the **snapshot** (`Arc<AddressSpace>`), the node, the filter and the index in the node's reference list where browsing resumes. Keeping the snapshot makes a continuation point stable across a reload: the client finishes browsing the version it started with. The number of continuation points per session is bounded (`max_browse_continuation_points`, `BadNoContinuationPoints` beyond).
 
 ### 2.5 TranslateBrowsePaths
 
-[`translate`](../../crates/fastua/src/services/view.rs#L226) keeps two vectors of node positions, `current` and `next`, swapped at each element of the path: a breadth-first walk where duplicates are removed at each step. A null reference type means `References` with subtypes. The targets are returned with `RemainingPathIndex = u32::MAX` (the whole path was resolved locally).
+[`translate`](../../crates/fastua/src/services/view.rs#L230) keeps two vectors of node positions, `current` and `next`, swapped at each element of the path: a breadth-first walk where duplicates are removed at each step. A null reference type means `References` with subtypes. The targets are returned with `RemainingPathIndex = u32::MAX` (the whole path was resolved locally).
 
 ## 3. Exercises
 
