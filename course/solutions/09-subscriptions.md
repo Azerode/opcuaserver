@@ -4,7 +4,7 @@
 
 ## Solution 9.1
 
-**Revising subscription parameters** · [`SubParams::revise`](../../crates/fastua/src/subscription.rs#L742)
+**Revising subscription parameters** · [`SubParams::revise`](../../crates/fastua/src/subscription/mod.rs#L112)
 
 **Approach, step by step:**
 
@@ -43,7 +43,7 @@ How it works:
 
 ## Solution 9.2
 
-**A queue that stays inline** · [`Queue::push_back`](../../crates/fastua/src/subscription.rs#L209), [`Queue::pop_front`](../../crates/fastua/src/subscription.rs#L227), [`Queue::pop_back`](../../crates/fastua/src/subscription.rs#L241)
+**A queue that stays inline** · [`Queue::push_back`](../../crates/fastua/src/subscription/item.rs#L129), [`Queue::pop_front`](../../crates/fastua/src/subscription/item.rs#L147), [`Queue::pop_back`](../../crates/fastua/src/subscription/item.rs#L161)
 
 **Approach, step by step:**
 
@@ -109,7 +109,7 @@ How it works:
 
 ## Solution 9.3
 
-**Overflow policies** · [`Item::push`](../../crates/fastua/src/subscription.rs#L529), [`Item::push_slow`](../../crates/fastua/src/subscription.rs#L540)
+**Overflow policies** · [`Item::push`](../../crates/fastua/src/subscription/item.rs#L449), [`Item::push_slow`](../../crates/fastua/src/subscription/item.rs#L460)
 
 **Approach, step by step:**
 
@@ -164,7 +164,7 @@ How it works:
 
 ## Solution 9.4
 
-**Triggers and deadbands** · [`Item::changed_bits`](../../crates/fastua/src/subscription.rs#L471), [`percent_to_absolute`](../../crates/fastua/src/subscription.rs#L629), [`Subscription::check_filter`](../../crates/fastua/src/subscription.rs#L1013)
+**Triggers and deadbands** · [`Item::changed_bits`](../../crates/fastua/src/subscription/item.rs#L391), [`percent_to_absolute`](../../crates/fastua/src/subscription/item.rs#L549), [`Subscription::check_filter`](../../crates/fastua/src/subscription/mod.rs#L383)
 
 **Approach, step by step:**
 
@@ -246,7 +246,7 @@ How it works:
 
 ## Solution 9.5
 
-**Sampling with change stamps** · [`Group::reindex`](../../crates/fastua/src/subscription.rs#L688), [`Subscription::sample_due`](../../crates/fastua/src/subscription.rs#L1468)
+**Sampling with change stamps** · [`Group::reindex`](../../crates/fastua/src/subscription/group.rs#L36), [`Subscription::sample_due`](../../crates/fastua/src/subscription/mod.rs#L838)
 
 **Approach, step by step:**
 
@@ -339,7 +339,7 @@ How it works:
 
 ## Solution 9.6
 
-**The publishing timer** · [`Subscription::publish_timer`](../../crates/fastua/src/subscription.rs#L1530)
+**The publishing timer** · [`Subscription::publish_timer`](../../crates/fastua/src/subscription/mod.rs#L900)
 
 **Approach, step by step:**
 
@@ -392,32 +392,90 @@ How it works:
 
 ## Solution 9.7
 
-**Answering a Publish request** · [`SessionSubs::write_next`](../../crates/fastua/src/subscription.rs#L1860)
+**Answering a Publish request** · [`SessionSubs::write_next`](../../crates/fastua/src/subscription/publish.rs#L187), [`SessionSubs::drop_requests_of_other_channels`](../../crates/fastua/src/subscription/publish.rs#L243), [`SessionSubs::highest_priority_pending`](../../crates/fastua/src/subscription/publish.rs#L252), [`write_status_change`](../../crates/fastua/src/subscription/publish.rs#L288), [`Subscription::write_notification_message`](../../crates/fastua/src/subscription/mod.rs#L1005), [`Subscription::write_keep_alive`](../../crates/fastua/src/subscription/mod.rs#L1037)
 
 **Approach, step by step:**
 
-1. Clean the queue front, handle timeouts, status changes and the no-subscription case.
-2. Pick the pending subscription with the highest priority.
-3. Write either a data message (with retransmission bookkeeping) or a keep-alive.
+1. Clean the queue front (`drop_requests_of_other_channels`), handle timeouts, status changes (`write_status_change`) and the no-subscription case.
+2. Pick the pending subscription with the highest priority (`highest_priority_pending`).
+3. Write either a data message with its retransmission bookkeeping (`write_notification_message`) or a keep-alive (`write_keep_alive`).
 4. Reset the counters and write the acknowledgement results.
 
 ```rust
-self.unkept = None;
-while self.requests.front().is_some_and(|r| r.channel_id != channel_id) {
+pub fn write_next(
+    &mut self,
+    l: &Limits,
+    now: u64,
+    channel_id: u32,
+    max_bytes: usize,
+    w: &mut Writer,
+    keep_later: bool,
+) -> Option<Ready> {
+    // A message nobody kept (the caller did not send it) is dropped.
+    self.unkept = None;
+    self.drop_requests_of_other_channels(channel_id);
+    let front = self.requests.front()?;
+    if front.deadline <= now {
+        let r = self.requests.pop_front().unwrap();
+        let code =
+            if r.deadline == CANCELLED { status::BAD_REQUEST_CANCELLED_BY_CLIENT } else { status::BAD_TIMEOUT };
+        crate::services::write_fault(w, r.handle, code);
+        return Some(self.done(r));
+    }
+    if let Some(m) = self.status_msgs.pop_front() {
+        let r = self.requests.pop_front().unwrap();
+        write_status_change(w, &m, r.handle);
+        write_acks(w, &r.acks);
+        return Some(self.done(r));
+    }
+    if self.subs.is_empty() {
+        let r = self.requests.pop_front().unwrap();
+        crate::services::write_fault(w, r.handle, BAD_NO_SUBSCRIPTION);
+        return Some(self.done(r));
+    }
+    let best = self.highest_priority_pending()?;
+    let s = &mut self.subs[best];
     let r = self.requests.pop_front().unwrap();
-    self.recycle_acks(r.acks);
-}
-let front = self.requests.front()?;
-if front.deadline <= now {
-    let r = self.requests.pop_front().unwrap();
-    let code = if r.deadline == CANCELLED { status::BAD_REQUEST_CANCELLED_BY_CLIENT } else { status::BAD_TIMEOUT };
-    crate::services::write_fault(w, r.handle, code);
-    return Some(self.done(r));
-}
-if let Some(m) = self.status_msgs.pop_front() {
-    let r = self.requests.pop_front().unwrap();
-    let ticks = coarse_now_ticks();
+    let ticks = now_ticks();
     crate::services::begin_raw(w, ids::PUBLISH_RESPONSE, ticks, r.handle);
+    w.u32(s.id);
+    if s.publishing_enabled && s.has_notifications() {
+        let (seq, start, end) = s.write_notification_message(l, ticks, max_bytes, w);
+        if keep_later {
+            self.unkept = Some(Unkept { sub_id: s.id, seq, start, end });
+        } else {
+            s.keep(seq, w.buf, start, end, false);
+        }
+    } else {
+        s.write_keep_alive(ticks, w);
+    }
+    s.keepalive_counter = 0;
+    s.lifetime_counter = 0;
+    s.message_sent = true;
+    write_acks(w, &r.acks);
+    Some(self.done(r))
+}
+
+pub(super) fn drop_requests_of_other_channels(&mut self, channel_id: u32) {
+    while self.requests.front().is_some_and(|r| r.channel_id != channel_id) {
+        let r = self.requests.pop_front().unwrap();
+        self.recycle_acks(r.acks);
+    }
+}
+
+pub(super) fn highest_priority_pending(&self) -> Option<usize> {
+    let mut best: Option<usize> = None;
+    for (i, s) in self.subs.iter().enumerate() {
+        if s.pending && best.is_none_or(|b| s.params.priority > self.subs[b].params.priority) {
+            best = Some(i);
+        }
+    }
+    best
+}
+
+pub(super) fn write_status_change(w: &mut Writer, m: &StatusMsg, handle: u32) {
+    let ticks = coarse_now_ticks();
+    crate::services::begin_raw(w, ids::PUBLISH_RESPONSE, ticks, handle);
     w.u32(m.sub_id);
     w.empty_array(); // availableSequenceNumbers
     w.bool(false);
@@ -428,65 +486,49 @@ if let Some(m) = self.status_msgs.pop_front() {
     w.u32(m.status);
     w.empty_diagnostic_info();
     w.end_extension_object(at);
-    write_acks(w, &r.acks);
-    return Some(self.done(r));
 }
-if self.subs.is_empty() {
-    let r = self.requests.pop_front().unwrap();
-    crate::services::write_fault(w, r.handle, BAD_NO_SUBSCRIPTION);
-    return Some(self.done(r));
-}
-let mut best: Option<usize> = None;
-for (i, s) in self.subs.iter().enumerate() {
-    if s.pending && best.is_none_or(|b| s.params.priority > self.subs[b].params.priority) {
-        best = Some(i);
+
+fn write_notification_message(
+    &mut self,
+    l: &Limits,
+    ticks: i64,
+    max_bytes: usize,
+    w: &mut Writer,
+) -> (u32, usize, usize) {
+    if self.retransmit.len() >= l.max_retransmission_queue.max(1) {
+        // The oldest unacknowledged message is no longer available.
+        let m = self.retransmit.pop_front().unwrap();
+        self.pool.push(m.buf);
     }
-}
-let s = &mut self.subs[best?];
-let r = self.requests.pop_front().unwrap();
-let ticks = now_ticks();
-crate::services::begin_raw(w, ids::PUBLISH_RESPONSE, ticks, r.handle);
-w.u32(s.id);
-if s.publishing_enabled && s.has_notifications() {
-    if s.retransmit.len() >= l.max_retransmission_queue.max(1) {
-        let m = s.retransmit.pop_front().unwrap();
-        s.pool.push(m.buf);
-    }
-    let seq = s.seq;
-    w.i32(s.retransmit.len() as i32 + 1);
-    for m in &s.retransmit {
+    let seq = self.seq;
+    w.i32(self.retransmit.len() as i32 + 1);
+    for m in &self.retransmit {
         w.u32(m.seq);
     }
     w.u32(seq);
     let more_at = w.len();
     w.bool(false);
+    // Encoded in place: no copy into the response.
     let start = w.len();
-    let (_, more) = s.build_message(ticks, start + max_bytes, w);
+    let (_, more) = self.build_message(ticks, start + max_bytes, w);
     let end = w.len();
     w.buf[more_at] = more as u8;
-    s.seq = next_seq(seq);
-    s.pending = more;
-    if keep_later {
-        self.unkept = Some(Unkept { sub_id: s.id, seq, start, end });
-    } else {
-        s.keep(seq, w.buf, start, end, false);
-    }
-} else {
-    w.i32(s.retransmit.len() as i32);
-    for m in &s.retransmit {
+    self.seq = next_seq(seq);
+    self.pending = more;
+    (seq, start, end)
+}
+
+fn write_keep_alive(&mut self, ticks: i64, w: &mut Writer) {
+    w.i32(self.retransmit.len() as i32);
+    for m in &self.retransmit {
         w.u32(m.seq);
     }
     w.bool(false);
-    w.u32(s.seq);
+    w.u32(self.seq);
     w.i64(ticks);
     w.i32(0);
-    s.pending = false;
+    self.pending = false;
 }
-s.keepalive_counter = 0;
-s.lifetime_counter = 0;
-s.message_sent = true;
-write_acks(w, &r.acks);
-Some(self.done(r))
 ```
 
 How it works:
@@ -506,7 +548,7 @@ How it works:
 
 ## Solution 9.8
 
-**Acknowledge and Republish** · [`Subscription::keep`](../../crates/fastua/src/subscription.rs#L1632), [`Subscription::acknowledge`](../../crates/fastua/src/subscription.rs#L1645), [`Subscription::republish`](../../crates/fastua/src/subscription.rs#L1656)
+**Acknowledge and Republish** · [`Subscription::keep`](../../crates/fastua/src/subscription/mod.rs#L1051), [`Subscription::acknowledge`](../../crates/fastua/src/subscription/mod.rs#L1064), [`Subscription::republish`](../../crates/fastua/src/subscription/mod.rs#L1075)
 
 **Approach, step by step:**
 
@@ -557,7 +599,7 @@ How it works:
 
 ## Solution 9.9
 
-**Triggering links** · [`Subscription::link`](../../crates/fastua/src/subscription.rs#L1356), [`Subscription::fire_links`](../../crates/fastua/src/subscription.rs#L1404)
+**Triggering links** · [`Subscription::link`](../../crates/fastua/src/subscription/mod.rs#L726), [`Subscription::fire_links`](../../crates/fastua/src/subscription/mod.rs#L774)
 
 **Approach, step by step:**
 
@@ -619,7 +661,7 @@ How it works:
 
 ## Solution 9.10
 
-**Encoding a NotificationMessage** · [`Subscription::build_message`](../../crates/fastua/src/subscription.rs#L1560)
+**Encoding a NotificationMessage** · [`Subscription::build_message`](../../crates/fastua/src/subscription/mod.rs#L930)
 
 **Approach, step by step:**
 

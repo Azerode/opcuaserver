@@ -5,7 +5,7 @@ Polling with Read costs a round trip per value. A subscription turns it around: 
 | | |
 |---|---|
 | **Specification** | [Part 4 §5.13](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.13) (MonitoredItem services), [§5.14](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.14) (Subscription services), Part 4 §7 (DataChangeFilter, NotificationMessage), [Part 8 §5.3.2](https://reference.opcfoundation.org/Core/Part8/v105/docs/5.3.2) (EURange for percent deadbands) |
-| **Code** | [`subscription.rs`](../../crates/fastua/src/subscription.rs), [`services/subscription.rs`](../../crates/fastua/src/services/subscription.rs) |
+| **Code** | [`subscription/`](../../crates/fastua/src/subscription/mod.rs) (`mod.rs`: subscriptions, `item.rs`: monitored items, `group.rs`: sampling groups, `publish.rs`: Publish requests), [`services/subscription.rs`](../../crates/fastua/src/services/subscription.rs) |
 | **Documentation** | [Subscriptions](../../docs/subscriptions.md) |
 | **Exercises** | 9.1 to 9.10 · [solutions](../solutions/09-subscriptions.md) |
 | **Prerequisite** | Modules 4 (value cells, change stamps) and 5 (sessions, dispatch) |
@@ -66,23 +66,23 @@ A deadband on a non-numeric value, or a percent deadband on a variable without E
 
 ### 2.1 Threading
 
-The subscriptions of a session live in its [`SessionSubs`](../../crates/fastua/src/subscription.rs#L1723), behind a mutex. The thread of the connection the session is bound to drives them: it sleeps until the earliest deadline ([`SessionSubs::next_deadline`](../../crates/fastua/src/subscription.rs#L1837)), calls [`SessionSubs::tick`](../../crates/fastua/src/subscription.rs#L1815) (sampling and publishing timers) and [`SessionSubs::write_next`](../../crates/fastua/src/subscription.rs#L1860) (answer a queued Publish if something is ready). There is no subscription thread and no channel between threads.
+The subscriptions of a session live in its [`SessionSubs`](../../crates/fastua/src/subscription/publish.rs#L50), behind a mutex. The thread of the connection the session is bound to drives them: it sleeps until the earliest deadline ([`SessionSubs::next_deadline`](../../crates/fastua/src/subscription/publish.rs#L164)), calls [`SessionSubs::tick`](../../crates/fastua/src/subscription/publish.rs#L142) (sampling and publishing timers) and [`SessionSubs::write_next`](../../crates/fastua/src/subscription/publish.rs#L187) (answer a queued Publish if something is ready). There is no subscription thread and no channel between threads.
 
 ### 2.2 Items, hot and cold
 
-An [`Item`](../../crates/fastua/src/subscription.rs#L343) holds what sampling and publishing need inline (source, last values, filter, queue) and the rest in a boxed [`Cold`](../../crates/fastua/src/subscription.rs#L328) (node, attribute, links, last variable-length value, index range). Where a sample comes from is a [`Source`](../../crates/fastua/src/subscription.rs#L93): a value cell (module 4), the current time, the server status, a diagnostics counter, a fixed value (attributes other than Value never change while the node exists), an aggregate (module 12), or `Gone` after a reload removed the node. Items live in a slot vector (`items`, with a free list) and are found by id through `by_id`.
+An [`Item`](../../crates/fastua/src/subscription/item.rs#L263) holds what sampling and publishing need inline (source, last values, filter, queue) and the rest in a boxed [`Cold`](../../crates/fastua/src/subscription/item.rs#L248) (node, attribute, links, last variable-length value, index range). Where a sample comes from is a [`Source`](../../crates/fastua/src/subscription/item.rs#L13): a value cell (module 4), the current time, the server status, a diagnostics counter, a fixed value (attributes other than Value never change while the node exists), an aggregate (module 12), or `Gone` after a reload removed the node. Items live in a slot vector (`items`, with a free list) and are found by id through `by_id`.
 
 ### 2.3 The sample queue
 
-A sample is an [`Entry`](../../crates/fastua/src/subscription.rs#L167): 64 bits of value (module 4's `to_bits` form), status, two timestamps and a tag, 32 bytes, `Copy`. Strings and arrays have the tag `TAG_VAR` and keep their `Variant` in a side queue. [`Queue`](../../crates/fastua/src/subscription.rs#L180) keeps a single entry inline (`one`, `has_one`), the default queue size, and only allocates a `VecDeque` when a second entry is pushed. Invariant: `one` is used only while `many` is empty. [`Item::push`](../../crates/fastua/src/subscription.rs#L529) has a fast path for the common case (queue of 1, numeric value: overwrite in place) and [`Item::push_slow`](../../crates/fastua/src/subscription.rs#L540) applies the overflow rules.
+A sample is an [`Entry`](../../crates/fastua/src/subscription/item.rs#L87): 64 bits of value (module 4's `to_bits` form), status, two timestamps and a tag, 32 bytes, `Copy`. Strings and arrays have the tag `TAG_VAR` and keep their `Variant` in a side queue. [`Queue`](../../crates/fastua/src/subscription/item.rs#L100) keeps a single entry inline (`one`, `has_one`), the default queue size, and only allocates a `VecDeque` when a second entry is pushed. Invariant: `one` is used only while `many` is empty. [`Item::push`](../../crates/fastua/src/subscription/item.rs#L449) has a fast path for the common case (queue of 1, numeric value: overwrite in place) and [`Item::push_slow`](../../crates/fastua/src/subscription/item.rs#L460) applies the overflow rules.
 
 ### 2.4 Is it a change?
 
-[`Item::sample`](../../crates/fastua/src/subscription.rs#L375) reads a numeric cell's seqlock (`raw`), returns at once if the cell's sequence number did not move, and otherwise asks [`Item::changed_bits`](../../crates/fastua/src/subscription.rs#L471), which compares bits (or values as `f64` with a deadband) without building a `Variant`. Other sources go through [`Item::offer`](../../crates/fastua/src/subscription.rs#L492), which compares `Variant`s. The deadband is stored absolute: [`Subscription::check_filter`](../../crates/fastua/src/subscription.rs#L1013) validates the filter when the item is created and converts a percent deadband with [`percent_to_absolute`](../../crates/fastua/src/subscription.rs#L629); after a reload, `rebind` converts it again in case the EURange changed.
+[`Item::sample`](../../crates/fastua/src/subscription/item.rs#L295) reads a numeric cell's seqlock (`raw`), returns at once if the cell's sequence number did not move, and otherwise asks [`Item::changed_bits`](../../crates/fastua/src/subscription/item.rs#L391), which compares bits (or values as `f64` with a deadband) without building a `Variant`. Other sources go through [`Item::offer`](../../crates/fastua/src/subscription/item.rs#L412), which compares `Variant`s. The deadband is stored absolute: [`Subscription::check_filter`](../../crates/fastua/src/subscription/mod.rs#L383) validates the filter when the item is created and converts a percent deadband with [`percent_to_absolute`](../../crates/fastua/src/subscription/item.rs#L549); after a reload, `rebind` converts it again in case the EURange changed.
 
 ### 2.5 Sampling groups and change stamps
 
-Items with the same sampling interval share a [`Group`](../../crates/fastua/src/subscription.rs#L659) with one deadline. A group keeps a compact array of [`Hot`](../../crates/fastua/src/subscription.rs#L713) entries (cell, last seen version, slot), and [`Group::reindex`](../../crates/fastua/src/subscription.rs#L688) sorts it by change stamp (module 4: up to 64 cells share one stamp, which every write to any of them updates) and cuts it into [`Block`](../../crates/fastua/src/subscription.rs#L672) runs. [`Subscription::sample_due`](../../crates/fastua/src/subscription.rs#L1468) then:
+Items with the same sampling interval share a [`Group`](../../crates/fastua/src/subscription/group.rs#L7) with one deadline. A group keeps a compact array of [`Hot`](../../crates/fastua/src/subscription/group.rs#L61) entries (cell, last seen version, slot), and [`Group::reindex`](../../crates/fastua/src/subscription/group.rs#L36) sorts it by change stamp (module 4: up to 64 cells share one stamp, which every write to any of them updates) and cuts it into [`Block`](../../crates/fastua/src/subscription/group.rs#L20) runs. [`Subscription::sample_due`](../../crates/fastua/src/subscription/mod.rs#L838) then:
 
 1. rebinds the items if the address space was reloaded (`generation` differs);
 2. for each group whose deadline passed, moves the deadline by one interval (or to `now + interval` if it fell behind: no burst of catch-up samples);
@@ -90,15 +90,15 @@ Items with the same sampling interval share a [`Group`](../../crates/fastua/src/
 4. otherwise, for each item of the block, compares the cell's version with the one seen last time and samples only those that moved;
 5. samples the items without a cell (time, status, fixed values…) on every pass.
 
-A new group's first deadline is phase-aligned with the publishing timer ([`Subscription::group_for`](../../crates/fastua/src/subscription.rs#L982)): a value sampled just before a publish is sent in that publish.
+A new group's first deadline is phase-aligned with the publishing timer ([`Subscription::group_for`](../../crates/fastua/src/subscription/mod.rs#L352)): a value sampled just before a publish is sent in that publish.
 
 ### 2.6 Reporting
 
-[`Subscription::sample_slot`](../../crates/fastua/src/subscription.rs#L1387) samples one item and, if it queued something and is in Reporting mode, adds its slot to the `dirty` list (once) and fires its links ([`Subscription::fire_links`](../../crates/fastua/src/subscription.rs#L1404)). [`Subscription::build_message`](../../crates/fastua/src/subscription.rs#L1560) walks `dirty` in order and encodes each queued entry straight into the response buffer ([`Item::write_entry`](../../crates/fastua/src/subscription.rs#L563), which uses module 4's `encode_raw` for numeric values), up to `max_notifications` and the response size limit; what does not fit stays dirty and sets `moreNotifications`.
+[`Subscription::sample_slot`](../../crates/fastua/src/subscription/mod.rs#L757) samples one item and, if it queued something and is in Reporting mode, adds its slot to the `dirty` list (once) and fires its links ([`Subscription::fire_links`](../../crates/fastua/src/subscription/mod.rs#L774)). [`Subscription::build_message`](../../crates/fastua/src/subscription/mod.rs#L930) walks `dirty` in order and encodes each queued entry straight into the response buffer ([`Item::write_entry`](../../crates/fastua/src/subscription/item.rs#L483), which uses module 4's `encode_raw` for numeric values), up to `max_notifications` and the response size limit; what does not fit stays dirty and sets `moreNotifications`.
 
 ### 2.7 Publishing
 
-[`Subscription::publish_timer`](../../crates/fastua/src/subscription.rs#L1530) is the state machine of §1.1, condensed into counters and a `pending` flag (a message is due and waits for a Publish request). [`SessionSubs::write_next`](../../crates/fastua/src/subscription.rs#L1860) answers the request at the front of the queue: first an expired or cancelled request (`BadTimeout`, `BadRequestCancelledByClient`), then a pending StatusChangeNotification, then `BadNoSubscription` if the session has none, and otherwise the pending subscription with the highest priority. A data message gets a sequence number and is kept for Republish ([`Subscription::keep`](../../crates/fastua/src/subscription.rs#L1632)); to avoid copying it, the connection can keep the whole response buffer once sent (`keep_later`, [`SessionSubs::keep_sent`](../../crates/fastua/src/subscription.rs#L1968)). The [`publish`](../../crates/fastua/src/services/subscription.rs#L194) service processes acknowledgements on arrival ([`Subscription::acknowledge`](../../crates/fastua/src/subscription.rs#L1645)), queues the request, and answers at once if a message is already pending.
+[`Subscription::publish_timer`](../../crates/fastua/src/subscription/mod.rs#L900) is the state machine of §1.1, condensed into counters and a `pending` flag (a message is due and waits for a Publish request). [`SessionSubs::write_next`](../../crates/fastua/src/subscription/publish.rs#L187) answers the request at the front of the queue: first an expired or cancelled request (`BadTimeout`, `BadRequestCancelledByClient`), then a pending StatusChangeNotification, then `BadNoSubscription` if the session has none, and otherwise the pending subscription with the highest priority. A data message gets a sequence number and is kept for Republish ([`Subscription::keep`](../../crates/fastua/src/subscription/mod.rs#L1051)); to avoid copying it, the connection can keep the whole response buffer once sent (`keep_later`, [`SessionSubs::keep_sent`](../../crates/fastua/src/subscription/publish.rs#L267)). The [`publish`](../../crates/fastua/src/services/subscription.rs#L194) service processes acknowledgements on arrival ([`Subscription::acknowledge`](../../crates/fastua/src/subscription/mod.rs#L1064)), queues the request, and answers at once if a message is already pending.
 
 ### 2.8 No allocation in the steady state
 
@@ -128,7 +128,7 @@ Each concept of this module and the exercises where you write its code.
 
 ### Exercise 9.1
 
-**Revising subscription parameters** · ★☆☆ · `subscription.rs`
+**Revising subscription parameters** · ★☆☆ · `subscription/mod.rs`
 
 Write `SubParams::revise(l, interval_ms, lifetime, keepalive, max_notifications, priority)`, following §1.1: an interval that is not finite or not above `l.min_publishing_interval_ms` becomes the minimum, otherwise it is capped at the maximum; keep-alive clamped to `1..=l.max_keep_alive_count`; lifetime at least three keep-alives and at most `l.max_lifetime_count` (unless three keep-alives need more); `max_notifications` 0 or above `l.max_notifications_per_publish` becomes that cap.
 
@@ -149,7 +149,7 @@ Validate: `cargo test -p fastua --lib subscription::tests::revision_rules` and `
 
 ### Exercise 9.2
 
-**A queue that stays inline** · ★★☆ · `subscription.rs`
+**A queue that stays inline** · ★★☆ · `subscription/item.rs`
 
 Write `Queue::push_back`, `Queue::pop_front` and `Queue::pop_back`, following §2.3. Keep the invariant (`one` only while `many` is empty): the second push moves `one` into `many`. A `TAG_VAR` entry's payload goes to, and comes from, the right end of `vars`.
 
@@ -165,11 +165,11 @@ Write `Queue::push_back`, `Queue::pop_front` and `Queue::pop_back`, following §
 - Breaking the invariant: once `many` holds entries, `one` must be empty; on the second push, move `one` into `many` first.
 - Taking a `TAG_VAR` payload from the wrong end of `vars`: `pop_front` takes the oldest payload (front), `pop_back` the newest (back).
 
-Validate: `cargo test -p fastua --lib subscription::tests::variable_length_payloads_stay_in_order` and `subscription::tests::overflow_policies`
+Validate: `cargo test -p fastua --lib subscription::item::tests::variable_length_payloads_stay_in_order` and `subscription::item::tests::overflow_policies`
 
 ### Exercise 9.3
 
-**Overflow policies** · ★★☆ · `subscription.rs`
+**Overflow policies** · ★★☆ · `subscription/item.rs`
 
 Write `Item::push` (the fast path: queue size 1, no payload, no `many` buffer and an inline entry that is not `TAG_VAR`: overwrite) and `Item::push_slow` (§1.3, with `OVERFLOW_BITS` set only when the queue size is above 1).
 
@@ -186,11 +186,11 @@ Write `Item::push` (the fast path: queue size 1, no payload, no `many` buffer an
 - With `discardOldest`, marking the new value: the bit goes on the **new oldest** entry after the drop.
 - Taking the fast path for a `TAG_VAR` entry: its payload lives in `vars` and must be replaced too.
 
-Validate: `cargo test -p fastua --lib subscription::tests::overflow_policies` and `cargo test -p fastua --test subscriptions queue_overflow_and_deadband`
+Validate: `cargo test -p fastua --lib subscription::item::tests::overflow_policies` and `cargo test -p fastua --test subscriptions queue_overflow_and_deadband`
 
 ### Exercise 9.4
 
-**Triggers and deadbands** · ★★☆ · `subscription.rs`
+**Triggers and deadbands** · ★★☆ · `subscription/item.rs`, `subscription/mod.rs`
 
 Write `Item::changed_bits(bits, st, src)`, `percent_to_absolute(percent, (low, high))` and `Subscription::check_filter(space, node, attribute, kind, src, p)`, following §1.4 and §2.4. `changed_bits` compares with `last_status`, `last_bits` and `last_src`, using `value::bits_as_f64` for deadbands. `check_filter` returns the filter unchanged when none was sent; a filter on another attribute than Value, or a percent deadband on a node without `eu_range`, is `BadFilterNotAllowed`; a trigger above 2 is `BadMonitoredItemFilterInvalid`; a deadband that is not positive and finite is `BadDeadbandFilterInvalid`; a deadband on a non-numeric source is `BadFilterNotAllowed`.
 
@@ -211,7 +211,7 @@ Validate: `cargo test -p fastua --test subscriptions queue_overflow_and_deadband
 
 ### Exercise 9.5
 
-**Sampling with change stamps** · ★★★ · `subscription.rs`
+**Sampling with change stamps** · ★★★ · `subscription/group.rs`, `subscription/mod.rs`
 
 Write `Group::reindex` and `Subscription::sample_due(now, space)`, following §2.5. `reindex` sorts the `Hot` entries by the address of their cell's stamp (items without a cell last), records where those start in `always`, and builds one `Block` per run of equal stamps with `seen = u64::MAX`. In `sample_due`, read each block's stamp with `Acquire` and the cells' versions with `version_relaxed`.
 
@@ -232,7 +232,7 @@ Validate: `cargo test -p fastua --test subscriptions data_changes_keep_alive_ack
 
 ### Exercise 9.6
 
-**The publishing timer** · ★★☆ · `subscription.rs`
+**The publishing timer** · ★★☆ · `subscription/mod.rs`
 
 Write `Subscription::publish_timer(now, has_requests)`, following §1.1. Return false when the lifetime expires. Advance `next_publish` like a sampling group (no catch-up). Count a lifetime period only when no Publish request is queued. When a message is already pending, do nothing more. Otherwise a message is due if publishing is enabled and there are notifications, or if nothing was ever sent; else count a keep-alive period.
 
@@ -252,9 +252,9 @@ Validate: `cargo test -p fastua --test subscriptions data_changes_keep_alive_ack
 
 ### Exercise 9.7
 
-**Answering a Publish request** · ★★★ · `subscription.rs`
+**Answering a Publish request** · ★★★ · `subscription/publish.rs`
 
-Write `SessionSubs::write_next(l, now, channel_id, max_bytes, w, keep_later)`, following §2.7. Drop requests from another channel first. Then, in order: expired or cancelled front request (a fault with `write_fault`), a StatusChangeNotification, `BadNoSubscription`, or the pending subscription with the highest priority. For a data message, make room in the retransmission queue (`l.max_retransmission_queue`), list the available sequence numbers including the new one, encode with `build_message`, patch `moreNotifications`, advance the sequence number with `next_seq`, and keep the message (now, or in `unkept` with `keep_later`). For a keep-alive, list the available numbers and send the current sequence number with no notification. Reset both counters, set `message_sent`, and write the acknowledgement results.
+Write `SessionSubs::write_next(l, now, channel_id, max_bytes, w, keep_later)`, following §2.7. Drop requests from another channel first. Then, in order: expired or cancelled front request (a fault with `write_fault`), a StatusChangeNotification, `BadNoSubscription`, or the pending subscription with the highest priority. For a data message, make room in the retransmission queue (`l.max_retransmission_queue`), list the available sequence numbers including the new one, encode with `build_message`, patch `moreNotifications`, advance the sequence number with `next_seq`, and keep the message (now, or in `unkept` with `keep_later`). For a keep-alive, list the available numbers and send the current sequence number with no notification. Reset both counters, set `message_sent`, and write the acknowledgement results. The steps are functions of their own: `drop_requests_of_other_channels`, `highest_priority_pending` and `write_status_change` here, `Subscription::write_notification_message` and `Subscription::write_keep_alive` for the two kinds of message (all `#[inline(always)]`: this is the hot path).
 
 **The PublishResponse you write** (after `begin_raw(w, ids::PUBLISH_RESPONSE, ticks, r.handle)`):
 
@@ -294,7 +294,7 @@ Validate: `cargo test -p fastua --test subscriptions data_changes_keep_alive_ack
 
 ### Exercise 9.8
 
-**Acknowledge and Republish** · ★☆☆ · `subscription.rs`
+**Acknowledge and Republish** · ★☆☆ · `subscription/mod.rs`
 
 Write `Subscription::keep(seq, buf, start, end, take)`, `Subscription::acknowledge(seq)` and `Subscription::republish(seq)`. `keep` takes a buffer from `pool` and either copies `buf[start..end]` into it or, with `take`, swaps it with `buf`; `acknowledge` returns the buffer to `pool` (`BadSequenceNumberUnknown` if the number is not kept).
 
@@ -314,7 +314,7 @@ Validate: `cargo test -p fastua --test subscriptions data_changes_keep_alive_ack
 
 ### Exercise 9.9
 
-**Triggering links** · ★★☆ · `subscription.rs`
+**Triggering links** · ★★☆ · `subscription/mod.rs`
 
 Write `Subscription::link(trigger, target, add)` and `Subscription::fire_links(slot)`, following §1.5. `link` validates both ids (`BadMonitoredItemIdInvalid`), adding an existing link is Good, removing a missing one is an error; keep `self.links` (the total) and `linked` up to date. `fire_links` marks dirty every linked item in Sampling mode with a non-empty queue.
 
@@ -334,7 +334,7 @@ Validate: `cargo test -p fastua --test subscriptions triggering_and_monitoring_m
 
 ### Exercise 9.10
 
-**Encoding a NotificationMessage** · ★★☆ · `subscription.rs`
+**Encoding a NotificationMessage** · ★★☆ · `subscription/mod.rs`
 
 Write `Subscription::build_message(now_ticks, limit, w) -> (u32, bool)`, following §2.6. It writes one NotificationMessage at the end of `w` and returns the number of notifications written (data changes and events together) and whether some remain queued (`self.has_notifications()`). `limit` is an absolute position in `w` (the caller passes the start of the message plus the byte budget), so the size check is `w.len() >= limit`; `params.max_notifications` is never 0 (9.1 replaced 0 by the server's cap).
 

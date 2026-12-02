@@ -101,7 +101,7 @@ The Windows support lives behind `#[cfg(windows)]`; the Linux build compiles exa
 | Timer precision for subscriptions | `PR_SET_TIMERSLACK` 1 ns | `timeBeginPeriod(1)` once, when the first connection drives subscription timers |
 | `--busy-poll` | off by default; user-space spin + `SO_BUSY_POLL` | **50 µs by default** (`--busy-poll 0` turns it off); user-space spin only (no `SO_BUSY_POLL`); the adaptive limit follows the idle share of the cores (`GetSystemTimes`) instead of `/proc/loadavg` |
 | Wall clock ([`types.rs`](../crates/fastua/src/types.rs)) | `CLOCK_REALTIME(_COARSE)` + epoch shift | `GetSystemTimePreciseAsFileTime` / `GetSystemTimeAsFileTime`: already 100 ns ticks since 1601, the OPC UA DateTime |
-| Monotonic clock ([`subscription.rs`](../crates/fastua/src/subscription.rs)) | `CLOCK_MONOTONIC` | `QueryPerformanceCounter` (×100 at the usual 10 MHz, no division) |
+| Monotonic clock ([`subscription/mod.rs`](../crates/fastua/src/subscription/mod.rs)) | `CLOCK_MONOTONIC` | `QueryPerformanceCounter` (×100 at the usual 10 MHz, no division) |
 | Coarse millisecond clock ([`server.rs`](../crates/fastua/src/server.rs)) | `CLOCK_MONOTONIC_COARSE` | `GetTickCount64` |
 | Random bytes | `getrandom` | the system generator through aws-lc-rs |
 | Hot reload ([`reload.rs`](../crates/fastua/src/reload.rs)) | inotify | polling of size and modification time every 250 ms |
