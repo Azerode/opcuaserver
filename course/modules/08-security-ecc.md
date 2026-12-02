@@ -299,7 +299,7 @@ Validate: `cargo test -p fastua --test end_to_end renew_channel_keeps_session`, 
 
 **Checking and decrypting a MSG chunk** · ★★☆ · `channel.rs`
 
-Write `Connection::unprotect() -> Result<(u32, usize, usize), Fatal>` and its steps `Connection::check_token` (steps 1 and 2: returns the token id and `use_prev`), `open_cbc` (RSA and deprecated ECC: decryption, signature and padding, with the signature length and the key's `decrypt` / `verify_parts` passed as closures) and `open_aead` (AEAD), all `#[inline(always)]` since every chunk goes through them. `unprotect` checks every MSG and CLO chunk of a channel, in the order of module 2 §2.4, and returns, through `self.accept(use_prev, end)`, the request id and the body's bounds. `self.rx` holds the chunk after the message header, `self.hdr` the header (it is authenticated with the rest).
+Write `Connection::unprotect() -> Result<(u32, usize, usize), Fatal>`, which checks every MSG and CLO chunk of a channel, in the order of module 2 §2.4, and returns, through `self.accept(use_prev, end)`, the request id and the body's bounds. `self.rx` holds the chunk after the message header, `self.hdr` the header (it is authenticated with the rest).
 
 **The chunk:** `SecureChannelId` (4 bytes), `TokenId` (4 bytes), then the protected part: sequence header (8 bytes), body, and, depending on the policy, padding and signature (RSA and deprecated ECC) or a 16-byte tag (AEAD).
 
