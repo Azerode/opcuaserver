@@ -108,7 +108,7 @@ HMAC is `H((K ⊕ opad) | H((K ⊕ ipad) | message))`. The key blocks `K ⊕ ipa
 
 ### 2.4 Padding
 
-[`padding`](../../crates/fastua/src/crypto.rs#L531)`(plain_len, signature_len, block, extra)` returns the padding size (the value written in `PaddingSize`) and the total number of bytes it adds (the size bytes included). The same function serves the symmetric case (`block = 16`, never `extra`) and the asymmetric one (`block` = OAEP plain-text block, `extra` when the receiver's key exceeds 256 bytes). [`strip_padding`](../../crates/fastua/src/channel.rs#L1172) (exercise 2.6) is the receiving side.
+[`padding`](../../crates/fastua/src/crypto.rs#L531)`(plain_len, signature_len, block, extra)` returns the padding size (the value written in `PaddingSize`) and the total number of bytes it adds (the size bytes included). The same function serves the symmetric case (`block = 16`, never `extra`) and the asymmetric one (`block` = OAEP plain-text block, `extra` when the receiver's key exceeds 256 bytes). [`strip_padding`](../../crates/fastua/src/channel.rs#L1221) (exercise 2.6) is the receiving side.
 
 ### 2.5 RSA-OAEP in blocks
 
@@ -130,7 +130,7 @@ Cheap checks come first: an attacker without a trusted certificate costs the ser
 
 ### 2.7 Symmetric chunks
 
-On receive, [`Connection::unprotect`](../../crates/fastua/src/channel.rs#L852) decrypts in place (`SignAndEncrypt`), verifies the HMAC with `verify_parts(&[&self.hdr, &rx[..end]], sig)` in constant time, then strips the padding. On send, [`Connection::finish_chunk`](../../crates/fastua/src/channel.rs#L1104) appends the padding, writes the header (whose size field must include the signature), signs, appends the signature and encrypts in place. Nothing is allocated: the measured cost is about 290 ns per Read in Sign and 410 ns in SignAndEncrypt ([Performance](../../docs/performance.md)).
+On receive, [`Connection::unprotect`](../../crates/fastua/src/channel.rs#L852) decrypts in place (`SignAndEncrypt`), verifies the HMAC with `verify_parts(&[&self.hdr, &rx[..end]], sig)` in constant time, then strips the padding. On send, [`Connection::finish_chunk`](../../crates/fastua/src/channel.rs#L1075) appends the padding, writes the header (whose size field must include the signature), signs, appends the signature and encrypts in place. Nothing is allocated: the measured cost is about 290 ns per Read in Sign and 410 ns in SignAndEncrypt ([Performance](../../docs/performance.md)).
 
 ### 2.8 The certificate store
 

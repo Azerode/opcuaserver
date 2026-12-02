@@ -358,7 +358,7 @@ How it works:
 
 ## Solution 8.8
 
-**Opening and renewing a secure channel** · [`Connection::open_channel_inner`](../../crates/fastua/src/channel.rs#L619), [`Connection::unprotect_open`](../../crates/fastua/src/channel.rs#L643), [`Connection::derive_keys`](../../crates/fastua/src/channel.rs#L717), [`Connection::issue_token`](../../crates/fastua/src/channel.rs#L759), [`Connection::send_open_response`](../../crates/fastua/src/channel.rs#L808), [`sign_open_ecc`](../../crates/fastua/src/channel.rs#L1231), [`sign_and_encrypt_open_rsa`](../../crates/fastua/src/channel.rs#L1264)
+**Opening and renewing a secure channel** · [`Connection::open_channel_inner`](../../crates/fastua/src/channel.rs#L619), [`Connection::unprotect_open`](../../crates/fastua/src/channel.rs#L643), [`Connection::derive_keys`](../../crates/fastua/src/channel.rs#L717), [`Connection::issue_token`](../../crates/fastua/src/channel.rs#L759), [`Connection::send_open_response`](../../crates/fastua/src/channel.rs#L808), [`sign_open_ecc`](../../crates/fastua/src/channel.rs#L1280), [`sign_and_encrypt_open_rsa`](../../crates/fastua/src/channel.rs#L1313)
 
 **Approach, step by step:**
 
@@ -731,26 +731,52 @@ How it works:
 
 ## Solution 8.9
 
-**Checking and decrypting a MSG chunk** · [`Connection::unprotect`](../../crates/fastua/src/channel.rs#L852)
+**Checking and decrypting a MSG chunk** · [`Connection::unprotect`](../../crates/fastua/src/channel.rs#L852), [`Connection::check_token`](../../crates/fastua/src/channel.rs#L883), [`open_cbc`](../../crates/fastua/src/channel.rs#L1115), [`open_aead`](../../crates/fastua/src/channel.rs#L1141)
 
 **Approach, step by step:**
 
-1. Check the length and the channel id.
-2. Choose the token (current or previous) and check expiry.
-3. With mode None, accept directly.
-4. Otherwise pick the keys and verify/decrypt according to their kind.
-5. Finish with `accept`.
+1. `check_token`: check the length and the channel id, choose the token (current or previous) and check expiry.
+2. With mode None, accept directly.
+3. Otherwise pick the keys: `open_cbc` for RSA and the deprecated ECC policies (one function, the signature length and the key's operations as arguments), `open_aead` for the AEAD policies.
+4. Finish with `accept`.
 
 ```rust
 fn unprotect(&mut self) -> Result<(u32, usize, usize), Fatal> {
+    let (token_id, use_prev) = self.check_token()?;
+    let ch = self.channel.as_ref().ok_or(checks_failed("no channel"))?;
     let rx = &mut self.rx;
+    let mut end = rx.len();
+    let encrypt = ch.security.mode == Mode::SignAndEncrypt;
+    if ch.security.mode != Mode::None {
+        let keys = if use_prev { ch.prev_keys.as_ref() } else { ch.keys.as_ref() };
+        end = match keys.ok_or(checks_failed("no keys"))? {
+            Keys::Rsa(k) => {
+                let k = &k.remote;
+                open_cbc(rx, &self.hdr, encrypt, SYM_SIGNATURE_LEN, |d| k.decrypt(d), |p, s| k.verify_parts(p, s))?
+            }
+            // As RSA, with the policy's HMAC length.
+            Keys::EccCbc(k) => {
+                let k = &k.remote;
+                open_cbc(rx, &self.hdr, encrypt, k.sig_len(), |d| k.decrypt(d), |p, s| k.verify_parts(p, s))?
+            }
+            Keys::Ecc(k) => {
+                let prev = self.last_client_seq.unwrap_or(0);
+                open_aead(&k.remote, rx, &self.hdr, &mut self.out, encrypt, token_id, prev)?
+            }
+        };
+    }
+    self.accept(use_prev, end)
+}
+
+fn check_token(&self) -> Result<(u32, bool), Fatal> {
+    let rx = &self.rx;
     if rx.len() < 16 {
         return Err(Fatal::Protocol(status::BAD_DECODING_ERROR, "message too short"));
     }
     let channel_id = u32::from_le_bytes(rx[0..4].try_into().unwrap());
     let token_id = u32::from_le_bytes(rx[4..8].try_into().unwrap());
     let ch =
-        self.channel.as_mut().ok_or(Fatal::Protocol(status::BAD_SECURE_CHANNEL_ID_INVALID, "no secure channel"))?;
+        self.channel.as_ref().ok_or(Fatal::Protocol(status::BAD_SECURE_CHANNEL_ID_INVALID, "no secure channel"))?;
     if ch.id != channel_id {
         return Err(Fatal::Protocol(status::BAD_SECURE_CHANNEL_ID_INVALID, "wrong secure channel id"));
     }
@@ -765,67 +791,55 @@ fn unprotect(&mut self) -> Result<(u32, usize, usize), Fatal> {
     if !use_prev && ch.token_created.elapsed().as_millis() as u64 > ch.lifetime_ms as u64 * 5 / 4 {
         return Err(Fatal::Protocol(status::BAD_SECURE_CHANNEL_ID_INVALID, "security token expired"));
     }
+    Ok((token_id, use_prev))
+}
 
-    let mut end = rx.len();
-    let encrypt = ch.security.mode == Mode::SignAndEncrypt;
-    if ch.security.mode != Mode::None {
-        let keys = if use_prev { ch.prev_keys.as_ref() } else { ch.keys.as_ref() };
-        let keys = match keys.ok_or(checks_failed("no keys"))? {
-            Keys::Rsa(k) => &k.remote,
-            Keys::Ecc(k) => {
-                // AEAD: the IV is masked with the token and the last
-                // sequence number received.
-                let prev = self.last_client_seq.unwrap_or(0);
-                end = end.checked_sub(TAG_LEN).filter(|&e| e >= 16).ok_or(checks_failed("message too short"))?;
-                let (msg, tag) = rx.split_at_mut(end);
-                let ok = if encrypt {
-                    let mut aad = [0u8; 16];
-                    aad[..8].copy_from_slice(&self.hdr);
-                    aad[8..].copy_from_slice(&msg[..8]);
-                    k.remote.open(token_id, prev, &aad, &mut msg[8..], tag)
-                } else {
-                    // Sign: the tag authenticates the whole chunk.
-                    let aad = &mut self.out;
-                    aad.clear();
-                    aad.extend_from_slice(&self.hdr);
-                    aad.extend_from_slice(msg);
-                    k.remote.open(token_id, prev, aad, &mut [], tag)
-                };
-                ok.map_err(|_| checks_failed("authentication failed"))?;
-                return self.accept(use_prev, end);
-            }
-            Keys::EccCbc(k) => {
-                // As RSA, with the policy's HMAC length.
-                let k = &k.remote;
-                if encrypt {
-                    k.decrypt(&mut rx[8..]).map_err(|_| checks_failed("decryption failed"))?;
-                }
-                end =
-                    end.checked_sub(k.sig_len()).filter(|&e| e >= 16).ok_or(checks_failed("message too short"))?;
-                if !k.verify_parts(&[&self.hdr, &rx[..end]], &rx[end..]) {
-                    return Err(checks_failed("signature invalid"));
-                }
-                if encrypt {
-                    end = 8 + strip_padding(&rx[8..end], false).ok_or(checks_failed("padding invalid"))?;
-                }
-                return self.accept(use_prev, end);
-            }
-        };
-        if encrypt {
-            keys.decrypt(&mut rx[8..]).map_err(|_| checks_failed("decryption failed"))?;
-        }
-        if end < 8 + 8 + SYM_SIGNATURE_LEN {
-            return Err(checks_failed("message too short"));
-        }
-        end -= SYM_SIGNATURE_LEN;
-        if !keys.verify_parts(&[&self.hdr, &rx[..end]], &rx[end..]) {
-            return Err(checks_failed("signature invalid"));
-        }
-        if encrypt {
-            end = 8 + strip_padding(&rx[8..end], false).ok_or(checks_failed("padding invalid"))?;
-        }
+fn open_cbc<E>(
+    rx: &mut [u8],
+    hdr: &[u8],
+    encrypt: bool,
+    sig_len: usize,
+    decrypt: impl FnOnce(&mut [u8]) -> Result<(), E>,
+    verify: impl FnOnce(&[&[u8]], &[u8]) -> bool,
+) -> Result<usize, Fatal> {
+    if encrypt {
+        decrypt(&mut rx[8..]).map_err(|_| checks_failed("decryption failed"))?;
     }
-    self.accept(use_prev, end)
+    let end = rx.len().checked_sub(sig_len).filter(|&e| e >= 16).ok_or(checks_failed("message too short"))?;
+    if !verify(&[hdr, &rx[..end]], &rx[end..]) {
+        return Err(checks_failed("signature invalid"));
+    }
+    if encrypt {
+        return Ok(8 + strip_padding(&rx[8..end], false).ok_or(checks_failed("padding invalid"))?);
+    }
+    Ok(end)
+}
+
+fn open_aead(
+    k: &ecc::AeadKeys,
+    rx: &mut [u8],
+    hdr: &[u8; 8],
+    scratch: &mut Vec<u8>,
+    encrypt: bool,
+    token_id: u32,
+    prev: u32,
+) -> Result<usize, Fatal> {
+    let end = rx.len().checked_sub(TAG_LEN).filter(|&e| e >= 16).ok_or(checks_failed("message too short"))?;
+    let (msg, tag) = rx.split_at_mut(end);
+    let ok = if encrypt {
+        let mut aad = [0u8; 16];
+        aad[..8].copy_from_slice(hdr);
+        aad[8..].copy_from_slice(&msg[..8]);
+        k.open(token_id, prev, &aad, &mut msg[8..], tag)
+    } else {
+        // Sign: the tag authenticates the whole chunk.
+        scratch.clear();
+        scratch.extend_from_slice(hdr);
+        scratch.extend_from_slice(msg);
+        k.open(token_id, prev, scratch, &mut [], tag)
+    };
+    ok.map_err(|_| checks_failed("authentication failed"))?;
+    Ok(end)
 }
 ```
 
@@ -839,7 +853,8 @@ How it works:
 - **AEAD: one operation.** AES-GCM and ChaCha20-Poly1305 decrypt and authenticate at once; `open` fails if a single bit changed. The IV mixes the token id and the last client sequence number, so the same key never encrypts twice with the same IV. In SignAndEncrypt the additional data is the message header and the two ids (authenticated, not encrypted); in Sign everything is additional data and nothing is decrypted.
 - **`split_at_mut`.** `open` needs the message (mutable, decrypted in place) and the tag (read) at once. Two borrows of `rx` would be refused by the borrow checker; `split_at_mut` returns two non-overlapping slices, which it allows.
 - **`self.out` as scratch space.** In Sign mode the additional data is the whole chunk preceded by the header; it is assembled in the connection's output buffer, already allocated and unused at this point, instead of a new `Vec`.
-- **Ending with `accept`.** Each branch returns through `accept`, which retires the old token if the current one was used, reads the sequence header and checks the sequence number (exercise 2.4). It must run after authentication: an attacker could otherwise inject a sequence number. The local `rx` borrows `self.rx`; it is no longer used when `self.accept` is called, which is what lets the borrow checker accept that call.
+- **One CBC function for two key types.** `open_cbc` takes the signature length and the key's `decrypt` and `verify_parts` as closures: RSA and the deprecated ECC policies share the same steps, and since the closures are generic (not `&dyn Fn`) and the function `#[inline(always)]`, each call compiles to the code a hand-written branch would give.
+- **Ending with `accept`.** Every path ends with `accept`, which retires the old token if the current one was used, reads the sequence header and checks the sequence number (exercise 2.4). It must run after authentication: an attacker could otherwise inject a sequence number. The local `rx` borrows `self.rx`; it is no longer used when `self.accept` is called, which is what lets the borrow checker accept that call.
 - **The tests.** Every request of `secure_channels_end_to_end` and `ecc_channels_end_to_end` goes through this function; a wrong offset, IV or padding makes the very first Read fail.
 
 **Common mistakes:**

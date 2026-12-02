@@ -850,14 +850,45 @@ impl<'a> Connection<'a> {
     /// Checks channel and token, verifies and decrypts `rx` in place.
     /// Returns (request id, body start, body end) within `rx`.
     fn unprotect(&mut self) -> Result<(u32, usize, usize), Fatal> {
+        let (token_id, use_prev) = self.check_token()?;
+        let ch = self.channel.as_ref().ok_or(checks_failed("no channel"))?;
         let rx = &mut self.rx;
+        let mut end = rx.len();
+        let encrypt = ch.security.mode == Mode::SignAndEncrypt;
+        if ch.security.mode != Mode::None {
+            let keys = if use_prev { ch.prev_keys.as_ref() } else { ch.keys.as_ref() };
+            end = match keys.ok_or(checks_failed("no keys"))? {
+                Keys::Rsa(k) => {
+                    let k = &k.remote;
+                    open_cbc(rx, &self.hdr, encrypt, SYM_SIGNATURE_LEN, |d| k.decrypt(d), |p, s| k.verify_parts(p, s))?
+                }
+                // As RSA, with the policy's HMAC length.
+                Keys::EccCbc(k) => {
+                    let k = &k.remote;
+                    open_cbc(rx, &self.hdr, encrypt, k.sig_len(), |d| k.decrypt(d), |p, s| k.verify_parts(p, s))?
+                }
+                Keys::Ecc(k) => {
+                    let prev = self.last_client_seq.unwrap_or(0);
+                    open_aead(&k.remote, rx, &self.hdr, &mut self.out, encrypt, token_id, prev)?
+                }
+            };
+        }
+        self.accept(use_prev, end)
+    }
+
+    /// The channel id and security token of the chunk in `rx`: returns the
+    /// token id and whether it is the previous token (still accepted after
+    /// a renewal until the client switches).
+    #[inline(always)]
+    fn check_token(&self) -> Result<(u32, bool), Fatal> {
+        let rx = &self.rx;
         if rx.len() < 16 {
             return Err(Fatal::Protocol(status::BAD_DECODING_ERROR, "message too short"));
         }
         let channel_id = u32::from_le_bytes(rx[0..4].try_into().unwrap());
         let token_id = u32::from_le_bytes(rx[4..8].try_into().unwrap());
         let ch =
-            self.channel.as_mut().ok_or(Fatal::Protocol(status::BAD_SECURE_CHANNEL_ID_INVALID, "no secure channel"))?;
+            self.channel.as_ref().ok_or(Fatal::Protocol(status::BAD_SECURE_CHANNEL_ID_INVALID, "no secure channel"))?;
         if ch.id != channel_id {
             return Err(Fatal::Protocol(status::BAD_SECURE_CHANNEL_ID_INVALID, "wrong secure channel id"));
         }
@@ -872,67 +903,7 @@ impl<'a> Connection<'a> {
         if !use_prev && ch.token_created.elapsed().as_millis() as u64 > ch.lifetime_ms as u64 * 5 / 4 {
             return Err(Fatal::Protocol(status::BAD_SECURE_CHANNEL_ID_INVALID, "security token expired"));
         }
-
-        let mut end = rx.len();
-        let encrypt = ch.security.mode == Mode::SignAndEncrypt;
-        if ch.security.mode != Mode::None {
-            let keys = if use_prev { ch.prev_keys.as_ref() } else { ch.keys.as_ref() };
-            let keys = match keys.ok_or(checks_failed("no keys"))? {
-                Keys::Rsa(k) => &k.remote,
-                Keys::Ecc(k) => {
-                    // AEAD: the IV is masked with the token and the last
-                    // sequence number received.
-                    let prev = self.last_client_seq.unwrap_or(0);
-                    end = end.checked_sub(TAG_LEN).filter(|&e| e >= 16).ok_or(checks_failed("message too short"))?;
-                    let (msg, tag) = rx.split_at_mut(end);
-                    let ok = if encrypt {
-                        let mut aad = [0u8; 16];
-                        aad[..8].copy_from_slice(&self.hdr);
-                        aad[8..].copy_from_slice(&msg[..8]);
-                        k.remote.open(token_id, prev, &aad, &mut msg[8..], tag)
-                    } else {
-                        // Sign: the tag authenticates the whole chunk.
-                        let aad = &mut self.out;
-                        aad.clear();
-                        aad.extend_from_slice(&self.hdr);
-                        aad.extend_from_slice(msg);
-                        k.remote.open(token_id, prev, aad, &mut [], tag)
-                    };
-                    ok.map_err(|_| checks_failed("authentication failed"))?;
-                    return self.accept(use_prev, end);
-                }
-                Keys::EccCbc(k) => {
-                    // As RSA, with the policy's HMAC length.
-                    let k = &k.remote;
-                    if encrypt {
-                        k.decrypt(&mut rx[8..]).map_err(|_| checks_failed("decryption failed"))?;
-                    }
-                    end =
-                        end.checked_sub(k.sig_len()).filter(|&e| e >= 16).ok_or(checks_failed("message too short"))?;
-                    if !k.verify_parts(&[&self.hdr, &rx[..end]], &rx[end..]) {
-                        return Err(checks_failed("signature invalid"));
-                    }
-                    if encrypt {
-                        end = 8 + strip_padding(&rx[8..end], false).ok_or(checks_failed("padding invalid"))?;
-                    }
-                    return self.accept(use_prev, end);
-                }
-            };
-            if encrypt {
-                keys.decrypt(&mut rx[8..]).map_err(|_| checks_failed("decryption failed"))?;
-            }
-            if end < 8 + 8 + SYM_SIGNATURE_LEN {
-                return Err(checks_failed("message too short"));
-            }
-            end -= SYM_SIGNATURE_LEN;
-            if !keys.verify_parts(&[&self.hdr, &rx[..end]], &rx[end..]) {
-                return Err(checks_failed("signature invalid"));
-            }
-            if encrypt {
-                end = 8 + strip_padding(&rx[8..end], false).ok_or(checks_failed("padding invalid"))?;
-            }
-        }
-        self.accept(use_prev, end)
+        Ok((token_id, use_prev))
     }
 
     /// Second half of [`Self::unprotect`], once the chunk is authentic.
@@ -1112,59 +1083,137 @@ impl<'a> Connection<'a> {
     ) -> Result<(), Fatal> {
         let ch = self.channel.as_ref().ok_or(Fatal::Protocol(status::BAD_SECURE_CHANNEL_ID_INVALID, "no channel"))?;
         let (token, keys) = ch.sending();
-        if let Some(Keys::Ecc(k)) = keys {
-            let size = (buf.len() - start + TAG_LEN) as u32;
-            write_msg_header(&mut buf[start..start + MSG_HEADER_LEN], kind, size, ch.id, token, seq, request_id);
-            // The receiver masks the IV with the last sequence number it got.
-            let prev = seq.wrapping_sub(1);
-            let tag = if mode == Mode::SignAndEncrypt {
-                let (aad, data) = buf[start..].split_at_mut(SYM_CLEAR_LEN);
-                k.local.seal(token, prev, aad, data)
-            } else {
-                k.local.seal(token, prev, &buf[start..], &mut [])
-            };
-            buf.extend_from_slice(&tag.map_err(|_| checks_failed("encryption failed"))?);
-            return Ok(());
-        }
-        if let Some(Keys::EccCbc(k)) = keys {
-            let k = &k.local;
-            let sig_len = k.sig_len();
-            if mode == Mode::SignAndEncrypt {
-                let plain = buf.len() - start - SYM_CLEAR_LEN;
-                let (pad, _) = crypto::padding(plain, sig_len, crypto::AES_BLOCK, false);
-                buf.extend(std::iter::repeat_n(pad as u8, pad + 1));
-            }
-            let size = (buf.len() - start + sig_len) as u32;
-            write_msg_header(&mut buf[start..start + MSG_HEADER_LEN], kind, size, ch.id, token, seq, request_id);
-            let sig = k.sign_parts(&[&buf[start..]]);
-            buf.extend_from_slice(sig.as_ref());
-            if mode == Mode::SignAndEncrypt {
-                k.encrypt(&mut buf[start + SYM_CLEAR_LEN..]).map_err(|_| checks_failed("encryption failed"))?;
-            }
-            return Ok(());
-        }
-        let keys = match keys {
-            Some(Keys::Rsa(k)) => Some(&k.local),
-            _ => None,
+        // The chunk so far, and the bytes still to append (signature or tag).
+        let header = |chunk: &mut [u8], trailer: usize| {
+            let size = (chunk.len() + trailer) as u32;
+            write_msg_header(&mut chunk[..MSG_HEADER_LEN], kind, size, ch.id, token, seq, request_id)
         };
-        if mode == Mode::SignAndEncrypt {
-            let plain = buf.len() - start - SYM_CLEAR_LEN;
-            let (pad, _) = crypto::padding(plain, SYM_SIGNATURE_LEN, crypto::AES_BLOCK, false);
-            buf.extend(std::iter::repeat_n(pad as u8, pad + 1));
-        }
-        let sig_len = if mode == Mode::None { 0 } else { SYM_SIGNATURE_LEN };
-        let size = (buf.len() - start + sig_len) as u32;
-        write_msg_header(&mut buf[start..start + MSG_HEADER_LEN], kind, size, ch.id, token, seq, request_id);
-        if mode != Mode::None {
-            let keys = keys.ok_or(checks_failed("no keys"))?;
-            let sig = keys.sign(&buf[start..]);
-            buf.extend_from_slice(&sig);
-            if mode == Mode::SignAndEncrypt {
-                keys.encrypt(&mut buf[start + SYM_CLEAR_LEN..]).map_err(|_| checks_failed("encryption failed"))?;
+        match keys {
+            Some(Keys::Ecc(k)) => seal_aead(&k.local, buf, start, mode, token, seq, header),
+            Some(Keys::EccCbc(k)) => {
+                let k = &k.local;
+                seal_cbc(buf, start, mode, k.sig_len(), header, |b| k.sign_parts(&[b]), |b| k.encrypt(b))
             }
+            _ if mode == Mode::None => {
+                header(&mut buf[start..], 0);
+                Ok(())
+            }
+            Some(Keys::Rsa(k)) => {
+                let k = &k.local;
+                seal_cbc(buf, start, mode, SYM_SIGNATURE_LEN, header, |b| k.sign(b), |b| k.encrypt(b))
+            }
+            None => Err(checks_failed("no keys")),
         }
-        Ok(())
     }
+}
+
+/// Symmetric CBC policies (RSA, and the deprecated ECC ones): decrypts
+/// `rx[8..]` in SignAndEncrypt, verifies the `sig_len`-byte signature over
+/// the message header and the chunk, and strips the padding. Returns the
+/// end of the body.
+#[inline(always)]
+fn open_cbc<E>(
+    rx: &mut [u8],
+    hdr: &[u8],
+    encrypt: bool,
+    sig_len: usize,
+    decrypt: impl FnOnce(&mut [u8]) -> Result<(), E>,
+    verify: impl FnOnce(&[&[u8]], &[u8]) -> bool,
+) -> Result<usize, Fatal> {
+    if encrypt {
+        decrypt(&mut rx[8..]).map_err(|_| checks_failed("decryption failed"))?;
+    }
+    let end = rx.len().checked_sub(sig_len).filter(|&e| e >= 16).ok_or(checks_failed("message too short"))?;
+    if !verify(&[hdr, &rx[..end]], &rx[end..]) {
+        return Err(checks_failed("signature invalid"));
+    }
+    if encrypt {
+        return Ok(8 + strip_padding(&rx[8..end], false).ok_or(checks_failed("padding invalid"))?);
+    }
+    Ok(end)
+}
+
+/// ECC policies: checks the AEAD tag at the end of `rx` (and decrypts in
+/// SignAndEncrypt). The IV is masked with the token and the last sequence
+/// number received. `scratch` holds the authenticated data in Sign mode.
+/// Returns the end of the body.
+#[inline(always)]
+fn open_aead(
+    k: &ecc::AeadKeys,
+    rx: &mut [u8],
+    hdr: &[u8; 8],
+    scratch: &mut Vec<u8>,
+    encrypt: bool,
+    token_id: u32,
+    prev: u32,
+) -> Result<usize, Fatal> {
+    let end = rx.len().checked_sub(TAG_LEN).filter(|&e| e >= 16).ok_or(checks_failed("message too short"))?;
+    let (msg, tag) = rx.split_at_mut(end);
+    let ok = if encrypt {
+        let mut aad = [0u8; 16];
+        aad[..8].copy_from_slice(hdr);
+        aad[8..].copy_from_slice(&msg[..8]);
+        k.open(token_id, prev, &aad, &mut msg[8..], tag)
+    } else {
+        // Sign: the tag authenticates the whole chunk.
+        scratch.clear();
+        scratch.extend_from_slice(hdr);
+        scratch.extend_from_slice(msg);
+        k.open(token_id, prev, scratch, &mut [], tag)
+    };
+    ok.map_err(|_| checks_failed("authentication failed"))?;
+    Ok(end)
+}
+
+/// ECC policies: the header, then the AEAD tag over the chunk (the body
+/// encrypted in SignAndEncrypt).
+#[inline(always)]
+fn seal_aead(
+    k: &ecc::AeadKeys,
+    buf: &mut Vec<u8>,
+    start: usize,
+    mode: Mode,
+    token: u32,
+    seq: u32,
+    header: impl FnOnce(&mut [u8], usize),
+) -> Result<(), Fatal> {
+    header(&mut buf[start..], TAG_LEN);
+    // The receiver masks the IV with the last sequence number it got.
+    let prev = seq.wrapping_sub(1);
+    let tag = if mode == Mode::SignAndEncrypt {
+        let (aad, data) = buf[start..].split_at_mut(SYM_CLEAR_LEN);
+        k.seal(token, prev, aad, data)
+    } else {
+        k.seal(token, prev, &buf[start..], &mut [])
+    };
+    buf.extend_from_slice(&tag.map_err(|_| checks_failed("encryption failed"))?);
+    Ok(())
+}
+
+/// Symmetric CBC policies: pads (SignAndEncrypt), writes the header, signs
+/// with a `sig_len`-byte signature and encrypts (SignAndEncrypt) in place.
+#[inline(always)]
+fn seal_cbc<S: AsRef<[u8]>, E>(
+    buf: &mut Vec<u8>,
+    start: usize,
+    mode: Mode,
+    sig_len: usize,
+    header: impl FnOnce(&mut [u8], usize),
+    sign: impl FnOnce(&[u8]) -> S,
+    encrypt: impl FnOnce(&mut [u8]) -> Result<(), E>,
+) -> Result<(), Fatal> {
+    if mode == Mode::SignAndEncrypt {
+        let plain = buf.len() - start - SYM_CLEAR_LEN;
+        let (pad, _) = crypto::padding(plain, sig_len, crypto::AES_BLOCK, false);
+        buf.extend(std::iter::repeat_n(pad as u8, pad + 1));
+    }
+    header(&mut buf[start..], sig_len);
+    let sig = sign(&buf[start..]);
+    buf.extend_from_slice(sig.as_ref());
+    if mode == Mode::SignAndEncrypt {
+        encrypt(&mut buf[start + SYM_CLEAR_LEN..]).map_err(|_| checks_failed("encryption failed"))?;
+    }
+    Ok(())
 }
 
 /// Validates and removes `PaddingSize | Padding | [ExtraPaddingSize]` at the
