@@ -5,7 +5,7 @@ Raw history answers "what were the values?". Aggregates answer "what was the ave
 | | |
 |---|---|
 | **Specification** | [Part 13 §4.2](https://reference.opcfoundation.org/Core/Part13/v105/docs/4.2) (AggregateFunction objects, configuration), [§5](https://reference.opcfoundation.org/Core/Part13/v105/docs/5) (intervals, bounds, quality), [§5.4.3](https://reference.opcfoundation.org/Core/Part13/v105/docs/5.4.3) (each aggregate), [Part 4 §7.22](https://reference.opcfoundation.org/Core/Part4/v105/docs/7.22) (MonitoringFilter, AggregateFilter) |
-| **Code** | [`aggregates.rs`](../../crates/fastua/src/aggregates.rs), [`history.rs`](../../crates/fastua/src/history.rs) (processed read), [`subscription.rs`](../../crates/fastua/src/subscription.rs) (aggregate items) |
+| **Code** | [`aggregates.rs`](../../crates/fastua/src/aggregates.rs), [`history.rs`](../../crates/fastua/src/history.rs) (processed read), [`subscription/`](../../crates/fastua/src/subscription/mod.rs) (aggregate items) |
 | **Documentation** | [Aggregates](../../docs/aggregates.md) |
 | **Exercises** | 12.1 to 12.7 · [solutions](../solutions/12-aggregates.md) |
 | **Prerequisite** | Module 9 (monitored items), module 11 (history, `window_with`) |
@@ -109,9 +109,9 @@ TimeAverage is the area under the curve divided by the duration; Total is the ar
 
 ### 2.7 Aggregate items
 
-[`Subscription::aggregate_state`](../../crates/fastua/src/subscription.rs#L1097) checks the filter when an item is created or modified: Value attribute only (`BadFilterNotAllowed`), a variable with history (`BadMonitoredItemFilterUnsupported`, since the item reads the stored history of the interval), a supported aggregate that accepts the type, a valid configuration. It then revises the interval (at least the minimum sampling interval, the publishing interval when absent) and finds the end of the next interval: the first `start + k × interval` after now, so results stay aligned on the requested start.
+[`Subscription::aggregate_state`](../../crates/fastua/src/subscription/mod.rs#L467) checks the filter when an item is created or modified: Value attribute only (`BadFilterNotAllowed`), a variable with history (`BadMonitoredItemFilterUnsupported`, since the item reads the stored history of the interval), a supported aggregate that accepts the type, a valid configuration. It then revises the interval (at least the minimum sampling interval, the publishing interval when absent) and finds the end of the next interval: the first `start + k × interval` after now, so results stay aligned on the requested start.
 
-The item does not sample values itself: its source becomes `Source::Aggregate`. It is polled ten times per interval, so a result leaves at most a tenth of an interval after its end. Each poll computes every interval that has ended since ([`AggState::compute`](../../crates/fastua/src/subscription.rs#L137) over `[next_end - interval, next_end)`), skipping ahead if the thread fell more than a queue behind.
+The item does not sample values itself: its source becomes `Source::Aggregate`. It is polled ten times per interval, so a result leaves at most a tenth of an interval after its end. Each poll computes every interval that has ended since ([`AggState::compute`](../../crates/fastua/src/subscription/item.rs#L57) over `[next_end - interval, next_end)`), skipping ahead if the thread fell more than a queue behind.
 
 ## 3. Exercises
 

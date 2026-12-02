@@ -166,7 +166,7 @@ The whole server lives in the [`crates/fastua`](../crates/fastua) crate.
 | [`value.rs`](../crates/fastua/src/value.rs) | ValueCell, seqlock, hooks | — |
 | [`services/mod.rs`](../crates/fastua/src/services/mod.rs) | Request header, dispatch, faults | Part 4 §7.32 |
 | [`services/discovery.rs`](../crates/fastua/src/services/discovery.rs), [`session.rs`](../crates/fastua/src/services/session.rs), [`attribute.rs`](../crates/fastua/src/services/attribute.rs), [`view.rs`](../crates/fastua/src/services/view.rs) | Discovery, Session, Attribute, View services | Part 4 §5.4 to §5.10 |
-| [`services/subscription.rs`](../crates/fastua/src/services/subscription.rs), [`subscription.rs`](../crates/fastua/src/subscription.rs) | Subscription services and engine, Call | Part 4 §5.12 to §5.14 |
+| [`services/subscription.rs`](../crates/fastua/src/services/subscription.rs), [`subscription/`](../crates/fastua/src/subscription/mod.rs) | Subscription services and engine, Call | Part 4 §5.12 to §5.14 |
 | [`events.rs`](../crates/fastua/src/events.rs) | Event bus, EventFilter | Part 4 §7.7, §7.22.3 |
 | [`history.rs`](../crates/fastua/src/history.rs), [`persist.rs`](../crates/fastua/src/persist.rs) | History and persistence | Part 11 |
 | [`aggregates.rs`](../crates/fastua/src/aggregates.rs) | Aggregates | Part 13 |

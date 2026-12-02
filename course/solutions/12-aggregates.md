@@ -600,7 +600,7 @@ How it works:
 
 ## Solution 12.7
 
-**Aggregate items** · [`Subscription::aggregate_state`](../../crates/fastua/src/subscription.rs#L1097)
+**Aggregate items** · [`Subscription::aggregate_state`](../../crates/fastua/src/subscription/mod.rs#L467)
 
 **Approach, step by step:**
 

@@ -73,7 +73,7 @@ A notification leaves **at the end of the publishing interval**, as the specific
 
 **Functional**: an item reports only when its value (or status, depending on the filter) changed since the last sample. Items with an IndexRange compare and report only the selected elements.
 
-**Technical** ([`subscription.rs`](../crates/fastua/src/subscription.rs)):
+**Technical** ([`subscription/`](../crates/fastua/src/subscription/mod.rs)):
 
 - items are grouped by sampling interval; sampling timers are phase-aligned with the publishing timer, so a change never waits more than one interval;
 - value cells are created in **blocks of 64** sharing a *change stamp*. Every write stores into it, after the value, a value unique to (cell, write) (a `release` store, about 1 ns on the write);
