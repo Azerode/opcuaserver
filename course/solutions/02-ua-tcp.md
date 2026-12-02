@@ -162,7 +162,7 @@ How it works:
 
 ## Solution 2.4
 
-**Two tokens at once** · [`Channel::sending`](../../crates/fastua/src/channel.rs#L97), [`Connection::accept`](../../crates/fastua/src/channel.rs#L911)
+**Two tokens at once** · [`Channel::sending`](../../crates/fastua/src/channel.rs#L97), [`Connection::accept`](../../crates/fastua/src/channel.rs#L940)
 
 **Approach, step by step:**
 
@@ -205,7 +205,7 @@ How it works:
 
 ## Solution 2.5
 
-**Chunked responses** · [`Connection::send_response`](../../crates/fastua/src/channel.rs#L1003), [`Connection::too_big`](../../crates/fastua/src/channel.rs#L1048), [`write_msg_header`](../../crates/fastua/src/channel.rs#L1345)
+**Chunked responses** · [`Connection::send_response`](../../crates/fastua/src/channel.rs#L1032), [`Connection::too_big`](../../crates/fastua/src/channel.rs#L1077), [`write_msg_header`](../../crates/fastua/src/channel.rs#L1296)
 
 The heart of it is the size of one chunk's payload:
 
@@ -263,7 +263,7 @@ r?;
 How it works:
 
 - In SignAndEncrypt, everything after the first 16 bytes (header + channel id + token) is encrypted, in whole AES blocks. The encrypted part holds the 8-byte sequence header, the body, at least one padding byte and the signature, hence `encrypted − 8 − signature − 1`.
-- `chunks(max_body)` cuts the body into slices; each one goes behind its own 24-byte header and is padded, signed and encrypted on its own by [`Connection::finish_chunk`](../../crates/fastua/src/channel.rs#L1075). All chunks of the response share the request id; each has its own sequence number.
+- `chunks(max_body)` cuts the body into slices; each one goes behind its own 24-byte header and is padded, signed and encrypted on its own by [`Connection::finish_chunk`](../../crates/fastua/src/channel.rs#L1104). All chunks of the response share the request id; each has its own sequence number.
 - The recursion after a `BadResponseTooLarge` stops at one level: a ServiceFault is a few dozen bytes, which always fits in one chunk.
 - `self.out` is taken and given back (`mem::take`) because `finish_chunk` borrows `self`; the buffer, and its capacity, are reused for the next large response.
 - `large_response_is_chunked` reads 3 000 ServerStatus structures (a response of several hundred KB) and checks that all come back; `secure_channels_end_to_end` does the same on every RSA policy and mode, which exercises the three `max_body` formulas with signature and encryption.
@@ -274,7 +274,7 @@ How it works:
 
 ## Solution 2.6
 
-**Padding** · [`strip_padding`](../../crates/fastua/src/channel.rs#L1221)
+**Padding** · [`strip_padding`](../../crates/fastua/src/channel.rs#L1172)
 
 **Approach, step by step:**
 
@@ -310,7 +310,7 @@ How it works:
 
 ## Solution 2.7
 
-**Reassembling a chunked request** · [`Connection::message`](../../crates/fastua/src/channel.rs#L927)
+**Reassembling a chunked request** · [`Connection::message`](../../crates/fastua/src/channel.rs#L956)
 
 **Approach, step by step:**
 
