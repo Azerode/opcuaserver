@@ -101,7 +101,7 @@ Retention: the condition while enabled and active, unacknowledged or unconfirmed
 
 ### 2.8 The method dispatch
 
-[`call`](../../crates/fastua/src/alarms.rs#L969) is called by the Call service (module 10) for every method; it returns `None` for methods that are not condition methods. It finds the condition (shelving methods may be called on `…/ShelvingState`), checks the argument count (`BadArgumentsMissing`, `BadTooManyArguments`) and types (`BadInvalidArgument` with a `BadTypeMismatch` in the per-argument results), checks rights through the [`Caller`](../../crates/fastua/src/alarms.rs#L956) (Enable, Disable, Suppress, RemoveFromService… need write rights), and calls the condition. ConditionRefresh is called on `ConditionType` itself and checks through the caller that the subscription (and item) belongs to the session. Respond checks the answer, then writes it into the source variable through the caller: the write runs `evaluate`, which closes the dialog and reports it.
+[`call`](../../crates/fastua/src/alarms.rs#L997) is called by the Call service (module 10) for every method; it returns `None` for methods that are not condition methods. It finds the condition (shelving methods may be called on `…/ShelvingState`), checks the argument count (`BadArgumentsMissing`, `BadTooManyArguments`) and types (`BadInvalidArgument` with a `BadTypeMismatch` in the per-argument results), checks rights through the [`Caller`](../../crates/fastua/src/alarms.rs#L956) (Enable, Disable, Suppress, RemoveFromService… need write rights), and calls the condition. ConditionRefresh is called on `ConditionType` itself and checks through the caller that the subscription (and item) belongs to the session. Respond checks the answer, then writes it into the source variable through the caller: the write runs `evaluate`, which closes the dialog and reports it.
 
 ## 3. Exercises
 
@@ -253,7 +253,7 @@ Validate: `cargo test -p fastua --lib alarms::tests::suppression_service_silence
 
 **The method dispatch** · ★★☆ · `alarms.rs`
 
-Write `call(alarms, bus, object, method, args, caller)` and `Condition::respond(selected, comment, user)`, following §1.7 and §2.8. An object that is a namespace-0 node but not a condition gives `BadMethodInvalid`; an unknown node `BadNodeIdUnknown`. A comment is a LocalizedText or Empty; an EventId a non-null ByteString; a duration a Double; ConditionRefresh ids are UInt32. Silence and Reset need no write rights.
+Write `call(alarms, bus, object, method, args, caller)`, its per-family helpers (`call_shelving`, `call_refresh`, `call_respond`, `call_set_state`, `call_enable`, `call_with_event_id`) and `Condition::respond(selected, comment, user)`, following §1.7 and §2.8. The small argument helpers are given: `check_arg_count`, `comment_arg`, `type_mismatch`, `unknown_condition` and `done`. An object that is a namespace-0 node but not a condition gives `BadMethodInvalid`; an unknown node `BadNodeIdUnknown`. A comment is a LocalizedText or Empty; an EventId a non-null ByteString; a duration a Double; ConditionRefresh ids are UInt32. Silence and Reset need no write rights.
 
 **The methods, by family.** `method.as_ns0()` gives the method's id; the constants are at the top of `alarms.rs`.
 
@@ -272,7 +272,7 @@ Any other method, including any method outside namespace 0: return `None` (not a
 
 **How to proceed:** write `Condition::respond` first. Its checks, in order: a condition that is not a dialog is `BadMethodInvalid`; disabled, `BadConditionDisabled`; no question pending (the dialog's level is not `Level::Off`), `BadDialogNotActive`; an option outside `0..options.len()`, `BadDialogResponseInvalid`. Then record the user and, if not empty, the comment. Do not emit an event: `call` then writes the answer into the source variable, and that write runs `evaluate`, which closes the dialog and emits. Then write, and the Respond branch of `call`; run `cargo test -p fastua --test alarms dialog_condition`. Then the states and Enable (`suppression_and_out_of_service`), shelving (`shelving_and_branches`), and the operator methods with ConditionRefresh (`limit_alarm_acknowledge_and_refresh`, which also checks the error codes above).
 
-Hint: write a closure `fail(code)` for the errors without per-argument results, and a small helper that reads a comment (LocalizedText or Empty); the comment is read the same way in four families.
+Hint: `call` itself stays short. It sends a method of `SHELVING_METHODS` to `call_shelving` and the two refresh methods to `call_refresh`, then finds the condition and sends the rest to the helper of its family (`STATE_METHODS` go to `call_set_state`).
 
 **Why it matters.** All condition methods arrive through one Call. The dispatcher decodes the arguments, checks rights, and maps errors exactly as the specification says: clients rely on `BadInvalidArgument` with per-argument results to tell the operator which input is wrong.
 

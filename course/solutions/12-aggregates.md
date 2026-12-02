@@ -100,7 +100,7 @@ How it works:
 
 ## Solution 12.3
 
-**The value at a time** · [`Calc::at`](../../crates/fastua/src/aggregates.rs#L576)
+**The value at a time** · [`Calc::at`](../../crates/fastua/src/aggregates.rs#L579)
 
 **Approach, step by step:**
 
@@ -188,7 +188,7 @@ How it works:
 
 ## Solution 12.4
 
-**Time-weighted area** · [`Calc::area`](../../crates/fastua/src/aggregates.rs#L642)
+**Time-weighted area** · [`Calc::area`](../../crates/fastua/src/aggregates.rs#L645)
 
 **Approach, step by step:**
 
@@ -257,7 +257,7 @@ How it works:
 
 ## Solution 12.5
 
-**Quality and state durations** · [`Calc::share_status`](../../crates/fastua/src/aggregates.rs#L558), [`Calc::quality_durations`](../../crates/fastua/src/aggregates.rs#L689), [`Calc::state_duration`](../../crates/fastua/src/aggregates.rs#L707)
+**Quality and state durations** · [`Calc::share_status`](../../crates/fastua/src/aggregates.rs#L561), [`Calc::quality_durations`](../../crates/fastua/src/aggregates.rs#L692), [`Calc::state_duration`](../../crates/fastua/src/aggregates.rs#L710)
 
 **Approach, step by step:**
 
@@ -335,12 +335,12 @@ How it works:
 
 ## Solution 12.6
 
-**The dispatch** · [`compute`](../../crates/fastua/src/aggregates.rs#L233)
+**The dispatch** · [`compute`](../../crates/fastua/src/aggregates.rs#L233), [`Calc::extreme`](../../crates/fastua/src/aggregates.rs#L452), [`Calc::points_with_bounds`](../../crates/fastua/src/aggregates.rs#L502)
 
 **Approach, step by step:**
 
 1. Build `Calc` and the two result closures.
-2. Write each family of the table in turn, running `basic_aggregates` after each.
+2. Write each family of the table in turn, running `basic_aggregates` after each. For Minimum/Maximum/Range, write `Calc::extreme` (value, time and "several matches" flag) and `Calc::points_with_bounds` first.
 3. Finish with `_ => BadAggregateNotSupported`.
 
 ```rust
@@ -364,106 +364,64 @@ pub fn compute(
     let same_type = |f: f64| value::variant_from_f64(kind, f).unwrap_or(Variant::Double(f));
     match agg {
         // Interpolative: the value at the start of the interval.
-        2341 => match c.at(start) {
+        id::INTERPOLATIVE => match c.at(start) {
             Some((v, st, exact)) => out(v, if exact { st } else { st | INTERPOLATED }),
             None => no_data(),
         },
-        2342 => {
+        id::AVERAGE => {
             let (sum, n) = c.good_values().fold((0.0, 0usize), |(s, n), v| (s + v.1, n + 1));
             if n == 0 {
                 return no_data();
             }
             out(dbl(sum / n as f64), c.count_status() | CALCULATED)
         }
-        2343 | 2344 | 11285 | 11304 => {
-            let v2 = matches!(agg, 11285 | 11304);
+        id::TIME_AVERAGE | id::TOTAL | id::TIME_AVERAGE2 | id::TOTAL2 => {
+            let v2 = matches!(agg, id::TIME_AVERAGE2 | id::TOTAL2);
             let Some((area, duration, st)) = c.area(v2) else { return no_data() };
             if duration <= 0.0 {
                 return no_data();
             }
             let avg = area / duration;
-            let v = if matches!(agg, 2343 | 11285) { avg } else { avg * (if v2 { duration } else { c.span_s() }) };
+            let v = if matches!(agg, id::TIME_AVERAGE | id::TIME_AVERAGE2) {
+                avg
+            } else {
+                avg * (if v2 { duration } else { c.span_s() })
+            };
             out(dbl(v), st | CALCULATED)
         }
-        2346 | 2347 | 2348 | 2349 | 2350 | 11286 | 11287 | 11305 | 11306 | 11288 => {
-            let with_bounds = matches!(agg, 11286 | 11287 | 11305 | 11306 | 11288);
+        id::MINIMUM
+        | id::MAXIMUM
+        | id::MINIMUM_ACTUAL_TIME
+        | id::MAXIMUM_ACTUAL_TIME
+        | id::RANGE
+        | id::MINIMUM2
+        | id::MAXIMUM2
+        | id::MINIMUM_ACTUAL_TIME2
+        | id::MAXIMUM_ACTUAL_TIME2
+        | id::RANGE2 => {
             let st = c.count_status();
-            if !with_bounds {
-                // One pass, no allocation: extremes, first time and count of each.
-                let mut it = c.good_values();
-                let Some((t0, f0, _)) = it.next() else { return no_data() };
-                let (mut min, mut tmin, mut nmin, mut max, mut tmax, mut nmax) = (f0, t0, 1, f0, t0, 1);
-                for (t, f, _) in it {
-                    if f < min {
-                        (min, tmin, nmin) = (f, t, 1);
-                    } else if f == min {
-                        nmin += 1;
-                    }
-                    if f > max {
-                        (max, tmax, nmax) = (f, t, 1);
-                    } else if f == max {
-                        nmax += 1;
-                    }
-                }
-                if agg == 2350 {
-                    return out(same_type(max - min), st | CALCULATED);
-                }
-                let (want, at, hits) = if matches!(agg, 2346 | 2348) { (min, tmin, nmin) } else { (max, tmax, nmax) };
-                let multi = if hits > 1 { MULTI_VALUE } else { 0 };
-                let mut s = out(same_type(want), st | CALCULATED | multi);
-                if matches!(agg, 2348 | 2349) {
-                    s.source_ts = at;
-                    s.server_ts = at;
-                }
-                return s;
+            let Some(e) = c.extreme(agg) else { return no_data() };
+            let multi = if e.multi { MULTI_VALUE } else { 0 };
+            let mut s = out(same_type(e.value), st | CALCULATED | multi);
+            if let Some(at) = e.at {
+                s.source_ts = at;
+                s.server_ts = at;
             }
-            let mut pts: Vec<(i64, f64)> = c.good_values().map(|(t, f, _)| (t, f)).collect();
-            {
-                for t in [start, end] {
-                    if let Some((v, st, exact)) = c.at(t) {
-                        if !exact && c.counts_as_good(st) {
-                            if let Some(f) = value::variant_as_f64(&v) {
-                                pts.push((t, f));
-                            }
-                        }
-                    }
-                }
-                pts.sort_by_key(|p| p.0);
-            }
-            if pts.is_empty() {
-                return no_data();
-            }
-            let min = pts.iter().map(|p| p.1).fold(f64::INFINITY, f64::min);
-            let max = pts.iter().map(|p| p.1).fold(f64::NEG_INFINITY, f64::max);
-            match agg {
-                2350 | 11288 => out(same_type(max - min), st | CALCULATED),
-                _ => {
-                    let want = if matches!(agg, 2346 | 2348 | 11286 | 11305) { min } else { max };
-                    let hits: Vec<i64> = pts.iter().filter(|p| p.1 == want).map(|p| p.0).collect();
-                    let multi = if hits.len() > 1 { MULTI_VALUE } else { 0 };
-                    let actual = matches!(agg, 2348 | 2349 | 11305 | 11306);
-                    let mut s = out(same_type(want), st | CALCULATED | multi);
-                    if actual {
-                        s.source_ts = hits[0];
-                        s.server_ts = hits[0];
-                    }
-                    s
-                }
-            }
+            s
         }
-        2351 => out(Variant::Int32(0), status::GOOD | CALCULATED),
+        id::ANNOTATION_COUNT => out(Variant::Int32(0), status::GOOD | CALCULATED),
         // Count and NumberOfTransitions accept every type (`accepts`): they
         // look at the raw values, not at their numeric form.
-        2352 => {
+        id::COUNT => {
             let n = c.w.values.iter().filter(|s| c.counts_as_good(s.status)).count();
             out(Variant::Int32(n as i32), c.count_status_or_good() | CALCULATED)
         }
-        11307 | 11308 => {
-            let zero = agg == 11307;
+        id::DURATION_IN_STATE_ZERO | id::DURATION_IN_STATE_NON_ZERO => {
+            let zero = agg == id::DURATION_IN_STATE_ZERO;
             let d = c.state_duration(|f| (f == 0.0) == zero);
             out(dbl(d), c.duration_status() | CALCULATED)
         }
-        2355 => {
+        id::NUMBER_OF_TRANSITIONS => {
             let mut last = c.w.before.filter(|s| c.counts_as_good(s.status)).map(|s| &s.value);
             let mut n = 0;
             for s in c.w.values.iter().filter(|s| c.counts_as_good(s.status)) {
@@ -474,9 +432,9 @@ pub fn compute(
             }
             out(Variant::Int32(n), c.count_status_or_good() | CALCULATED)
         }
-        2357 | 2358 => {
+        id::START | id::END => {
             let mut good = c.w.values.iter().filter(|s| c.counts_as_good(s.status));
-            let s = if agg == 2357 { good.next() } else { good.next_back() };
+            let s = if agg == id::START { good.next() } else { good.next_back() };
             match s {
                 Some(s) => Sample {
                     value: s.value.clone(),
@@ -487,7 +445,7 @@ pub fn compute(
                 None => no_data(),
             }
         }
-        2359 => {
+        id::DELTA => {
             let mut good = c.good_values();
             let first = good.next();
             let last = good.last().or(first);
@@ -496,10 +454,10 @@ pub fn compute(
                 _ => no_data(),
             }
         }
-        11505..=11507 => {
+        id::START_BOUND..=id::DELTA_BOUNDS => {
             let bound = |t: i64| c.at(t);
             match agg {
-                11505 | 11506 => match bound(if agg == 11505 { start } else { end }) {
+                id::START_BOUND | id::END_BOUND => match bound(if agg == id::START_BOUND { start } else { end }) {
                     Some((v, st, exact)) => out(v, if exact { st } else { st | INTERPOLATED }),
                     None => no_data(),
                 },
@@ -517,21 +475,21 @@ pub fn compute(
                 },
             }
         }
-        2360..=2363 => {
+        id::DURATION_GOOD..=id::PERCENT_BAD => {
             let (good, bad) = c.quality_durations();
             let total = c.span_ms();
             let v = match agg {
-                2360 => good,
-                2361 => bad,
-                2362 => 100.0 * good / total,
+                id::DURATION_GOOD => good,
+                id::DURATION_BAD => bad,
+                id::PERCENT_GOOD => 100.0 * good / total,
                 _ => 100.0 * bad / total,
             };
             out(dbl(v), status::GOOD | CALCULATED)
         }
-        2364 | 11292 => {
+        id::WORST_QUALITY | id::WORST_QUALITY2 => {
             let mut worst = status::GOOD;
             let mut seen = 0;
-            let bounds = if agg == 11292 { c.w.before } else { None };
+            let bounds = if agg == id::WORST_QUALITY2 { c.w.before } else { None };
             for s in bounds.into_iter().chain(c.w.values.iter()) {
                 worst = worse(worst, s.status);
                 seen += 1;
@@ -541,9 +499,9 @@ pub fn compute(
             }
             out(Variant::StatusCode(worst & 0xFFFF_0000), status::GOOD | CALCULATED)
         }
-        11426..=11429 => {
+        id::STANDARD_DEVIATION_SAMPLE..=id::VARIANCE_POPULATION => {
             let good = c.good_values();
-            let sample = matches!(agg, 11426 | 11428);
+            let sample = matches!(agg, id::STANDARD_DEVIATION_SAMPLE | id::VARIANCE_SAMPLE);
             let (sum, n) = good.clone().fold((0.0, 0usize), |(s, n), v| (s + v.1, n + 1));
             if n == 0 || (sample && n < 2) {
                 return no_data();
@@ -551,7 +509,11 @@ pub fn compute(
             let mean = sum / n as f64;
             let ss: f64 = good.map(|s| (s.1 - mean).powi(2)).sum();
             let var = ss / if sample { (n - 1) as f64 } else { n as f64 };
-            let v = if matches!(agg, 11426 | 11427) { var.sqrt() } else { var };
+            let v = if matches!(agg, id::STANDARD_DEVIATION_SAMPLE | id::STANDARD_DEVIATION_POPULATION) {
+                var.sqrt()
+            } else {
+                var
+            };
             out(dbl(v), c.count_status() | CALCULATED)
         }
         _ => {
@@ -559,6 +521,71 @@ pub fn compute(
         }
     }
 }
+
+    fn extreme(&self, agg: u32) -> Option<Extreme> {
+        let range = matches!(agg, id::RANGE | id::RANGE2);
+        let minimum = matches!(agg, id::MINIMUM | id::MINIMUM_ACTUAL_TIME | id::MINIMUM2 | id::MINIMUM_ACTUAL_TIME2);
+        let actual = matches!(
+            agg,
+            id::MINIMUM_ACTUAL_TIME | id::MAXIMUM_ACTUAL_TIME | id::MINIMUM_ACTUAL_TIME2 | id::MAXIMUM_ACTUAL_TIME2
+        );
+        let with_bounds = matches!(
+            agg,
+            id::MINIMUM2 | id::MAXIMUM2 | id::MINIMUM_ACTUAL_TIME2 | id::MAXIMUM_ACTUAL_TIME2 | id::RANGE2
+        );
+        if !with_bounds {
+            // One pass, no allocation: extremes, first time and count of each.
+            let mut it = self.good_values();
+            let (t0, f0, _) = it.next()?;
+            let (mut min, mut tmin, mut nmin, mut max, mut tmax, mut nmax) = (f0, t0, 1, f0, t0, 1);
+            for (t, f, _) in it {
+                if f < min {
+                    (min, tmin, nmin) = (f, t, 1);
+                } else if f == min {
+                    nmin += 1;
+                }
+                if f > max {
+                    (max, tmax, nmax) = (f, t, 1);
+                } else if f == max {
+                    nmax += 1;
+                }
+            }
+            if range {
+                return Some(Extreme { value: max - min, at: None, multi: false });
+            }
+            let (value, at, hits) = if minimum { (min, tmin, nmin) } else { (max, tmax, nmax) };
+            return Some(Extreme { value, at: actual.then_some(at), multi: hits > 1 });
+        }
+        let pts = self.points_with_bounds();
+        if pts.is_empty() {
+            return None;
+        }
+        let min = pts.iter().map(|p| p.1).fold(f64::INFINITY, f64::min);
+        let max = pts.iter().map(|p| p.1).fold(f64::NEG_INFINITY, f64::max);
+        if range {
+            return Some(Extreme { value: max - min, at: None, multi: false });
+        }
+        let value = if minimum { min } else { max };
+        let hits: Vec<i64> = pts.iter().filter(|p| p.1 == value).map(|p| p.0).collect();
+        Some(Extreme { value, at: actual.then(|| hits[0]), multi: hits.len() > 1 })
+    }
+
+    fn points_with_bounds(&self) -> Vec<(i64, f64)> {
+        let mut pts: Vec<(i64, f64)> = self.good_values().map(|(t, f, _)| (t, f)).collect();
+        for t in [self.start, self.end] {
+            if let Some((v, st, exact)) = self.at(t) {
+                if !exact && self.counts_as_good(st) {
+                    if let Some(f) = value::variant_as_f64(&v) {
+                        pts.push((t, f));
+                    }
+                }
+            }
+        }
+        pts.sort_by_key(|p| p.0);
+        pts
+    }
+
+Explanation: course/solutions/12-aggregates.md
 ```
 
 How it works:

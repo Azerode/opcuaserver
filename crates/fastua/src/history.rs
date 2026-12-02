@@ -820,10 +820,9 @@ fn write_sample(w: &mut Writer, s: &Sample, ts: (bool, bool), range: Option<(usi
 }
 
 pub(crate) fn history_read(ctx: &mut Ctx, h: &RequestHeader, r: &mut Reader, w: &mut Writer) -> SResult {
-    let s = session(ctx, h, true)?;
+    let _session = session(ctx, h, true)?;
     let (type_id, _enc, body) = r.extension_object_raw().map_err(decode_err)?;
-    let ttr = r.u32().map_err(decode_err)?;
-    let ts = match ttr {
+    let ts = match r.u32().map_err(decode_err)? {
         0 => (true, false),
         1 => (false, true),
         2 => (true, true),
@@ -842,148 +841,217 @@ pub(crate) fn history_read(ctx: &mut Ctx, h: &RequestHeader, r: &mut Reader, w: 
             return Err(status::BAD_AGGREGATE_LIST_MISMATCH);
         }
     }
-    let _ = &s;
     let space = ctx.server.store.cached(ctx.space);
+    let params = ReadParams { details: &details, ts, release };
     begin(w, ids::HISTORY_READ_RESPONSE, h);
     w.i32(n as i32);
-    let (mut body_buf, mut mods_buf) = (Vec::new(), Vec::new());
-    let (body, mods) = (&mut body_buf, &mut mods_buf);
+    let mut buf = Buffers::default();
     for node_index in 0..n {
         let id = r.node_id().map_err(decode_err)?;
         let range = r.str().map_err(decode_err)?;
-        let (_, enc_name) = r.qualified_name_ref().map_err(decode_err)?;
+        let (_, encoding) = r.qualified_name_ref().map_err(decode_err)?;
         let cp = r.bytes().map_err(decode_err)?.filter(|b| !b.is_empty());
         let range = match range.filter(|x| !x.is_empty()).map(crate::services::parse_range) {
             None => None,
             Some(Ok(r)) => Some(r),
             Some(Err(true)) => {
-                w.u32(status::BAD_INDEX_RANGE_INVALID);
-                w.bytes(None);
-                w.null_extension_object();
+                write_node_result(w, Err(status::BAD_INDEX_RANGE_INVALID), &buf.body);
                 continue;
             }
             Some(Err(false)) => Some((usize::MAX, usize::MAX)),
         };
-        let result = (|| -> Result<NodeResult, u32> {
-            if let Details::Events(q) = &details {
-                return read_events(space, &id, q, cp, release, body);
-            }
-            let hist = history_of(space, &id, ACCESS_HISTORY_READ)?;
-            if enc_name.is_some_and(|e| !e.is_empty()) {
-                return Err(status::BAD_DATA_ENCODING_UNSUPPORTED);
-            }
-            let kind = match &details {
-                Details::Raw(q) if q.modified => CP_MODIFIED,
-                Details::Raw(_) => CP_RAW,
-                Details::AtTime { .. } => CP_AT_TIME,
-                Details::Processed(_) => CP_PROCESSED,
-                Details::Events(_) => CP_EVENTS,
-            };
-            let resume = cp.map(|b| cp_decode(&id, kind, b)).transpose()?;
-            if release {
-                return Ok((status::GOOD, None, None));
-            }
-            match &details {
-                Details::Raw(q) => {
-                    // HistoryData { DataValues } or HistoryModifiedData
-                    // { DataValues, ModificationInfos }, encoded under the
-                    // history lock straight from the stored samples.
-                    body.clear();
-                    mods.clear();
-                    let mut wb = Writer::new(body);
-                    let mut wm = Writer::new(mods);
-                    wb.i32(0);
-                    wm.i32(0);
-                    let mut count = 0u32;
-                    let more = hist.read_raw_with(q, resume, |s, m| {
-                        count += 1;
-                        write_sample(&mut wb, s, ts, range);
-                        if let Some((time, kind, user)) = m {
-                            wm.i64(time);
-                            wm.u32(kind);
-                            wm.str(Some(user));
-                        }
-                    })?;
-                    wb.patch_u32(0, count);
-                    let ty = if q.modified {
-                        wm.patch_u32(0, count);
-                        wb.raw(mods);
-                        ids::HISTORY_MODIFIED_DATA_ENCODING
-                    } else {
-                        ids::HISTORY_DATA_ENCODING
-                    };
-                    let code = if count == 0 && more.is_none() { status::GOOD_NO_DATA } else { status::GOOD };
-                    Ok((code, more.map(|m| cp_encode(&id, kind, m)), Some(ty)))
-                }
-                Details::AtTime { times, stepped } => {
-                    let from = resume.map_or(0, |r| r.skip as usize).min(times.len());
-                    let to = (from + MAX_RETURN_VALUES).min(times.len());
-                    let samples = hist.read_at_time(&times[from..to], *stepped);
-                    let more = (to < times.len()).then(|| cp_encode(&id, kind, Resume { ts: 0, skip: to as u32 }));
-                    body.clear();
-                    let mut wb = Writer::new(body);
-                    wb.i32(samples.len() as i32);
-                    for s in &samples {
-                        write_sample(&mut wb, s, ts, range);
-                    }
-                    Ok((status::GOOD, more, Some(ids::HISTORY_DATA_ENCODING)))
-                }
-                Details::Processed(q) => {
-                    use crate::aggregates as agg;
-                    let a = agg::supported(&q.aggregates[node_index]).ok_or(status::BAD_AGGREGATE_NOT_SUPPORTED)?;
-                    if !agg::accepts(a, hist.kind()) {
-                        return Err(status::BAD_AGGREGATE_INVALID_INPUTS);
-                    }
-                    let total = agg::interval_count(q.start, q.end, q.interval_ms);
-                    let from = resume.map_or(0, |r| r.skip as usize).min(total);
-                    let to = (from + MAX_RETURN_VALUES).min(total);
-                    body.clear();
-                    let mut wb = Writer::new(body);
-                    wb.i32((to - from) as i32);
-                    hist.window_with(q.start.min(q.end), q.start.max(q.end), |all| {
-                        let values = all.values;
-                        for (s, e, partial, t) in
-                            agg::intervals(q.start, q.end, q.interval_ms).skip(from).take(to - from)
-                        {
-                            let a_ = values.partition_point(|x| x.source_ts < s);
-                            let b_ = values.partition_point(|x| x.source_ts < e);
-                            let window = agg::Window {
-                                before: if a_ > 0 { values.get(a_ - 1) } else { all.before },
-                                values: &values[a_..b_],
-                                after: values.get(b_).or(all.after),
-                            };
-                            let out = agg::compute(a, hist.kind(), false, &q.config, s, e, partial, t, &window);
-                            write_sample(&mut wb, &out, ts, range);
-                        }
-                    });
-                    let more = (to < total).then(|| cp_encode(&id, kind, Resume { ts: 0, skip: to as u32 }));
-                    Ok((status::GOOD, more, Some(ids::HISTORY_DATA_ENCODING)))
-                }
-                Details::Events(_) => unreachable!(),
-            }
-        })();
-        match result {
-            Err(code) => {
-                w.u32(code);
-                w.bytes(None);
-                w.null_extension_object();
-            }
-            Ok((code, cp, data)) => {
-                w.u32(code);
-                w.bytes(cp.as_deref());
-                match data {
-                    None => w.null_extension_object(),
-                    Some(ty) => {
-                        let at = w.begin_extension_object(ty);
-                        w.raw(body);
-                        w.end_extension_object(at);
-                    }
+        let node = NodeToRead { index: node_index, id: &id, range, encoding, cp };
+        let result = read_node(space, &params, &node, &mut buf);
+        write_node_result(w, result, &buf.body);
+    }
+    w.empty_array(); // diagnosticInfos
+    Ok(())
+}
+
+/// What every node of one HistoryRead shares.
+struct ReadParams<'a> {
+    details: &'a Details,
+    /// TimestampsToReturn: (source, server).
+    ts: (bool, bool),
+    /// Only release the continuation points.
+    release: bool,
+}
+
+/// One HistoryReadValueId.
+struct NodeToRead<'a> {
+    /// Its position in the request (the aggregate of a processed read).
+    index: usize,
+    id: &'a NodeId,
+    range: Option<(usize, usize)>,
+    encoding: Option<&'a str>,
+    cp: Option<&'a [u8]>,
+}
+
+/// Encoding buffers reused from node to node: the history data, and the
+/// modification infos of a modified read.
+#[derive(Default)]
+struct Buffers {
+    body: Vec<u8>,
+    mods: Vec<u8>,
+}
+
+/// One HistoryReadResult: status, continuation point, and the history data
+/// (an ExtensionObject of type `data`, its body in `body`).
+fn write_node_result(w: &mut Writer, result: Result<NodeResult, u32>, body: &[u8]) {
+    match result {
+        Err(code) => {
+            w.u32(code);
+            w.bytes(None);
+            w.null_extension_object();
+        }
+        Ok((code, cp, data)) => {
+            w.u32(code);
+            w.bytes(cp.as_deref());
+            match data {
+                None => w.null_extension_object(),
+                Some(ty) => {
+                    let at = w.begin_extension_object(ty);
+                    w.raw(body);
+                    w.end_extension_object(at);
                 }
             }
         }
     }
-    w.empty_array(); // diagnosticInfos
-    Ok(())
+}
+
+fn read_node(
+    space: &crate::address_space::AddressSpace,
+    p: &ReadParams,
+    node: &NodeToRead,
+    buf: &mut Buffers,
+) -> Result<NodeResult, u32> {
+    if let Details::Events(q) = p.details {
+        return read_events(space, node.id, q, node.cp, p.release, &mut buf.body);
+    }
+    let hist = history_of(space, node.id, ACCESS_HISTORY_READ)?;
+    if node.encoding.is_some_and(|e| !e.is_empty()) {
+        return Err(status::BAD_DATA_ENCODING_UNSUPPORTED);
+    }
+    let kind = match p.details {
+        Details::Raw(q) if q.modified => CP_MODIFIED,
+        Details::Raw(_) => CP_RAW,
+        Details::AtTime { .. } => CP_AT_TIME,
+        Details::Processed(_) => CP_PROCESSED,
+        Details::Events(_) => CP_EVENTS,
+    };
+    let resume = node.cp.map(|b| cp_decode(node.id, kind, b)).transpose()?;
+    if p.release {
+        return Ok((status::GOOD, None, None));
+    }
+    let more = match p.details {
+        Details::Raw(q) => return read_raw(hist, q, resume, node, p.ts, buf),
+        Details::AtTime { times, stepped } => read_at_time(hist, times, *stepped, resume, node, p.ts, &mut buf.body),
+        Details::Processed(q) => read_processed(hist, q, resume, node, p.ts, &mut buf.body)?,
+        Details::Events(_) => unreachable!(),
+    };
+    Ok((status::GOOD, more.map(|m| cp_encode(node.id, kind, m)), Some(ids::HISTORY_DATA_ENCODING)))
+}
+
+/// HistoryData { DataValues } or HistoryModifiedData { DataValues,
+/// ModificationInfos }, encoded under the history lock straight from the
+/// stored samples.
+fn read_raw(
+    hist: &History,
+    q: &RawQuery,
+    resume: Option<Resume>,
+    node: &NodeToRead,
+    ts: (bool, bool),
+    buf: &mut Buffers,
+) -> Result<NodeResult, u32> {
+    let kind = if q.modified { CP_MODIFIED } else { CP_RAW };
+    buf.body.clear();
+    buf.mods.clear();
+    let mut wb = Writer::new(&mut buf.body);
+    let mut wm = Writer::new(&mut buf.mods);
+    wb.i32(0);
+    wm.i32(0);
+    let mut count = 0u32;
+    let more = hist.read_raw_with(q, resume, |s, m| {
+        count += 1;
+        write_sample(&mut wb, s, ts, node.range);
+        if let Some((time, kind, user)) = m {
+            wm.i64(time);
+            wm.u32(kind);
+            wm.str(Some(user));
+        }
+    })?;
+    wb.patch_u32(0, count);
+    let ty = if q.modified {
+        wm.patch_u32(0, count);
+        wb.raw(wm.buf);
+        ids::HISTORY_MODIFIED_DATA_ENCODING
+    } else {
+        ids::HISTORY_DATA_ENCODING
+    };
+    let code = if count == 0 && more.is_none() { status::GOOD_NO_DATA } else { status::GOOD };
+    Ok((code, more.map(|m| cp_encode(node.id, kind, m)), Some(ty)))
+}
+
+/// ReadAtTimeDetails: one value per requested time, at most
+/// MAX_RETURN_VALUES per call. Returns where to resume.
+fn read_at_time(
+    hist: &History,
+    times: &[i64],
+    stepped: bool,
+    resume: Option<Resume>,
+    node: &NodeToRead,
+    ts: (bool, bool),
+    body: &mut Vec<u8>,
+) -> Option<Resume> {
+    let from = resume.map_or(0, |r| r.skip as usize).min(times.len());
+    let to = (from + MAX_RETURN_VALUES).min(times.len());
+    let samples = hist.read_at_time(&times[from..to], stepped);
+    body.clear();
+    let mut wb = Writer::new(body);
+    wb.i32(samples.len() as i32);
+    for s in &samples {
+        write_sample(&mut wb, s, ts, node.range);
+    }
+    (to < times.len()).then_some(Resume { ts: 0, skip: to as u32 })
+}
+
+/// ReadProcessedDetails: one aggregate value per interval, at most
+/// MAX_RETURN_VALUES per call, computed in place over the history window.
+/// Returns where to resume.
+fn read_processed(
+    hist: &History,
+    q: &ProcessedQuery,
+    resume: Option<Resume>,
+    node: &NodeToRead,
+    ts: (bool, bool),
+    body: &mut Vec<u8>,
+) -> Result<Option<Resume>, u32> {
+    use crate::aggregates as agg;
+    let a = agg::supported(&q.aggregates[node.index]).ok_or(status::BAD_AGGREGATE_NOT_SUPPORTED)?;
+    if !agg::accepts(a, hist.kind()) {
+        return Err(status::BAD_AGGREGATE_INVALID_INPUTS);
+    }
+    let total = agg::interval_count(q.start, q.end, q.interval_ms);
+    let from = resume.map_or(0, |r| r.skip as usize).min(total);
+    let to = (from + MAX_RETURN_VALUES).min(total);
+    body.clear();
+    let mut wb = Writer::new(body);
+    wb.i32((to - from) as i32);
+    hist.window_with(q.start.min(q.end), q.start.max(q.end), |all| {
+        let values = all.values;
+        for (s, e, partial, t) in agg::intervals(q.start, q.end, q.interval_ms).skip(from).take(to - from) {
+            let a_ = values.partition_point(|x| x.source_ts < s);
+            let b_ = values.partition_point(|x| x.source_ts < e);
+            let window = agg::Window {
+                before: if a_ > 0 { values.get(a_ - 1) } else { all.before },
+                values: &values[a_..b_],
+                after: values.get(b_).or(all.after),
+            };
+            let out = agg::compute(a, hist.kind(), false, &q.config, s, e, partial, t, &window);
+            write_sample(&mut wb, &out, ts, node.range);
+        }
+    });
+    Ok((to < total).then_some(Resume { ts: 0, skip: to as u32 }))
 }
 
 /// HistoryRead of events on a notifier: a HistoryEvent encoded under the
@@ -1080,123 +1148,27 @@ type AuditReport = (u32, NodeId, Vec<(u32, Variant)>);
 
 pub(crate) fn history_update(ctx: &mut Ctx, h: &RequestHeader, r: &mut Reader, w: &mut Writer) -> SResult {
     let s = session(ctx, h, true)?;
-    let can_write = s.can_write.load(Ordering::Relaxed);
-    let user = user_name(&s.identity.lock().unwrap_or_else(|e| e.into_inner()));
     let n = r.length(3).map_err(decode_err)?.unwrap_or(0);
     if n == 0 {
         return Err(status::BAD_NOTHING_TO_DO);
     }
     check_count(ctx, n)?;
     let space = ctx.server.store.cached(ctx.space);
-    let audit = space.events.active();
-    let now = now_ticks();
+    let u = Updater {
+        space,
+        can_write: s.can_write.load(Ordering::Relaxed),
+        user: user_name(&s.identity.lock().unwrap_or_else(|e| e.into_inner())),
+        audit: space.events.active(),
+        now: now_ticks(),
+    };
     begin(w, ids::HISTORY_UPDATE_RESPONSE, h);
     w.i32(n as i32);
     for _ in 0..n {
         let (type_id, _enc, body) = r.extension_object_raw().map_err(decode_err)?;
-        let mut b = Reader::new(body);
-        // What the AuditHistoryUpdateEvent reports: (event type, node, fields).
         let mut report: Option<AuditReport> = None;
-        let (code, ops) = (|| -> Result<(u32, Vec<u32>), u32> {
-            let bad = |_| status::BAD_HISTORY_OPERATION_INVALID;
-            match type_id.as_ns0() {
-                Some(ids::UPDATE_DATA_DETAILS_ENCODING) => {
-                    let id = b.node_id().map_err(bad)?;
-                    let mode = b.u32().map_err(bad)?;
-                    let values = b.array(1, |r| r.data_value()).map_err(bad)?;
-                    if audit {
-                        let fields = vec![
-                            (HISTORY_VALUE_UPDATED_NODE, Variant::NodeId(Box::new(id.clone()))),
-                            (HISTORY_PERFORM_INSERT_REPLACE, Variant::Int32(mode as i32)),
-                        ];
-                        report = Some((AUDIT_HISTORY_VALUE_UPDATE_EVENT_TYPE, id.clone(), fields));
-                    }
-                    let hist = check_update(space, &id, can_write)?;
-                    if !(UPDATE_INSERT..=UPDATE_UPDATE).contains(&mode) {
-                        return Err(status::BAD_HISTORY_OPERATION_INVALID);
-                    }
-                    let ops = values
-                        .into_iter()
-                        .map(|dv| {
-                            let Some(src) = dv.source_timestamp else {
-                                return status::BAD_INVALID_TIMESTAMP_ARGUMENT;
-                            };
-                            let value = dv.value.unwrap_or_default();
-                            if value.type_id() != hist.kind() && !matches!(value, Variant::Empty) {
-                                return status::BAD_TYPE_MISMATCH;
-                            }
-                            let sample = Sample {
-                                value,
-                                status: dv.status.unwrap_or(status::GOOD),
-                                source_ts: src,
-                                server_ts: dv.server_timestamp.unwrap_or(now),
-                            };
-                            hist.update(mode, sample, &user, now)
-                        })
-                        .collect();
-                    Ok((status::GOOD, ops))
-                }
-                Some(ids::DELETE_RAW_MODIFIED_DETAILS_ENCODING) => {
-                    let id = b.node_id().map_err(bad)?;
-                    let modified = b.bool().map_err(bad)?;
-                    let start = b.i64().map_err(bad)?;
-                    let end = b.i64().map_err(bad)?;
-                    if audit {
-                        let fields = vec![
-                            (HISTORY_DELETE_UPDATED_NODE, Variant::NodeId(Box::new(id.clone()))),
-                            (HISTORY_IS_DELETE_MODIFIED, Variant::Boolean(modified)),
-                            (HISTORY_START_TIME, Variant::DateTime(start)),
-                            (HISTORY_END_TIME, Variant::DateTime(end)),
-                        ];
-                        report = Some((AUDIT_HISTORY_RAW_MODIFY_DELETE_EVENT_TYPE, id.clone(), fields));
-                    }
-                    let hist = check_update(space, &id, can_write)?;
-                    if start == 0 || end == 0 {
-                        return Err(status::BAD_INVALID_TIMESTAMP_ARGUMENT);
-                    }
-                    let n = hist.delete_raw(modified, start, end, &user, now);
-                    Ok((if n == 0 { status::BAD_NO_DATA } else { status::GOOD }, Vec::new()))
-                }
-                Some(ids::DELETE_AT_TIME_DETAILS_ENCODING) => {
-                    let id = b.node_id().map_err(bad)?;
-                    let times = b.array(8, |r| r.i64()).map_err(bad)?;
-                    if audit {
-                        let req = times.iter().map(|&t| Variant::DateTime(t)).collect();
-                        let req = Variant::Array(Box::new(VariantArray {
-                            type_id: builtin::DATETIME,
-                            items: req,
-                            dims: None,
-                        }));
-                        let fields = vec![
-                            (HISTORY_DELETE_UPDATED_NODE, Variant::NodeId(Box::new(id.clone()))),
-                            (HISTORY_REQ_TIMES, req),
-                        ];
-                        report = Some((AUDIT_HISTORY_AT_TIME_DELETE_EVENT_TYPE, id.clone(), fields));
-                    }
-                    let hist = check_update(space, &id, can_write)?;
-                    Ok((status::GOOD, times.into_iter().map(|t| hist.delete_at(t, &user, now)).collect()))
-                }
-                Some(ids::UPDATE_EVENT_DETAILS_ENCODING | ids::DELETE_EVENT_DETAILS_ENCODING) => {
-                    Err(status::BAD_HISTORY_OPERATION_UNSUPPORTED)
-                }
-                _ => Err(status::BAD_HISTORY_OPERATION_INVALID),
-            }
-        })()
-        .unwrap_or_else(|code| (code, Vec::new()));
-        if let Some((ty, node, fields)) = report {
-            let ok = status::is_good(code) && ops.iter().all(|&c| status::is_good(c));
-            let name = space.get(&node).map_or_else(|| node.to_string(), |n| n.browse_name.name.to_string());
-            let message = format!("History update of {name}{}", if ok { "" } else { " failed" });
-            // The DataType of the details: its binary encoding id minus 2
-            // (UpdateDataDetails 680/682, DeleteRawModifiedDetails 686/688, ...).
-            let param = Variant::NodeId(Box::new(NodeId::ns0(type_id.as_ns0().unwrap_or(2) - 2)));
-            ctx.server.audit_event(ty, &s, (node, &name), &message, ok, |mut e| {
-                e = e.with(HISTORY_PARAMETER_DATA_TYPE_ID, param);
-                for (decl, v) in fields {
-                    e = e.with(decl, v);
-                }
-                e
-            });
+        let (code, ops) = u.apply(&type_id, body, &mut report).unwrap_or_else(|code| (code, Vec::new()));
+        if let Some(report) = report {
+            audit_history_update(ctx.server, &s, space, &type_id, report, code, &ops);
         }
         w.u32(code);
         w.i32(ops.len() as i32);
@@ -1207,6 +1179,139 @@ pub(crate) fn history_update(ctx: &mut Ctx, h: &RequestHeader, r: &mut Reader, w
     }
     w.empty_array();
     Ok(())
+}
+
+/// Applies the HistoryUpdateDetails of one HistoryUpdate request.
+struct Updater<'s> {
+    space: &'s crate::address_space::AddressSpace,
+    can_write: bool,
+    user: Arc<str>,
+    /// Someone subscribes to events: report each update for auditing.
+    audit: bool,
+    now: i64,
+}
+
+impl Updater<'_> {
+    /// One details structure: its status and the status of each operation.
+    /// `report` receives what the AuditHistoryUpdateEvent reports (event
+    /// type, node, fields), even when the update then fails.
+    fn apply(&self, type_id: &NodeId, body: &[u8], report: &mut Option<AuditReport>) -> Result<(u32, Vec<u32>), u32> {
+        let b = &mut Reader::new(body);
+        match type_id.as_ns0() {
+            Some(ids::UPDATE_DATA_DETAILS_ENCODING) => self.update_data(b, report),
+            Some(ids::DELETE_RAW_MODIFIED_DETAILS_ENCODING) => self.delete_raw_modified(b, report),
+            Some(ids::DELETE_AT_TIME_DETAILS_ENCODING) => self.delete_at_time(b, report),
+            Some(ids::UPDATE_EVENT_DETAILS_ENCODING | ids::DELETE_EVENT_DETAILS_ENCODING) => {
+                Err(status::BAD_HISTORY_OPERATION_UNSUPPORTED)
+            }
+            _ => Err(status::BAD_HISTORY_OPERATION_INVALID),
+        }
+    }
+
+    /// UpdateDataDetails: insert, replace or update values.
+    fn update_data(&self, b: &mut Reader, report: &mut Option<AuditReport>) -> Result<(u32, Vec<u32>), u32> {
+        let bad = |_| status::BAD_HISTORY_OPERATION_INVALID;
+        let id = b.node_id().map_err(bad)?;
+        let mode = b.u32().map_err(bad)?;
+        let values = b.array(1, |r| r.data_value()).map_err(bad)?;
+        if self.audit {
+            let fields = vec![
+                (HISTORY_VALUE_UPDATED_NODE, Variant::NodeId(Box::new(id.clone()))),
+                (HISTORY_PERFORM_INSERT_REPLACE, Variant::Int32(mode as i32)),
+            ];
+            *report = Some((AUDIT_HISTORY_VALUE_UPDATE_EVENT_TYPE, id.clone(), fields));
+        }
+        let hist = check_update(self.space, &id, self.can_write)?;
+        if !(UPDATE_INSERT..=UPDATE_UPDATE).contains(&mode) {
+            return Err(status::BAD_HISTORY_OPERATION_INVALID);
+        }
+        let ops = values
+            .into_iter()
+            .map(|dv| {
+                let Some(src) = dv.source_timestamp else {
+                    return status::BAD_INVALID_TIMESTAMP_ARGUMENT;
+                };
+                let value = dv.value.unwrap_or_default();
+                if value.type_id() != hist.kind() && !matches!(value, Variant::Empty) {
+                    return status::BAD_TYPE_MISMATCH;
+                }
+                let sample = Sample {
+                    value,
+                    status: dv.status.unwrap_or(status::GOOD),
+                    source_ts: src,
+                    server_ts: dv.server_timestamp.unwrap_or(self.now),
+                };
+                hist.update(mode, sample, &self.user, self.now)
+            })
+            .collect();
+        Ok((status::GOOD, ops))
+    }
+
+    /// DeleteRawModifiedDetails: delete the values (or modified values) of
+    /// a time range.
+    fn delete_raw_modified(&self, b: &mut Reader, report: &mut Option<AuditReport>) -> Result<(u32, Vec<u32>), u32> {
+        let bad = |_| status::BAD_HISTORY_OPERATION_INVALID;
+        let id = b.node_id().map_err(bad)?;
+        let modified = b.bool().map_err(bad)?;
+        let start = b.i64().map_err(bad)?;
+        let end = b.i64().map_err(bad)?;
+        if self.audit {
+            let fields = vec![
+                (HISTORY_DELETE_UPDATED_NODE, Variant::NodeId(Box::new(id.clone()))),
+                (HISTORY_IS_DELETE_MODIFIED, Variant::Boolean(modified)),
+                (HISTORY_START_TIME, Variant::DateTime(start)),
+                (HISTORY_END_TIME, Variant::DateTime(end)),
+            ];
+            *report = Some((AUDIT_HISTORY_RAW_MODIFY_DELETE_EVENT_TYPE, id.clone(), fields));
+        }
+        let hist = check_update(self.space, &id, self.can_write)?;
+        if start == 0 || end == 0 {
+            return Err(status::BAD_INVALID_TIMESTAMP_ARGUMENT);
+        }
+        let n = hist.delete_raw(modified, start, end, &self.user, self.now);
+        Ok((if n == 0 { status::BAD_NO_DATA } else { status::GOOD }, Vec::new()))
+    }
+
+    /// DeleteAtTimeDetails: delete the values at given times.
+    fn delete_at_time(&self, b: &mut Reader, report: &mut Option<AuditReport>) -> Result<(u32, Vec<u32>), u32> {
+        let bad = |_| status::BAD_HISTORY_OPERATION_INVALID;
+        let id = b.node_id().map_err(bad)?;
+        let times = b.array(8, |r| r.i64()).map_err(bad)?;
+        if self.audit {
+            let req = times.iter().map(|&t| Variant::DateTime(t)).collect();
+            let req = Variant::Array(Box::new(VariantArray { type_id: builtin::DATETIME, items: req, dims: None }));
+            let fields =
+                vec![(HISTORY_DELETE_UPDATED_NODE, Variant::NodeId(Box::new(id.clone()))), (HISTORY_REQ_TIMES, req)];
+            *report = Some((AUDIT_HISTORY_AT_TIME_DELETE_EVENT_TYPE, id.clone(), fields));
+        }
+        let hist = check_update(self.space, &id, self.can_write)?;
+        Ok((status::GOOD, times.into_iter().map(|t| hist.delete_at(t, &self.user, self.now)).collect()))
+    }
+}
+
+/// Raises the AuditHistoryUpdateEvent of one details structure.
+fn audit_history_update(
+    server: &crate::server::Server,
+    s: &Arc<crate::server::Session>,
+    space: &crate::address_space::AddressSpace,
+    type_id: &NodeId,
+    (ty, node, fields): AuditReport,
+    code: u32,
+    ops: &[u32],
+) {
+    let ok = status::is_good(code) && ops.iter().all(|&c| status::is_good(c));
+    let name = space.get(&node).map_or_else(|| node.to_string(), |n| n.browse_name.name.to_string());
+    let message = format!("History update of {name}{}", if ok { "" } else { " failed" });
+    // The DataType of the details: its binary encoding id minus 2
+    // (UpdateDataDetails 680/682, DeleteRawModifiedDetails 686/688, ...).
+    let param = Variant::NodeId(Box::new(NodeId::ns0(type_id.as_ns0().unwrap_or(2) - 2)));
+    server.audit_event(ty, s, (node, &name), &message, ok, |mut e| {
+        e = e.with(HISTORY_PARAMETER_DATA_TYPE_ID, param);
+        for (decl, v) in fields {
+            e = e.with(decl, v);
+        }
+        e
+    });
 }
 
 fn check_update<'s>(

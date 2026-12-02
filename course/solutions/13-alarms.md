@@ -518,14 +518,14 @@ How it works:
 
 ## Solution 13.7
 
-**The method dispatch** · [`call`](../../crates/fastua/src/alarms.rs#L969), [`Condition::respond`](../../crates/fastua/src/alarms.rs#L716)
+**The method dispatch** · [`call`](../../crates/fastua/src/alarms.rs#L997), [`call_shelving`](../../crates/fastua/src/alarms.rs#L1067), [`call_refresh`](../../crates/fastua/src/alarms.rs#L1101), [`call_respond`](../../crates/fastua/src/alarms.rs#L1130), [`call_set_state`](../../crates/fastua/src/alarms.rs#L1148), [`call_enable`](../../crates/fastua/src/alarms.rs#L1160), [`call_with_event_id`](../../crates/fastua/src/alarms.rs#L1169), [`Condition::respond`](../../crates/fastua/src/alarms.rs#L716)
 
 **Approach, step by step:**
 
 1. Write `respond` with its four checks in order.
-2. In `call`, find the condition (or the special objects: ShelvingState, ConditionType).
-3. `match` on the method family, decode and check the arguments, check rights, call the condition method.
-4. Map the errors and return `Some(Ok(Vec::new()))` on success, `None` for a method that is not a condition method.
+2. In `call`, route the shelving methods (looked up in `SHELVING_METHODS`) to `call_shelving`, then handle the two refresh methods, then find the condition.
+3. Write one `call_*` helper per method family: decode and check the arguments (`check_arg_count`, `comment_arg`, `type_mismatch`), check rights, call the condition method.
+4. Map the errors with `done` and return `None` for a method that is not a condition method.
 
 ```rust
 pub fn call(
@@ -538,225 +538,153 @@ pub fn call(
 ) -> Option<MethodResult> {
     let Caller { user, can_write, refresh, write } = caller;
     let m = method.as_ns0()?;
-    let shelving = [
-        TIMED_SHELVE,
-        ONE_SHOT_SHELVE,
-        UNSHELVE,
-        TIMED_SHELVE2,
-        ONE_SHOT_SHELVE2,
-        UNSHELVE2,
-        ALARM_TIMED_SHELVE,
-        ALARM_ONE_SHOT_SHELVE,
-        ALARM_UNSHELVE,
-    ];
-    let states = [
-        SILENCE,
-        SUPPRESS,
-        SUPPRESS2,
-        UNSUPPRESS,
-        UNSUPPRESS2,
-        REMOVE_FROM_SERVICE,
-        REMOVE_FROM_SERVICE2,
-        PLACE_IN_SERVICE,
-        PLACE_IN_SERVICE2,
-        RESET,
-        RESET2,
-    ];
-    if ![ENABLE, DISABLE, ADD_COMMENT, ACKNOWLEDGE, CONFIRM, CONDITION_REFRESH, CONDITION_REFRESH2].contains(&m)
-        && !shelving.contains(&m)
-        && !states.contains(&m)
-        && !matches!(m, RESPOND | RESPOND2)
-    {
-        return None;
-    }
-    let fail = |code| Some(Err((code, Vec::new())));
-    if shelving.contains(&m) {
-        // Called on the condition's ShelvingState object (or the condition).
-        let cond = match object {
-            NodeId::String(ns, s) => match s.strip_suffix(SHELVING_STATE_SUFFIX) {
-                Some(c) => NodeId::String(*ns, c.into()),
-                None => object.clone(),
-            },
-            _ => object.clone(),
-        };
-        let Some(c) = alarms.get(&cond) else {
-            return fail(if object.as_ns0().is_some() { BAD_METHOD_INVALID } else { status::BAD_NODE_ID_UNKNOWN });
-        };
-        let timed = matches!(m, TIMED_SHELVE | TIMED_SHELVE2 | ALARM_TIMED_SHELVE);
-        let with_comment = matches!(m, TIMED_SHELVE2 | ONE_SHOT_SHELVE2 | UNSHELVE2);
-        let want = timed as usize + with_comment as usize;
-        if args.len() < want {
-            return fail(BAD_ARGUMENTS_MISSING);
-        }
-        if args.len() > want {
-            return fail(BAD_TOO_MANY_ARGUMENTS);
-        }
-        let mut results = vec![status::GOOD; want];
-        let ms = if timed {
-            match &args[0] {
-                Variant::Double(x) => *x,
-                _ => {
-                    results[0] = status::BAD_TYPE_MISMATCH;
-                    return Some(Err((BAD_INVALID_ARGUMENT, results)));
-                }
-            }
-        } else {
-            0.0
-        };
-        let comment = if with_comment {
-            match &args[want - 1] {
-                Variant::LocalizedText(t) => t.text.as_deref().unwrap_or(""),
-                Variant::Empty => "",
-                _ => {
-                    results[want - 1] = status::BAD_TYPE_MISMATCH;
-                    return Some(Err((BAD_INVALID_ARGUMENT, results)));
-                }
-            }
-        } else {
-            ""
-        };
-        let req = match m {
-            TIMED_SHELVE | TIMED_SHELVE2 | ALARM_TIMED_SHELVE => ShelveRequest::Timed(ms),
-            ONE_SHOT_SHELVE | ONE_SHOT_SHELVE2 | ALARM_ONE_SHOT_SHELVE => ShelveRequest::OneShot,
-            _ => ShelveRequest::Unshelve,
-        };
-        return Some(c.shelve(req, comment, user).map(|_| Vec::new()).map_err(|code| (code, Vec::new())));
+    let on_condition = matches!(m, ENABLE | DISABLE | ADD_COMMENT | ACKNOWLEDGE | CONFIRM | RESPOND | RESPOND2)
+        || STATE_METHODS.contains(&m);
+    if SHELVING_METHODS.contains(&m) {
+        return Some(call_shelving(alarms, object, m, args, user));
     }
     if matches!(m, CONDITION_REFRESH | CONDITION_REFRESH2) {
-        if object.as_ns0() != Some(CONDITION_TYPE) {
-            return fail(BAD_METHOD_INVALID);
-        }
-        let want = if m == CONDITION_REFRESH { 1 } else { 2 };
-        if args.len() < want {
-            return fail(BAD_ARGUMENTS_MISSING);
-        }
-        if args.len() > want {
-            return fail(BAD_TOO_MANY_ARGUMENTS);
-        }
-        let id = |v: &Variant| match v {
-            Variant::UInt32(x) => Ok(*x),
-            _ => Err(()),
-        };
-        let (sub, item) = match (id(&args[0]), args.get(1).map(id)) {
-            (Ok(s), None) => (s, None),
-            (Ok(s), Some(Ok(i))) => (s, Some(i)),
-            (Err(_), _) => return Some(Err((BAD_INVALID_ARGUMENT, vec![status::BAD_TYPE_MISMATCH]))),
-            (_, Some(Err(_))) => {
-                return Some(Err((BAD_INVALID_ARGUMENT, vec![status::GOOD, status::BAD_TYPE_MISMATCH])))
-            }
-        };
-        if let Err(code) = refresh(sub, item) {
-            return fail(code);
-        }
-        alarms.refresh(bus, (sub, item.unwrap_or(0)));
-        return Some(Ok(Vec::new()));
+        return Some(call_refresh(alarms, bus, object, m, args, refresh));
     }
-    let Some(c) = alarms.get(object) else {
-        return fail(if object.as_ns0().is_some() { BAD_METHOD_INVALID } else { status::BAD_NODE_ID_UNKNOWN });
-    };
-    if matches!(m, RESPOND | RESPOND2) {
-        let want = if m == RESPOND { 1 } else { 2 };
-        if args.len() < want {
-            return fail(BAD_ARGUMENTS_MISSING);
-        }
-        if args.len() > want {
-            return fail(BAD_TOO_MANY_ARGUMENTS);
-        }
-        let mut results = vec![status::GOOD; want];
-        let Variant::Int32(selected) = args[0] else {
-            results[0] = status::BAD_TYPE_MISMATCH;
-            return Some(Err((BAD_INVALID_ARGUMENT, results)));
-        };
-        let comment = match args.get(1) {
-            None | Some(Variant::Empty) => "",
-            Some(Variant::LocalizedText(t)) => t.text.as_deref().unwrap_or(""),
-            Some(_) => {
-                results[1] = status::BAD_TYPE_MISMATCH;
-                return Some(Err((BAD_INVALID_ARGUMENT, results)));
-            }
-        };
-        if let Err(code) = c.respond(selected, comment, user) {
-            return fail(code);
-        }
-        write(&c.source, Variant::Int32(selected));
-        return Some(Ok(Vec::new()));
+    if !on_condition {
+        return None;
     }
-    if states.contains(&m) {
-        let with_comment = matches!(m, SUPPRESS2 | UNSUPPRESS2 | REMOVE_FROM_SERVICE2 | PLACE_IN_SERVICE2 | RESET2);
-        let want = with_comment as usize;
-        if args.len() < want {
-            return fail(BAD_ARGUMENTS_MISSING);
-        }
-        if args.len() > want {
-            return fail(BAD_TOO_MANY_ARGUMENTS);
-        }
-        let comment = match args.first() {
-            None | Some(Variant::Empty) => "",
-            Some(Variant::LocalizedText(t)) => t.text.as_deref().unwrap_or(""),
-            Some(_) => return Some(Err((BAD_INVALID_ARGUMENT, vec![status::BAD_TYPE_MISMATCH]))),
-        };
-        // Taking an alarm out of the operator's view needs write rights.
-        if !matches!(m, SILENCE | RESET | RESET2) && !can_write {
-            return fail(status::BAD_USER_ACCESS_DENIED);
-        }
-        return Some(c.set_state(m, comment, user).map(|_| Vec::new()).map_err(|code| (code, Vec::new())));
-    }
-    let result = match m {
-        ENABLE | DISABLE => {
-            if !args.is_empty() {
-                return fail(BAD_TOO_MANY_ARGUMENTS);
-            }
-            if !can_write {
-                return fail(status::BAD_USER_ACCESS_DENIED);
-            }
-            c.enable(m == ENABLE, user)
-        }
-        _ => {
-            if args.len() < 2 {
-                return fail(BAD_ARGUMENTS_MISSING);
-            }
-            if args.len() > 2 {
-                return fail(BAD_TOO_MANY_ARGUMENTS);
-            }
-            let event_id = match &args[0] {
-                Variant::ByteString(Some(b)) => &b[..],
-                _ => return Some(Err((BAD_INVALID_ARGUMENT, vec![status::BAD_TYPE_MISMATCH, status::GOOD]))),
-            };
-            let comment = match &args[1] {
-                Variant::LocalizedText(t) => t.text.as_deref().unwrap_or(""),
-                Variant::Empty => "",
-                _ => return Some(Err((BAD_INVALID_ARGUMENT, vec![status::GOOD, status::BAD_TYPE_MISMATCH]))),
-            };
-            match m {
-                ADD_COMMENT => c.add_comment(event_id, comment, user),
-                ACKNOWLEDGE => c.acknowledge(event_id, comment, user),
-                _ => c.confirm(event_id, comment, user),
-            }
-        }
-    };
-    Some(result.map(|_| Vec::new()).map_err(|code| (code, Vec::new())))
+    let Some(c) = alarms.get(object) else { return Some(Err(unknown_condition(object))) };
+    Some(match m {
+        RESPOND | RESPOND2 => call_respond(&c, m, args, user, write),
+        ENABLE | DISABLE => call_enable(&c, m, args, user, can_write),
+        ADD_COMMENT | ACKNOWLEDGE | CONFIRM => call_with_event_id(&c, m, args, user),
+        _ => call_set_state(&c, m, args, user, can_write),
+    })
 }
 
-pub fn respond(&self, selected: i32, comment: &str, user: &str) -> Result<(), u32> {
-    let cfg = self.config();
-    let AlarmKind::Dialog { options, .. } = &cfg.kind else { return Err(BAD_METHOD_INVALID) };
-    let mut st = self.lock();
-    if !st.enabled {
-        return Err(BAD_CONDITION_DISABLED);
-    }
-    if st.level != Level::Off {
-        return Err(BAD_DIALOG_NOT_ACTIVE);
-    }
-    if selected < 0 || selected as usize >= options.len() {
-        return Err(BAD_DIALOG_RESPONSE_INVALID);
-    }
-    st.user = user.to_string();
-    if !comment.is_empty() {
-        st.comment = comment.to_string();
-        st.comment_ts = now_ticks();
-    }
-    Ok(())
+fn call_shelving(alarms: &Alarms, object: &NodeId, m: u32, args: &[Variant], user: &str) -> MethodResult {
+    let cond = match object {
+        NodeId::String(ns, s) => match s.strip_suffix(SHELVING_STATE_SUFFIX) {
+            Some(c) => NodeId::String(*ns, c.into()),
+            None => object.clone(),
+        },
+        _ => object.clone(),
+    };
+    let Some(c) = alarms.get(&cond) else { return Err(unknown_condition(object)) };
+    let timed = matches!(m, TIMED_SHELVE | TIMED_SHELVE2 | ALARM_TIMED_SHELVE);
+    let with_comment = matches!(m, TIMED_SHELVE2 | ONE_SHOT_SHELVE2 | UNSHELVE2);
+    let want = timed as usize + with_comment as usize;
+    check_arg_count(args, want)?;
+    let ms = match (timed, args.first()) {
+        (false, _) => 0.0,
+        (true, Some(Variant::Double(x))) => *x,
+        (true, _) => return Err(type_mismatch(0, want)),
+    };
+    let comment = if with_comment {
+        // A missing comment is not possible here: the count was checked.
+        comment_arg(args.get(want - 1)).ok_or_else(|| type_mismatch(want - 1, want))?
+    } else {
+        ""
+    };
+    let req = match m {
+        TIMED_SHELVE | TIMED_SHELVE2 | ALARM_TIMED_SHELVE => ShelveRequest::Timed(ms),
+        ONE_SHOT_SHELVE | ONE_SHOT_SHELVE2 | ALARM_ONE_SHOT_SHELVE => ShelveRequest::OneShot,
+        _ => ShelveRequest::Unshelve,
+    };
+    done(c.shelve(req, comment, user))
 }
+
+fn call_refresh(
+    alarms: &Alarms,
+    bus: &EventBus,
+    object: &NodeId,
+    m: u32,
+    args: &[Variant],
+    refresh: &mut dyn FnMut(u32, Option<u32>) -> Result<(), u32>,
+) -> MethodResult {
+    if object.as_ns0() != Some(CONDITION_TYPE) {
+        return Err((BAD_METHOD_INVALID, Vec::new()));
+    }
+    check_arg_count(args, if m == CONDITION_REFRESH { 1 } else { 2 })?;
+    let id = |v: &Variant| match v {
+        Variant::UInt32(x) => Ok(*x),
+        _ => Err(()),
+    };
+    let (sub, item) = match (id(&args[0]), args.get(1).map(id)) {
+        (Ok(s), None) => (s, None),
+        (Ok(s), Some(Ok(i))) => (s, Some(i)),
+        (Err(_), _) => return Err((BAD_INVALID_ARGUMENT, vec![status::BAD_TYPE_MISMATCH])),
+        (_, Some(Err(_))) => return Err(type_mismatch(1, 2)),
+    };
+    refresh(sub, item).map_err(|code| (code, Vec::new()))?;
+    alarms.refresh(bus, (sub, item.unwrap_or(0)));
+    Ok(Vec::new())
+}
+
+fn call_respond(
+    c: &Condition,
+    m: u32,
+    args: &[Variant],
+    user: &str,
+    write: &mut dyn FnMut(&NodeId, Variant),
+) -> MethodResult {
+    let want = if m == RESPOND { 1 } else { 2 };
+    check_arg_count(args, want)?;
+    let Variant::Int32(selected) = args[0] else { return Err(type_mismatch(0, want)) };
+    let comment = comment_arg(args.get(1)).ok_or_else(|| type_mismatch(1, want))?;
+    c.respond(selected, comment, user).map_err(|code| (code, Vec::new()))?;
+    write(&c.source, Variant::Int32(selected));
+    Ok(Vec::new())
+}
+
+fn call_set_state(c: &Condition, m: u32, args: &[Variant], user: &str, can_write: bool) -> MethodResult {
+    let with_comment = matches!(m, SUPPRESS2 | UNSUPPRESS2 | REMOVE_FROM_SERVICE2 | PLACE_IN_SERVICE2 | RESET2);
+    check_arg_count(args, with_comment as usize)?;
+    let comment = comment_arg(args.first()).ok_or_else(|| type_mismatch(0, 1))?;
+    // Taking an alarm out of the operator's view needs write rights.
+    if !matches!(m, SILENCE | RESET | RESET2) && !can_write {
+        return Err((status::BAD_USER_ACCESS_DENIED, Vec::new()));
+    }
+    done(c.set_state(m, comment, user))
+}
+
+fn call_enable(c: &Condition, m: u32, args: &[Variant], user: &str, can_write: bool) -> MethodResult {
+    check_arg_count(args, 0)?;
+    if !can_write {
+        return Err((status::BAD_USER_ACCESS_DENIED, Vec::new()));
+    }
+    done(c.enable(m == ENABLE, user))
+}
+
+fn call_with_event_id(c: &Condition, m: u32, args: &[Variant], user: &str) -> MethodResult {
+    check_arg_count(args, 2)?;
+    let Variant::ByteString(Some(event_id)) = &args[0] else { return Err(type_mismatch(0, 2)) };
+    let comment = comment_arg(Some(&args[1])).ok_or_else(|| type_mismatch(1, 2))?;
+    done(match m {
+        ADD_COMMENT => c.add_comment(event_id, comment, user),
+        ACKNOWLEDGE => c.acknowledge(event_id, comment, user),
+        _ => c.confirm(event_id, comment, user),
+    })
+}
+
+    pub fn respond(&self, selected: i32, comment: &str, user: &str) -> Result<(), u32> {
+        let cfg = self.config();
+        let AlarmKind::Dialog { options, .. } = &cfg.kind else { return Err(BAD_METHOD_INVALID) };
+        let mut st = self.lock();
+        if !st.enabled {
+            return Err(BAD_CONDITION_DISABLED);
+        }
+        if st.level != Level::Off {
+            return Err(BAD_DIALOG_NOT_ACTIVE);
+        }
+        if selected < 0 || selected as usize >= options.len() {
+            return Err(BAD_DIALOG_RESPONSE_INVALID);
+        }
+        st.user = user.to_string();
+        if !comment.is_empty() {
+            st.comment = comment.to_string();
+            st.comment_ts = now_ticks();
+        }
+        Ok(())
+    }
+
+Explanation: course/solutions/13-alarms.md
 ```
 
 How it works:
