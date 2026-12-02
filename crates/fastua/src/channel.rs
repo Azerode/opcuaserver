@@ -10,7 +10,7 @@ use crate::address_space::AddressSpace;
 use crate::codec::{Reader, Writer};
 use crate::crypto::{self, ChannelKeys, Mode, Policy, SYM_SIGNATURE_LEN};
 use crate::ecc::{self, EccKeys, LegacyKeys, TAG_LEN};
-use crate::pki::CertInfo;
+use crate::pki::{CertInfo, EccOwn, Pki};
 use crate::server::{random_bytes, Server, Session};
 use crate::services;
 use crate::subscription::mono_ns;
@@ -614,7 +614,33 @@ impl<'a> Connection<'a> {
         Ok((rx[asym_end..end].to_vec(), Arc::new(info), rx[end..].to_vec()))
     }
 
+    /// OpenSecureChannel (Part 6 §6.7.4): issues a token on a new channel or
+    /// renews the token of this connection's channel, and answers.
     fn open_channel_inner(&mut self, rx: &[u8]) -> Result<(), Fatal> {
+        let msg = self.unprotect_open(rx)?;
+        let req = self.decode_open_request(&msg)?;
+        self.check_security_mode(msg.policy, &req)?;
+        let mut server_nonce = vec![0u8; msg.policy.nonce_len()];
+        let (keys, ikm) = self.derive_keys(msg.policy, req.mode, &req.client_nonce, &mut server_nonce)?;
+        let limits = self.server.limits();
+        let lifetime = req.requested_lifetime.clamp(limits.min_token_lifetime_ms, limits.max_token_lifetime_ms);
+        let security = Security {
+            policy: msg.policy,
+            mode: req.mode,
+            client_cert: msg.client_cert.clone(),
+            channel_thumbprint: None,
+            https: false,
+            json: false,
+        };
+        let (id, token_id) = self.issue_token(req.request_type, msg.channel_id, security, keys, ikm, lifetime)?;
+        let seq_out = self.next_sequence();
+        let body = open_response_body(seq_out, &req, id, token_id, lifetime, &server_nonce);
+        self.send_open_response(&msg, id, body, req.request_type == 0)
+    }
+
+    /// Reads the asymmetric security header of an OPN message, then checks
+    /// and decrypts it.
+    fn unprotect_open(&self, rx: &[u8]) -> Result<OpenMessage, Fatal> {
         let mut r = Reader::new(rx);
         let channel_id = r.u32()?;
         let policy_uri = r.str()?.unwrap_or("");
@@ -643,14 +669,18 @@ impl<'a> Connection<'a> {
                 (p, Some(c))
             }
         };
+        Ok(OpenMessage { channel_id, policy, plain, client_cert, request_sig })
+    }
 
-        let mut r = Reader::new(&plain);
+    /// Checks the sequence header and decodes the OpenSecureChannelRequest.
+    fn decode_open_request(&mut self, msg: &OpenMessage) -> Result<OpenRequest, Fatal> {
+        let mut r = Reader::new(&msg.plain);
         let seq = r.u32()?;
         let request_id = r.u32()?;
         // A new channel restarts the client's sequence numbering.
         if self.channel.is_none() {
             self.last_client_seq = None;
-            self.legacy_seq = !policy.is_ecc();
+            self.legacy_seq = !msg.policy.is_ecc();
         }
         self.check_sequence(seq)?;
         let type_id = r.node_id()?;
@@ -663,69 +693,88 @@ impl<'a> Connection<'a> {
         let mode = Mode::from_u32(r.u32()?).ok_or(checks_failed("invalid security mode"))?;
         let client_nonce = r.bytes()?.unwrap_or(&[]).to_vec();
         let requested_lifetime = r.u32()?;
+        Ok(OpenRequest { request_id, header, request_type, mode, client_nonce, requested_lifetime })
+    }
 
+    /// The mode must be offered with the policy, and the client nonce have
+    /// the policy's length.
+    fn check_security_mode(&self, policy: Policy, req: &OpenRequest) -> Result<(), Fatal> {
         let mode_ok = match policy {
-            Policy::None => mode == Mode::None,
-            p => mode != Mode::None && self.server.endpoint_enabled(p, mode),
+            Policy::None => req.mode == Mode::None,
+            p => req.mode != Mode::None && self.server.endpoint_enabled(p, req.mode),
         };
         if !mode_ok {
             return Err(Fatal::Protocol(status::BAD_SECURITY_POLICY_REJECTED, "security mode not supported"));
         }
-        let mut server_nonce = vec![0u8; policy.nonce_len()];
-        if policy != Policy::None && client_nonce.len() != policy.nonce_len() {
+        if policy != Policy::None && req.client_nonce.len() != policy.nonce_len() {
             return Err(Fatal::Protocol(BAD_NONCE_INVALID, "client nonce has wrong length"));
         }
-        let mut ikm = Vec::new();
-        let keys = match policy {
-            Policy::None => None,
+        Ok(())
+    }
+
+    /// Fills `server_nonce` and derives the symmetric keys of the new token.
+    /// Returns them with the ECC input keying material to keep.
+    fn derive_keys(
+        &self,
+        policy: Policy,
+        mode: Mode,
+        client_nonce: &[u8],
+        server_nonce: &mut [u8],
+    ) -> Result<(Option<Keys>, Vec<u8>), Fatal> {
+        let kd = || checks_failed("key derivation");
+        match policy {
+            Policy::None => Ok((None, Vec::new())),
             Policy::Ecc(suite) => {
                 // Ephemeral key agreement; the nonces are the public keys.
-                let kd = || checks_failed("key derivation");
                 let eph = ecc::Ephemeral::generate(suite).map_err(|_| kd())?;
                 server_nonce.copy_from_slice(&eph.public);
                 let secret = eph
-                    .agree(suite, &client_nonce)
+                    .agree(suite, client_nonce)
                     .map_err(|_| Fatal::Protocol(BAD_NONCE_INVALID, "bad client nonce"))?;
                 if suite.is_aead() {
-                    ikm = match &self.channel {
+                    let mut ikm = match &self.channel {
                         Some(ch) => ch.ikm.clone(),
                         None => vec![0u8; suite.secret_len()],
                     };
-                    Some(Keys::Ecc(
-                        EccKeys::derive(suite, &mut ikm, &secret, &client_nonce, &server_nonce).map_err(|_| kd())?,
-                    ))
+                    let keys =
+                        EccKeys::derive(suite, &mut ikm, &secret, client_nonce, server_nonce).map_err(|_| kd())?;
+                    Ok((Some(Keys::Ecc(keys)), ikm))
                 } else {
                     // No IKM chaining: each exchange derives from its secret.
                     let encrypt = mode == Mode::SignAndEncrypt;
-                    let k = LegacyKeys::derive(suite, &secret, &client_nonce, &server_nonce, encrypt);
-                    Some(Keys::EccCbc(k.map_err(|_| kd())?))
+                    let k = LegacyKeys::derive(suite, &secret, client_nonce, server_nonce, encrypt);
+                    Ok((Some(Keys::EccCbc(k.map_err(|_| kd())?)), Vec::new()))
                 }
             }
             p => {
-                random_bytes(&mut server_nonce);
-                Some(Keys::Rsa(
-                    ChannelKeys::derive(p, &client_nonce, &server_nonce)
-                        .map_err(|_| checks_failed("key derivation"))?,
-                ))
+                random_bytes(server_nonce);
+                let keys = ChannelKeys::derive(p, client_nonce, server_nonce).map_err(|_| kd())?;
+                Ok((Some(Keys::Rsa(keys)), Vec::new()))
             }
-        };
+        }
+    }
 
-        let limits = self.server.limits();
-        let lifetime = requested_lifetime.clamp(limits.min_token_lifetime_ms, limits.max_token_lifetime_ms);
-        let security = Security {
-            policy,
-            mode,
-            client_cert: client_cert.clone(),
-            channel_thumbprint: None,
-            https: false,
-            json: false,
-        };
+    /// Issue (request type 0, new channel) or Renew (1, this channel).
+    /// Returns the channel id and the new token id.
+    fn issue_token(
+        &mut self,
+        request_type: u32,
+        channel_id: u32,
+        security: Security,
+        keys: Option<Keys>,
+        ikm: Vec<u8>,
+        lifetime: u32,
+    ) -> Result<(u32, u32), Fatal> {
         let ch = match (request_type, self.channel.as_mut()) {
             (0, None) => {
                 if channel_id != 0 {
                     return Err(Fatal::Protocol(status::BAD_SECURE_CHANNEL_ID_INVALID, "issue on unknown channel"));
                 }
-                self.channel = Some(Channel {
+                // ECC sequence numbers start at 0 with this response.
+                if security.policy.is_ecc() {
+                    self.next_seq = 0;
+                }
+                self.channel.insert(Channel {
                     id: self.server.next_channel_id(),
                     token_id: 1,
                     prev_token_id: None,
@@ -735,14 +784,9 @@ impl<'a> Connection<'a> {
                     keys,
                     prev_keys: None,
                     ikm,
-                });
-                // ECC sequence numbers start at 0 with this response.
-                if policy.is_ecc() {
-                    self.next_seq = 0;
-                }
-                self.channel.as_ref().unwrap()
+                })
             }
-            (1, Some(ch)) if ch.id == channel_id && ch.security.mode == mode => {
+            (1, Some(ch)) if ch.id == channel_id && ch.security.mode == security.mode => {
                 ch.prev_token_id = Some(ch.token_id);
                 ch.prev_keys = ch.keys.take();
                 ch.keys = keys;
@@ -756,98 +800,43 @@ impl<'a> Connection<'a> {
                 return Err(Fatal::Protocol(status::BAD_SECURE_CHANNEL_ID_INVALID, "invalid OpenSecureChannel request"))
             }
         };
-        let (id, token_id) = (ch.id, ch.token_id);
-        let first = request_type == 0;
+        Ok((ch.id, ch.token_id))
+    }
 
-        // Response body (sequence header + OpenSecureChannelResponse).
-        let seq_out = self.next_sequence();
-        let mut body = Vec::with_capacity(256);
-        {
-            let mut w = Writer::new(&mut body);
-            w.u32(seq_out);
-            w.u32(request_id);
-            w.node_id(&NodeId::ns0(ids::OPEN_SECURE_CHANNEL_RESPONSE));
-            services::write_response_header(&mut w, header.now, header.handle, status::GOOD);
-            w.u32(PROTOCOL_VERSION);
-            w.u32(id);
-            w.u32(token_id);
-            w.i64(now_ticks());
-            w.u32(lifetime);
-            w.bytes(Some(&server_nonce));
-        }
-
+    /// Secures the response body with the asymmetric algorithms of the
+    /// policy and sends it in one chunk.
+    fn send_open_response(&mut self, msg: &OpenMessage, id: u32, body: Vec<u8>, first: bool) -> Result<(), Fatal> {
+        let policy = msg.policy;
         self.tx.clear();
         let mut w = Writer::new(&mut self.tx);
         w.raw(b"OPNF");
         w.u32(0);
         w.u32(id);
         w.string(policy.uri());
-        match &client_cert {
-            None => {
+        match (&msg.client_cert, policy) {
+            (None, _) => {
                 w.bytes(None);
                 w.bytes(None);
                 w.raw(&body);
                 let len = w.len() as u32;
                 w.patch_u32(4, len);
             }
-            Some(client) if policy.is_ecc() => {
-                let suite = policy.ecc().unwrap();
+            (Some(client), Policy::Ecc(suite)) => {
                 let own =
                     self.server.pki().ecc_own(suite.curve).ok_or(checks_failed("no certificate for the curve"))?;
-                w.bytes(Some(&own.cert_der));
-                w.bytes(Some(&client.thumbprint));
-                // No encryption: one padding byte (no padding), then the
-                // signature.
-                body.push(0);
-                let sig_len = suite.signature_len();
-                let len = (w.len() + body.len() + sig_len) as u32;
-                w.patch_u32(4, len);
-                w.raw(&body);
                 // First exchange (SecureChannelEnhancements): the signature
                 // also covers the client's request signature and becomes the
                 // ChannelThumbprint.
                 let first = first && suite.is_aead();
-                let sig = if first {
-                    let mut signed = Vec::with_capacity(w.len() + request_sig.len());
-                    signed.extend_from_slice(w.buf);
-                    signed.extend_from_slice(&request_sig);
-                    own.key.sign(&signed)
-                } else {
-                    own.key.sign(w.buf)
-                };
-                let sig = sig.map_err(|_| checks_failed("signing failed"))?;
-                w.raw(&sig);
-                debug_assert_eq!(w.buf.len() as u32, len);
+                let chained = first.then_some(&msg.request_sig[..]);
+                let sig = sign_open_ecc(&mut w, suite, own, client, body, chained)?;
                 if first {
                     if let Some(ch) = self.channel.as_mut() {
                         ch.security.channel_thumbprint = Some(sig.into());
                     }
                 }
             }
-            Some(client) => {
-                let pki = self.server.pki();
-                w.bytes(Some(&pki.cert_der));
-                w.bytes(Some(&client.thumbprint));
-                let client_bytes = client.key_bits / 8;
-                let block_in = client_bytes - policy.oaep_overhead();
-                let sig_len = pki.key.size_bytes();
-                let extra = client_bytes > 256;
-                let (pad, _) = crypto::padding(body.len(), sig_len, block_in, extra);
-                body.extend(std::iter::repeat_n((pad & 0xFF) as u8, pad + 1));
-                if extra {
-                    body.push((pad >> 8) as u8);
-                }
-                let encrypted_len = (body.len() + sig_len) / block_in * client_bytes;
-                let len = (w.len() + encrypted_len) as u32;
-                w.patch_u32(4, len);
-                let mut signed = Vec::with_capacity(w.len() + body.len());
-                signed.extend_from_slice(w.buf);
-                signed.extend_from_slice(&body);
-                let sig = policy.asym_sign(&pki.key.sign, &signed).map_err(|_| checks_failed("signing failed"))?;
-                body.extend_from_slice(&sig);
-                policy.asym_encrypt(&client.spki, &body, w.buf).map_err(|_| checks_failed("encryption failed"))?;
-                debug_assert_eq!(w.buf.len() as u32, len);
-            }
+            (Some(client), _) => sign_and_encrypt_open_rsa(&mut w, policy, self.server.pki(), client, body)?,
         }
         if self.tx.len() > self.send_buffer as usize {
             return Err(Fatal::Protocol(status::BAD_TCP_MESSAGE_TOO_LARGE, "OPN response larger than client buffer"));
@@ -1196,6 +1185,111 @@ pub(crate) fn strip_padding(data: &[u8], extra: bool) -> Option<usize> {
     // Constant-time-ish check: accumulate differences.
     let diff = data[start..n - tail].iter().fold(0u8, |acc, b| acc | (b ^ lo));
     (diff == 0).then_some(start)
+}
+
+/// An OPN message once checked and decrypted.
+struct OpenMessage {
+    channel_id: u32,
+    policy: Policy,
+    /// Sequence header and OpenSecureChannelRequest.
+    plain: Vec<u8>,
+    client_cert: Option<Arc<CertInfo>>,
+    /// ECC: the client's signature, chained into the server's.
+    request_sig: Vec<u8>,
+}
+
+/// The fields of an OpenSecureChannelRequest the server uses.
+struct OpenRequest {
+    request_id: u32,
+    header: services::RequestHeader,
+    request_type: u32,
+    mode: Mode,
+    client_nonce: Vec<u8>,
+    requested_lifetime: u32,
+}
+
+/// Sequence header and OpenSecureChannelResponse.
+fn open_response_body(seq: u32, req: &OpenRequest, id: u32, token_id: u32, lifetime: u32, nonce: &[u8]) -> Vec<u8> {
+    let mut body = Vec::with_capacity(256);
+    let mut w = Writer::new(&mut body);
+    w.u32(seq);
+    w.u32(req.request_id);
+    w.node_id(&NodeId::ns0(ids::OPEN_SECURE_CHANNEL_RESPONSE));
+    services::write_response_header(&mut w, req.header.now, req.header.handle, status::GOOD);
+    w.u32(PROTOCOL_VERSION);
+    w.u32(id);
+    w.u32(token_id);
+    w.i64(now_ticks());
+    w.u32(lifetime);
+    w.bytes(Some(nonce));
+    body
+}
+
+/// ECC OPN: signed, never encrypted. `w` holds the message header and the
+/// policy; `chained` is the client's request signature on the first
+/// exchange. Returns the signature.
+fn sign_open_ecc(
+    w: &mut Writer,
+    suite: ecc::Suite,
+    own: &EccOwn,
+    client: &CertInfo,
+    mut body: Vec<u8>,
+    chained: Option<&[u8]>,
+) -> Result<Vec<u8>, Fatal> {
+    w.bytes(Some(&own.cert_der));
+    w.bytes(Some(&client.thumbprint));
+    // No encryption: one padding byte (no padding), then the signature.
+    body.push(0);
+    let sig_len = suite.signature_len();
+    let len = (w.len() + body.len() + sig_len) as u32;
+    w.patch_u32(4, len);
+    w.raw(&body);
+    let sig = match chained {
+        Some(request_sig) => {
+            let mut signed = Vec::with_capacity(w.len() + request_sig.len());
+            signed.extend_from_slice(w.buf);
+            signed.extend_from_slice(request_sig);
+            own.key.sign(&signed)
+        }
+        None => own.key.sign(w.buf),
+    };
+    let sig = sig.map_err(|_| checks_failed("signing failed"))?;
+    w.raw(&sig);
+    debug_assert_eq!(w.buf.len() as u32, len);
+    Ok(sig)
+}
+
+/// RSA OPN: padded, signed with the server key, then encrypted for the
+/// client (Part 6 §6.7.2.5).
+fn sign_and_encrypt_open_rsa(
+    w: &mut Writer,
+    policy: Policy,
+    pki: &Pki,
+    client: &CertInfo,
+    mut body: Vec<u8>,
+) -> Result<(), Fatal> {
+    w.bytes(Some(&pki.cert_der));
+    w.bytes(Some(&client.thumbprint));
+    let client_bytes = client.key_bits / 8;
+    let block_in = client_bytes - policy.oaep_overhead();
+    let sig_len = pki.key.size_bytes();
+    let extra = client_bytes > 256;
+    let (pad, _) = crypto::padding(body.len(), sig_len, block_in, extra);
+    body.extend(std::iter::repeat_n((pad & 0xFF) as u8, pad + 1));
+    if extra {
+        body.push((pad >> 8) as u8);
+    }
+    let encrypted_len = (body.len() + sig_len) / block_in * client_bytes;
+    let len = (w.len() + encrypted_len) as u32;
+    w.patch_u32(4, len);
+    let mut signed = Vec::with_capacity(w.len() + body.len());
+    signed.extend_from_slice(w.buf);
+    signed.extend_from_slice(&body);
+    let sig = policy.asym_sign(&pki.key.sign, &signed).map_err(|_| checks_failed("signing failed"))?;
+    body.extend_from_slice(&sig);
+    policy.asym_encrypt(&client.spki, &body, w.buf).map_err(|_| checks_failed("encryption failed"))?;
+    debug_assert_eq!(w.buf.len() as u32, len);
+    Ok(())
 }
 
 #[inline(always)]

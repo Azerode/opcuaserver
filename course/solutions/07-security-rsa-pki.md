@@ -200,7 +200,7 @@ How it works:
 
 - The size bytes (`PaddingSize`, and `ExtraPaddingSize` with large keys) are part of the encrypted region, so they count before the remainder is taken.
 - The padding is the smallest value that completes the block. A region that already fits still has its `PaddingSize` byte, with value 0: there is always at least one padding byte, which is how the receiver knows where the body ends.
-- The callers write the bytes. Symmetric (`finish_chunk`): `pad + 1` bytes of value `pad`. Asymmetric (`open_channel_inner`): `pad + 1` bytes of value `pad & 0xFF`, then, with `extra`, one byte `pad >> 8`. `strip_padding` (exercise 2.6) reads it back the same way.
+- The callers write the bytes. Symmetric (`finish_chunk`): `pad + 1` bytes of value `pad`. Asymmetric (`sign_and_encrypt_open_rsa`): `pad + 1` bytes of value `pad & 0xFF`, then, with `extra`, one byte `pad >> 8`. `strip_padding` (exercise 2.6) reads it back the same way.
 - `padding_sizes`: 100 + 1 + 32 = 133, the next multiple of 16 is 144, so 11 padding bytes plus the size byte; 111 + 1 + 32 = 144 needs none.
 - With a 4096-bit receiver key and SHA-256 OAEP the plain-text block is 512 − 66 = 446 bytes, so the padding can reach 445: more than a byte can hold, which is the reason for `extra`.
 
@@ -324,7 +324,7 @@ How it works:
 - **What is signed.** `rx` starts after the 8-byte message header (`self.hdr`, saved by `read_chunk`), so the signed data is that header, the clear asymmetric header (`rx[..asym_end]`) and the decrypted text up to the signature. The signature length is the **client's** key size.
 - **Which key sizes the padding.** The client encrypted with the **server's** public key, so the padding was computed for the server's block size and the extra byte exists if the **server's** key exceeds 2048 bits. The comment in the code says so because it is the classic mistake.
 - **Minimum length.** 8 bytes of sequence header, the signature, and at least the PaddingSize byte; otherwise the slices below would panic.
-- `open_channel_inner` then reads the sequence header and the request from `plain`, as in module 2. `secure_channels_end_to_end` opens a channel on every policy and mode with the test client's independent implementation of the client side, and runs reads, writes, a multi-chunk response and pipelined requests on it.
+- `decode_open_request` then reads the sequence header and the request from `plain`, as in module 2. `secure_channels_end_to_end` opens a channel on every policy and mode with the test client's independent implementation of the client side, and runs reads, writes, a multi-chunk response and pipelined requests on it.
 
 **Common mistakes:**
 

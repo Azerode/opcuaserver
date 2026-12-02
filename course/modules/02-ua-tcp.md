@@ -120,7 +120,7 @@ No intermediate response struct, no copy of the body in the single-chunk case, o
 
 ### 2.6 Tokens and renewal
 
-`open_channel_inner` handles `Issue` (new `Channel`, token 1) and `Renew` (current token and keys move to `prev_token_id` / `prev_keys`, new token id, new keys). Two rules follow from the specification:
+`Connection::issue_token` (called by `open_channel_inner`) handles `Issue` (new `Channel`, token 1) and `Renew` (current token and keys move to `prev_token_id` / `prev_keys`, new token id, new keys). Two rules follow from the specification:
 
 - **receiving**: a chunk may use the current or the previous token. As soon as the client uses the new one, the previous one is retired (`accept`).
 - **sending**: the server keeps securing its responses with the **previous** token until the client has used the new one ([`Channel::sending`](../../crates/fastua/src/channel.rs#L97)): a client that has not processed the renew response yet could not read them otherwise.
