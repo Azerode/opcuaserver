@@ -72,7 +72,7 @@ An [`EventItem`](../../crates/fastua/src/events.rs#L1065) has a queue of field l
 
 ### 2.7 Call
 
-[`call`](../../crates/fastua/src/services/subscription.rs#L575) decodes each request and asks [`call_method`](../../crates/fastua/src/services/subscription.rs#L611). Condition methods (Acknowledge, Enable, Shelve…) go to `alarms::call` first (module 13). Otherwise the object and the method must exist and be linked by HasComponent; the two server methods implemented are `GetMonitoredItems` (the server and client handles of a subscription's items) and `ResendData` (report every item's current value again). Both take one UInt32 argument, checked by [`subscription_argument`](../../crates/fastua/src/services/subscription.rs#L684).
+[`call`](../../crates/fastua/src/services/subscription.rs#L647) decodes each request and asks [`call_method`](../../crates/fastua/src/services/subscription.rs#L683). Condition methods (Acknowledge, Enable, Shelve…) go to `alarms::call` first (module 13). Otherwise the object and the method must exist and be linked by HasComponent; the two server methods implemented are `GetMonitoredItems` (the server and client handles of a subscription's items) and `ResendData` (report every item's current value again). Both take one UInt32 argument, checked by [`subscription_argument`](../../crates/fastua/src/services/subscription.rs#L785).
 
 ## 3. Exercises
 
@@ -245,7 +245,7 @@ Validate: `cargo test -p fastua --lib events::tests::bus_and_overflow` and `carg
 
 **Call** · ★★☆ · `services/subscription.rs`
 
-Write `call_method(s, space, object, method, args, resend)` and `subscription_argument(args)`, following §1.4 and §2.7. Start by building an `alarms::Caller` (the session's user and rights, a `refresh` closure that checks a subscription and an event item id of the session, and a `write` closure that writes a number to a variable's cell) and delegating to `alarms::call`: when it returns `Some`, that is the result, except that `BadNodeIdUnknown` becomes `BadMethodInvalid` if the object exists, and a success sets `*resend`. `GetMonitoredItems` returns two UInt32 arrays (`Subscription::handles`); `ResendData` calls `resend_initial_values` and sets `*resend` so the connection services the subscription at once.
+Write `call_method(s, space, object, method, args, resend)`, its helpers `call_condition_method`, `write_source`, `check_method_of` and `call_server_method`, and `subscription_argument(args)`, following §1.4 and §2.7. In `call_condition_method`, build an `alarms::Caller` (the session's user and rights, a `refresh` closure that checks a subscription and an event item id of the session, and a `write` closure that calls `write_source`, which writes a number to a variable's cell) and delegate to `alarms::call`. In `call_method`, when that returns `Some`, it is the result, except that `BadNodeIdUnknown` becomes `BadMethodInvalid` if the object exists, and a success sets `*resend`. Otherwise `check_method_of` checks that the object has the method as a component, and `call_server_method` runs the Server methods: `GetMonitoredItems` returns two UInt32 arrays (`Subscription::handles`); `ResendData` calls `resend_initial_values` and sets `*resend` so the connection services the subscription at once.
 
 **Why it matters.** Call runs methods: the standard ones fastua implements (GetMonitoredItems, ResendData, the alarm methods) and the condition methods. The error mapping matters because clients use it to tell an unknown method from a refused one.
 

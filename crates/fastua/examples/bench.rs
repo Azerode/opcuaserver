@@ -274,7 +274,7 @@ fn main() {
 fn subscription_engine(store: &Store) {
     use fastua::address_space::{NodeKind, ValueSource};
     use fastua::server::Limits;
-    use fastua::subscription::{ItemParams, PublishRequest, SessionSubs, SubParams, Subscription};
+    use fastua::subscription::{ItemParams, NewItem, PublishRequest, SessionSubs, SubParams, Subscription};
     let space = store.load_full();
     let n = 10_000u32;
     let l = Limits::default();
@@ -296,7 +296,21 @@ fn subscription_engine(store: &Store) {
             queue_size: 1,
             discard_oldest: true,
         };
-        sub.create_item(&l, &space, NodeId::Numeric(2, i), 13, 2, (true, true), &p, true, 0).unwrap();
+        sub.create_item(
+            &l,
+            &space,
+            NewItem {
+                node: NodeId::Numeric(2, i),
+                attribute: 13,
+                range: None,
+                mode: 2,
+                ts: (true, true),
+                can_write: true,
+            },
+            &p,
+            0,
+        )
+        .unwrap();
     }
     st.subs.push(sub);
     let mut out = Vec::with_capacity(1 << 20);

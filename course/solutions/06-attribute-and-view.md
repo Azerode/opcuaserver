@@ -227,36 +227,102 @@ How it works:
 
 ## Solution 6.6
 
-**TranslateBrowsePaths** · [`translate`](../../crates/fastua/src/services/view.rs#L226)
+**TranslateBrowsePaths** · [`translate`](../../crates/fastua/src/services/view.rs#L226), [`PathElement::decode`](../../crates/fastua/src/services/view.rs#L268), [`PathElement::reference`](../../crates/fastua/src/services/view.rs#L273), [`follow_path`](../../crates/fastua/src/services/view.rs#L286)
 
 The walk:
 
 **Approach, step by step:**
 
-1. Decode each path completely, then check start node, empty path and empty names.
-2. Walk the elements with two vectors, `current` and `next`.
+1. Decode each path completely (`PathElement::decode`), then, in `follow_path`, check start node, empty path and empty names.
+2. Walk the elements with two vectors, `current` and `next`; `PathElement::reference` gives the reference type of each.
 3. Write the targets of the final `current`, or the error.
 
 ```rust
-current.clear();
-current.push(start);
-for (rt, inverse, subtypes, name) in &elements {
-    let (ref_type, subtypes) = if rt.is_null() { (ids::REFERENCES, true) } else { /* known type or BadReferenceTypeIdInvalid */ };
-    next.clear();
-    for &c in &current {
-        for rf in &space.node(c).refs {
-            if rf.forward != *inverse
-                && ref_type_matches(rf.type_id, ref_type, subtypes)
-                && space.node(rf.target).browse_name == *name
-                && !next.contains(&rf.target)
-            {
-                next.push(rf.target);
+pub(super) fn translate(ctx: &mut Ctx, h: &RequestHeader, r: &mut Reader, w: &mut Writer) -> SResult {
+    session(ctx, h, true)?;
+    let n = r.length(6).map_err(decode_err)?.unwrap_or(0);
+    check_count(ctx, n)?;
+    let space = ctx.server.store.cached(ctx.space);
+    begin(w, ids::TRANSLATE_BROWSE_PATHS_RESPONSE, h);
+    w.i32(n as i32);
+    // The nodes reached so far, and those reached by the next element.
+    let mut current: Vec<u32> = Vec::new();
+    let mut next: Vec<u32> = Vec::new();
+    for _ in 0..n {
+        let start = r.node_id().map_err(decode_err)?;
+        let path = r.array(10, PathElement::decode).map_err(decode_err)?;
+        match follow_path(space, &start, &path, &mut current, &mut next) {
+            Ok(()) => {
+                w.u32(status::GOOD);
+                w.i32(current.len() as i32);
+                for &t in &current {
+                    w.local_expanded_node_id(&space.node(t).id);
+                    w.u32(u32::MAX); // remainingPathIndex: the whole path matched
+                }
+            }
+            Err(code) => {
+                w.u32(code);
+                w.empty_array();
             }
         }
     }
-    std::mem::swap(&mut current, &mut next);
-    if current.is_empty() { break; }
+    w.empty_array();
+    Ok(())
 }
+
+    fn decode(r: &mut Reader) -> crate::codec::DResult<Self> {
+        Ok(PathElement { ref_type: r.node_id()?, inverse: r.bool()?, subtypes: r.bool()?, name: r.qualified_name()? })
+    }
+
+    fn reference(&self) -> Result<(u32, bool), u32> {
+        if self.ref_type.is_null() {
+            return Ok((ids::REFERENCES, true));
+        }
+        match self.ref_type.as_ns0() {
+            Some(t) if is_known_ref_type(t) => Ok((t, self.subtypes)),
+            _ => Err(status::BAD_REFERENCE_TYPE_ID_INVALID),
+        }
+    }
+
+fn follow_path(
+    space: &crate::address_space::AddressSpace,
+    start: &NodeId,
+    path: &[PathElement],
+    current: &mut Vec<u32>,
+    next: &mut Vec<u32>,
+) -> Result<(), u32> {
+    let start = space.find(start).ok_or(status::BAD_NODE_ID_UNKNOWN)?;
+    if path.is_empty() {
+        return Err(status::BAD_NOTHING_TO_DO);
+    }
+    if path.iter().any(|e| e.name.name.is_empty()) {
+        return Err(status::BAD_BROWSE_NAME_INVALID);
+    }
+    current.clear();
+    current.push(start);
+    for e in path {
+        let (ref_type, subtypes) = e.reference()?;
+        next.clear();
+        for &c in current.iter() {
+            for rf in &space.node(c).refs {
+                if rf.forward != e.inverse
+                    && ref_type_matches(rf.type_id, ref_type, subtypes)
+                    && space.node(rf.target).browse_name == e.name
+                    && !next.contains(&rf.target)
+                {
+                    next.push(rf.target);
+                }
+            }
+        }
+        std::mem::swap(current, next);
+        if current.is_empty() {
+            return Err(status::BAD_NO_MATCH);
+        }
+    }
+    Ok(())
+}
+
+Explanation: course/solutions/06-attribute-and-view.md
 ```
 
 How it works:

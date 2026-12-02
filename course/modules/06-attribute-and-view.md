@@ -237,7 +237,7 @@ Validate: `cargo test -p fastua --test end_to_end session_read_write_browse`
 
 **TranslateBrowsePaths** · ★★☆ · `services/view.rs`
 
-Write `translate`, following §2.5. Per path: unknown start node `BadNodeIdUnknown`, empty path `BadNothingToDo`, an element with an empty name `BadBrowseNameInvalid`, an unknown reference type `BadReferenceTypeIdInvalid`, no target `BadNoMatch`.
+Write `translate` with its helpers, following §2.5: `PathElement::decode` (one RelativePathElement), `PathElement::reference` (the reference type to follow, `References` with subtypes when null) and `follow_path` (walks the path from the start node, leaving the targets in `current`). Per path: unknown start node `BadNodeIdUnknown`, empty path `BadNothingToDo`, an element with an empty name `BadBrowseNameInvalid`, an unknown reference type `BadReferenceTypeIdInvalid`, no target `BadNoMatch`.
 
 **Wire layouts.**
 

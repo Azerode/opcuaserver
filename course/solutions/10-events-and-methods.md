@@ -509,28 +509,63 @@ How it works:
 
 ## Solution 10.7
 
-**Call** · [`call_method`](../../crates/fastua/src/services/subscription.rs#L611), [`subscription_argument`](../../crates/fastua/src/services/subscription.rs#L684)
+**Call** · [`call_method`](../../crates/fastua/src/services/subscription.rs#L683), [`call_condition_method`](../../crates/fastua/src/services/subscription.rs#L709), [`write_source`](../../crates/fastua/src/services/subscription.rs#L733), [`check_method_of`](../../crates/fastua/src/services/subscription.rs#L745), [`call_server_method`](../../crates/fastua/src/services/subscription.rs#L758), [`subscription_argument`](../../crates/fastua/src/services/subscription.rs#L785)
 
 **Approach, step by step:**
 
-1. Build the `Caller` with the session's identity, rights and the two closures.
-2. Call `alarms::call`; map its result as described.
-3. Otherwise handle GetMonitoredItems and ResendData with `subscription_argument`.
+1. `call_condition_method`: build the `Caller` with the session's identity, rights and the two closures (`write` calls `write_source`), and call `alarms::call`.
+2. `call_method`: map its result as described.
+3. Otherwise `check_method_of`, then `call_server_method` handles GetMonitoredItems and ResendData with `subscription_argument`.
 4. `subscription_argument`: a slice pattern on the arguments: none is `BadArgumentsMissing`, one UInt32 gives its value, one of another type is `BadInvalidArgument` with `BadTypeMismatch` for that argument, more is `BadTooManyArguments`.
 
 ```rust
-let fail = |code| Err((code, Vec::new()));
-let user = s.identity.lock().unwrap_or_else(|e| e.into_inner()).clone();
-let can_write = s.can_write.load(Ordering::Relaxed);
-let mut check = |sub: u32, item: Option<u32>| {
-    let mut st = lock(s);
-    let Some(sub) = st.find(sub) else { return Err(BAD_SUBSCRIPTION_ID_INVALID) };
-    if item.is_some_and(|i| !sub.is_event_item(i)) {
-        return Err(BAD_MONITORED_ITEM_ID_INVALID);
+fn call_method(
+    s: &Session,
+    space: &AddressSpace,
+    object: &NodeId,
+    method: &NodeId,
+    args: &[Variant],
+    resend: &mut bool,
+) -> CallResult {
+    if let Some(r) = call_condition_method(s, space, object, method, args) {
+        if r.is_ok() {
+            *resend = true;
+        }
+        return match r {
+            Err((status::BAD_NODE_ID_UNKNOWN, _)) if space.find(object).is_some() => {
+                Err((BAD_METHOD_INVALID, Vec::new()))
+            }
+            r => r,
+        };
     }
-    Ok(())
-};
-let mut write = |id: &NodeId, v: Variant| {
+    check_method_of(space, object, method)?;
+    call_server_method(s, method, args, resend)
+}
+
+fn call_condition_method(
+    s: &Session,
+    space: &AddressSpace,
+    object: &NodeId,
+    method: &NodeId,
+    args: &[Variant],
+) -> Option<CallResult> {
+    let user = s.identity.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let can_write = s.can_write.load(Ordering::Relaxed);
+    // ConditionRefresh: the subscription (and event item) must be ours.
+    let mut check = |sub: u32, item: Option<u32>| {
+        let mut st = lock(s);
+        let Some(sub) = st.find(sub) else { return Err(BAD_SUBSCRIPTION_ID_INVALID) };
+        if item.is_some_and(|i| !sub.is_event_item(i)) {
+            return Err(BAD_MONITORED_ITEM_ID_INVALID);
+        }
+        Ok(())
+    };
+    let mut write = |id: &NodeId, v: Variant| write_source(space, id, v);
+    let caller = crate::alarms::Caller { user: &user, can_write, refresh: &mut check, write: &mut write };
+    crate::alarms::call(&space.alarms, &space.events, object, method, args, caller)
+}
+
+fn write_source(space: &AddressSpace, id: &NodeId, v: Variant) {
     let Some(node) = space.get(id) else { return };
     if let NodeKind::Variable { value: crate::address_space::ValueSource::Cell(cell), .. } = &node.kind {
         let f = crate::value::variant_as_f64(&v).unwrap_or(0.0);
@@ -539,45 +574,44 @@ let mut write = |id: &NodeId, v: Variant| {
             cell.write(&v, status::GOOD, now, now);
         }
     }
-};
-let caller = crate::alarms::Caller { user: &user, can_write, refresh: &mut check, write: &mut write };
-if let Some(r) = crate::alarms::call(&space.alarms, &space.events, object, method, args, caller) {
-    if r.is_ok() {
-        *resend = true;
+}
+
+fn check_method_of(space: &AddressSpace, object: &NodeId, method: &NodeId) -> Result<(), (u32, Vec<u32>)> {
+    let fail = |code| Err((code, Vec::new()));
+    let Some(o) = space.find(object) else { return fail(status::BAD_NODE_ID_UNKNOWN) };
+    let Some(m) = space.find(method) else { return fail(BAD_METHOD_INVALID) };
+    if !matches!(space.node(m).kind, NodeKind::Method { .. })
+        || !space.node(o).refs.iter().any(|r| r.forward && r.type_id == ids::HAS_COMPONENT && r.target == m)
+    {
+        return fail(BAD_METHOD_INVALID);
     }
-    return match r {
-        Err((status::BAD_NODE_ID_UNKNOWN, _)) if space.find(object).is_some() => fail(BAD_METHOD_INVALID),
-        r => r,
-    };
+    Ok(())
 }
-let Some(o) = space.find(object) else { return fail(status::BAD_NODE_ID_UNKNOWN) };
-let Some(m) = space.find(method) else { return fail(BAD_METHOD_INVALID) };
-if !matches!(space.node(m).kind, NodeKind::Method { .. })
-    || !space.node(o).refs.iter().any(|r| r.forward && r.type_id == ids::HAS_COMPONENT && r.target == m)
-{
-    return fail(BAD_METHOD_INVALID);
-}
-match method.as_ns0() {
-    Some(ids::SERVER_GET_MONITORED_ITEMS) | Some(ids::SERVER_RESEND_DATA) => {
-        let id = subscription_argument(args)?;
-        let mut st = lock(s);
-        let Some(sub) = st.find(id) else { return fail(BAD_SUBSCRIPTION_ID_INVALID) };
-        if method.as_ns0() == Some(ids::SERVER_RESEND_DATA) {
-            sub.resend_initial_values();
-            *resend = true;
-            return Ok(Vec::new());
+
+fn call_server_method(s: &Session, method: &NodeId, args: &[Variant], resend: &mut bool) -> CallResult {
+    let fail = |code| Err((code, Vec::new()));
+    match method.as_ns0() {
+        Some(ids::SERVER_GET_MONITORED_ITEMS) | Some(ids::SERVER_RESEND_DATA) => {
+            let id = subscription_argument(args)?;
+            let mut st = lock(s);
+            let Some(sub) = st.find(id) else { return fail(BAD_SUBSCRIPTION_ID_INVALID) };
+            if method.as_ns0() == Some(ids::SERVER_RESEND_DATA) {
+                sub.resend_initial_values();
+                *resend = true;
+                return Ok(Vec::new());
+            }
+            let (server, client) = sub.handles();
+            let array = |v: Vec<u32>| {
+                Variant::Array(Box::new(VariantArray {
+                    type_id: builtin::UINT32,
+                    items: v.into_iter().map(Variant::UInt32).collect(),
+                    dims: None,
+                }))
+            };
+            Ok(vec![array(server), array(client)])
         }
-        let (server, client) = sub.handles();
-        let array = |v: Vec<u32>| {
-            Variant::Array(Box::new(VariantArray {
-                type_id: builtin::UINT32,
-                items: v.into_iter().map(Variant::UInt32).collect(),
-                dims: None,
-            }))
-        };
-        Ok(vec![array(server), array(client)])
+        _ => fail(BAD_METHOD_INVALID),
     }
-    _ => fail(BAD_METHOD_INVALID),
 }
 
 fn subscription_argument(args: &[Variant]) -> Result<u32, (u32, Vec<u32>)> {
@@ -588,6 +622,8 @@ fn subscription_argument(args: &[Variant]) -> Result<u32, (u32, Vec<u32>)> {
         _ => Err((BAD_TOO_MANY_ARGUMENTS, Vec::new())),
     }
 }
+
+Explanation: course/solutions/10-events-and-methods.md
 ```
 
 How it works:

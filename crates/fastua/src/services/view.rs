@@ -230,81 +230,94 @@ pub(super) fn translate(ctx: &mut Ctx, h: &RequestHeader, r: &mut Reader, w: &mu
     let space = ctx.server.store.cached(ctx.space);
     begin(w, ids::TRANSLATE_BROWSE_PATHS_RESPONSE, h);
     w.i32(n as i32);
+    // The nodes reached so far, and those reached by the next element.
     let mut current: Vec<u32> = Vec::new();
     let mut next: Vec<u32> = Vec::new();
     for _ in 0..n {
         let start = r.node_id().map_err(decode_err)?;
-        let elements = r
-            .array(10, |r| {
-                let rt = r.node_id()?;
-                let inverse = r.bool()?;
-                let subtypes = r.bool()?;
-                let name = r.qualified_name()?;
-                Ok((rt, inverse, subtypes, name))
-            })
-            .map_err(decode_err)?;
-        let fail = |w: &mut Writer, code: u32| {
-            w.u32(code);
-            w.empty_array();
-        };
-        let Some(start) = space.find(&start) else {
-            fail(w, status::BAD_NODE_ID_UNKNOWN);
-            continue;
-        };
-        if elements.is_empty() {
-            fail(w, status::BAD_NOTHING_TO_DO);
-            continue;
-        }
-        if elements.iter().any(|e| e.3.name.is_empty()) {
-            fail(w, status::BAD_BROWSE_NAME_INVALID);
-            continue;
-        }
-        current.clear();
-        current.push(start);
-        let mut bad_ref = false;
-        for (rt, inverse, subtypes, name) in &elements {
-            let (ref_type, subtypes) = if rt.is_null() {
-                (ids::REFERENCES, true)
-            } else {
-                match rt.as_ns0() {
-                    Some(t) if is_known_ref_type(t) => (t, *subtypes),
-                    _ => {
-                        bad_ref = true;
-                        break;
-                    }
-                }
-            };
-            next.clear();
-            for &c in &current {
-                for rf in &space.node(c).refs {
-                    if rf.forward != *inverse
-                        && ref_type_matches(rf.type_id, ref_type, subtypes)
-                        && space.node(rf.target).browse_name == *name
-                        && !next.contains(&rf.target)
-                    {
-                        next.push(rf.target);
-                    }
+        let path = r.array(10, PathElement::decode).map_err(decode_err)?;
+        match follow_path(space, &start, &path, &mut current, &mut next) {
+            Ok(()) => {
+                w.u32(status::GOOD);
+                w.i32(current.len() as i32);
+                for &t in &current {
+                    w.local_expanded_node_id(&space.node(t).id);
+                    w.u32(u32::MAX); // remainingPathIndex: the whole path matched
                 }
             }
-            std::mem::swap(&mut current, &mut next);
-            if current.is_empty() {
-                break;
-            }
-        }
-        if bad_ref {
-            fail(w, status::BAD_REFERENCE_TYPE_ID_INVALID);
-        } else if current.is_empty() {
-            fail(w, status::BAD_NO_MATCH);
-        } else {
-            w.u32(status::GOOD);
-            w.i32(current.len() as i32);
-            for &t in &current {
-                w.local_expanded_node_id(&space.node(t).id);
-                w.u32(u32::MAX);
+            Err(code) => {
+                w.u32(code);
+                w.empty_array();
             }
         }
     }
     w.empty_array();
+    Ok(())
+}
+
+/// One element of a RelativePath.
+struct PathElement {
+    /// Null: any reference.
+    ref_type: NodeId,
+    inverse: bool,
+    subtypes: bool,
+    name: QualifiedName,
+}
+
+impl PathElement {
+    fn decode(r: &mut Reader) -> crate::codec::DResult<Self> {
+        Ok(PathElement { ref_type: r.node_id()?, inverse: r.bool()?, subtypes: r.bool()?, name: r.qualified_name()? })
+    }
+
+    /// The reference type to follow and whether its subtypes count.
+    fn reference(&self) -> Result<(u32, bool), u32> {
+        if self.ref_type.is_null() {
+            return Ok((ids::REFERENCES, true));
+        }
+        match self.ref_type.as_ns0() {
+            Some(t) if is_known_ref_type(t) => Ok((t, self.subtypes)),
+            _ => Err(status::BAD_REFERENCE_TYPE_ID_INVALID),
+        }
+    }
+}
+
+/// Follows `path` from `start`, one element at a time: the targets are
+/// left in `current` (`next` is scratch space).
+fn follow_path(
+    space: &crate::address_space::AddressSpace,
+    start: &NodeId,
+    path: &[PathElement],
+    current: &mut Vec<u32>,
+    next: &mut Vec<u32>,
+) -> Result<(), u32> {
+    let start = space.find(start).ok_or(status::BAD_NODE_ID_UNKNOWN)?;
+    if path.is_empty() {
+        return Err(status::BAD_NOTHING_TO_DO);
+    }
+    if path.iter().any(|e| e.name.name.is_empty()) {
+        return Err(status::BAD_BROWSE_NAME_INVALID);
+    }
+    current.clear();
+    current.push(start);
+    for e in path {
+        let (ref_type, subtypes) = e.reference()?;
+        next.clear();
+        for &c in current.iter() {
+            for rf in &space.node(c).refs {
+                if rf.forward != e.inverse
+                    && ref_type_matches(rf.type_id, ref_type, subtypes)
+                    && space.node(rf.target).browse_name == e.name
+                    && !next.contains(&rf.target)
+                {
+                    next.push(rf.target);
+                }
+            }
+        }
+        std::mem::swap(current, next);
+        if current.is_empty() {
+            return Err(status::BAD_NO_MATCH);
+        }
+    }
     Ok(())
 }
 
