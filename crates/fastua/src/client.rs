@@ -465,35 +465,40 @@ impl Client {
     /// OpenSecureChannel: 0 = issue, 1 = renew.
     pub fn open(&mut self, request_type: u32) -> io::Result<()> {
         let (policy, mode) = self.sec.as_ref().map(|s| (s.policy, s.mode)).unwrap_or((Policy::None, Mode::None));
-        let mut client_nonce = vec![0u8; policy.nonce_len()];
-        crate::server::random_bytes(&mut client_nonce);
-        let eph = match policy.ecc() {
-            Some(s) => {
-                let e = ecc::Ephemeral::generate(s).map_err(|_| invalid("key generation"))?;
-                client_nonce.copy_from_slice(&e.public);
-                Some(e)
-            }
-            None => None,
-        };
-        let mut request_sig = Vec::new();
-        // Sequence header + OpenSecureChannelRequest.
+        let (client_nonce, eph) = client_nonce(policy)?;
+        let body = self.open_request_body(request_type, mode, &client_nonce);
+        let request_sig = self.write_open_chunk(policy, body)?;
+        self.stream.write_all(&self.tx)?;
+        let hdr = self.read_open_chunk()?;
+        let plain = self.open_response_plain(policy, &hdr, &request_sig)?;
+        let server_nonce = self.parse_open_response(&plain)?;
+        self.derive_channel_keys(policy, mode, eph, &client_nonce, &server_nonce)
+    }
+
+    /// Sequence header + OpenSecureChannelRequest.
+    fn open_request_body(&mut self, request_type: u32, mode: Mode, client_nonce: &[u8]) -> Vec<u8> {
         let mut body = Vec::with_capacity(256);
-        {
-            let mut w = Writer::new(&mut body);
-            w.u32(self.seq);
-            w.u32(self.request_id);
-            w.node_id(&NodeId::ns0(ids::OPEN_SECURE_CHANNEL_REQUEST));
-            Self::write_request_header(&mut w, &NodeId::NULL, self.handle, None);
-            w.u32(0);
-            w.u32(request_type);
-            w.u32(mode as u32);
-            w.bytes(Some(&client_nonce));
-            w.u32(600_000);
-        }
+        let mut w = Writer::new(&mut body);
+        w.u32(self.seq);
+        w.u32(self.request_id);
+        w.node_id(&NodeId::ns0(ids::OPEN_SECURE_CHANNEL_REQUEST));
+        Self::write_request_header(&mut w, &NodeId::NULL, self.handle, None);
+        w.u32(0);
+        w.u32(request_type);
+        w.u32(mode as u32);
+        w.bytes(Some(client_nonce));
+        w.u32(600_000);
         self.seq += 1;
         self.request_id += 1;
         self.handle += 1;
+        body
+    }
 
+    /// Writes the OPN chunk into `tx`: asymmetric header, then `body` in
+    /// clear, signed (ECC) or signed and encrypted (RSA). Returns the
+    /// request signature (ECC only: the first response signs over it).
+    fn write_open_chunk(&mut self, policy: Policy, mut body: Vec<u8>) -> io::Result<Vec<u8>> {
+        let mut request_sig = Vec::new();
         self.tx.clear();
         let mut w = Writer::new(&mut self.tx);
         w.raw(b"OPNF");
@@ -545,8 +550,12 @@ impl Client {
                 policy.asym_encrypt(&sec.server.spki, &body, w.buf).map_err(|_| invalid("encryption failed"))?;
             }
         }
-        self.stream.write_all(&self.tx)?;
+        Ok(request_sig)
+    }
 
+    /// Reads the OPN response chunk into `rx` (after its 8-byte header,
+    /// which is returned).
+    fn read_open_chunk(&mut self) -> io::Result<[u8; 8]> {
         let mut hdr = [0u8; 8];
         self.stream.read_exact(&mut hdr)?;
         let size = u32::from_le_bytes(hdr[4..8].try_into().unwrap()) as usize;
@@ -556,6 +565,12 @@ impl Client {
             let code = Reader::new(&self.rx).u32().unwrap_or(0);
             return Err(invalid(&format!("expected OPN, got {:?} 0x{code:08X}", &hdr[0..3])));
         }
+        Ok(hdr)
+    }
+
+    /// Reads the asymmetric header of the OPN response in `rx`, checks its
+    /// signature (and decrypts it, RSA) and returns the plain body.
+    fn open_response_plain(&mut self, policy: Policy, hdr: &[u8; 8], request_sig: &[u8]) -> io::Result<Vec<u8>> {
         let p = || invalid("bad OPN response");
         let mut r = Reader::new(&self.rx);
         self.channel_id = r.u32().map_err(|_| p())?;
@@ -563,7 +578,7 @@ impl Client {
         r.bytes().map_err(|_| p())?;
         r.bytes().map_err(|_| p())?;
         let asym_end = r.position();
-        let plain = match &mut self.sec {
+        Ok(match &mut self.sec {
             None => self.rx[asym_end..].to_vec(),
             Some(sec) if policy.is_ecc() => {
                 let suite = policy.ecc().unwrap();
@@ -572,7 +587,7 @@ impl Client {
                 signed.extend_from_slice(&self.rx[..end]);
                 let first = sec.thumbprint.is_empty() && suite.is_aead();
                 if first {
-                    signed.extend_from_slice(&request_sig);
+                    signed.extend_from_slice(request_sig);
                 }
                 suite
                     .verify(&sec.server.rsa_public_key, &signed, &self.rx[end..])
@@ -598,8 +613,14 @@ impl Client {
                 plain.truncate(body_end);
                 plain
             }
-        };
-        let mut r = Reader::new(&plain);
+        })
+    }
+
+    /// Decodes the OpenSecureChannelResponse: keeps the sequence number and
+    /// token id, returns the server nonce.
+    fn parse_open_response(&mut self, plain: &[u8]) -> io::Result<Vec<u8>> {
+        let p = || invalid("bad OPN response");
+        let mut r = Reader::new(plain);
         self.last_rx_seq = r.u32().map_err(|_| p())?;
         r.u32().map_err(|_| p())?;
         r.node_id().map_err(|_| p())?;
@@ -609,22 +630,34 @@ impl Client {
         self.token_id = r.u32().map_err(|_| p())?;
         r.i64().map_err(|_| p())?;
         r.u32().map_err(|_| p())?;
-        let server_nonce = r.bytes().map_err(|_| p())?.unwrap_or(&[]).to_vec();
-        if let Some(sec) = &mut self.sec {
-            match (policy.ecc(), eph) {
-                (Some(suite), Some(eph)) if !suite.is_aead() => {
-                    let secret = eph.agree(suite, &server_nonce).map_err(|_| p())?;
-                    let encrypt = mode == Mode::SignAndEncrypt;
-                    let keys = LegacyKeys::derive(suite, &secret, &client_nonce, &server_nonce, encrypt);
-                    sec.legacy_keys = Some(keys.map_err(|_| p())?);
-                }
-                (Some(suite), Some(eph)) => {
-                    let secret = eph.agree(suite, &server_nonce).map_err(|_| p())?;
-                    let keys = EccKeys::derive(suite, &mut sec.ikm, &secret, &client_nonce, &server_nonce);
-                    sec.ecc_keys = Some(keys.map_err(|_| p())?);
-                }
-                _ => sec.keys = Some(ChannelKeys::derive(policy, &client_nonce, &server_nonce).map_err(|_| p())?),
+        Ok(r.bytes().map_err(|_| p())?.unwrap_or(&[]).to_vec())
+    }
+
+    /// Derives the symmetric keys from the two nonces (ECC: from the
+    /// ephemeral key agreement).
+    fn derive_channel_keys(
+        &mut self,
+        policy: Policy,
+        mode: Mode,
+        eph: Option<ecc::Ephemeral>,
+        client_nonce: &[u8],
+        server_nonce: &[u8],
+    ) -> io::Result<()> {
+        let p = || invalid("bad OPN response");
+        let Some(sec) = &mut self.sec else { return Ok(()) };
+        match (policy.ecc(), eph) {
+            (Some(suite), Some(eph)) if !suite.is_aead() => {
+                let secret = eph.agree(suite, server_nonce).map_err(|_| p())?;
+                let encrypt = mode == Mode::SignAndEncrypt;
+                let keys = LegacyKeys::derive(suite, &secret, client_nonce, server_nonce, encrypt);
+                sec.legacy_keys = Some(keys.map_err(|_| p())?);
             }
+            (Some(suite), Some(eph)) => {
+                let secret = eph.agree(suite, server_nonce).map_err(|_| p())?;
+                let keys = EccKeys::derive(suite, &mut sec.ikm, &secret, client_nonce, server_nonce);
+                sec.ecc_keys = Some(keys.map_err(|_| p())?);
+            }
+            _ => sec.keys = Some(ChannelKeys::derive(policy, client_nonce, server_nonce).map_err(|_| p())?),
         }
         Ok(())
     }
@@ -775,6 +808,29 @@ impl Client {
         self.ecdh = if user.is_some() { ecc_suite.map(|s| s.uri()) } else { None };
         let mut client_nonce = [0u8; 32];
         crate::server::random_bytes(&mut client_nonce);
+        let reply = self.send_create_session(name, &client_nonce)?;
+        let signature = match &self.sec {
+            Some(sec) => session_signature(sec, &client_nonce, &reply)?,
+            None => None,
+        };
+        self.auth_token = reply.token.clone();
+        let token_data = match (user, ecc_suite) {
+            (None, _) => None,
+            (Some((u, p)), None) => Some((u.to_string(), p.as_bytes().to_vec())),
+            (Some((u, p)), Some(suite)) => {
+                let (public, sig) = reply.server_key.as_ref().ok_or_else(|| invalid("no ECDHKey from the server"))?;
+                let sec = self.sec.as_ref().unwrap();
+                suite.verify(&sec.server.rsa_public_key, public, sig).map_err(|_| invalid("ECDHKey signature"))?;
+                Some((u.to_string(), ecc_secret(suite, sec, public, &reply.server_nonce, p.as_bytes())?))
+            }
+        };
+        let res = self.send_activate_session(&reply, signature, token_data);
+        self.ecdh = None;
+        res
+    }
+
+    /// Sends CreateSession and decodes its response.
+    fn send_create_session(&mut self, name: &str, client_nonce: &[u8]) -> io::Result<CreateSessionReply> {
         let cert = match &self.sec {
             Some(s) => Some(s.cert.clone()),
             None => self.https.as_ref().and_then(|h| h.cert.clone()),
@@ -790,7 +846,7 @@ impl Client {
             w.str(None);
             w.str(None);
             w.string(name);
-            w.bytes(Some(&client_nonce));
+            w.bytes(Some(client_nonce));
             w.bytes(cert.as_deref());
             w.f64(60_000.0);
             w.u32(0);
@@ -822,61 +878,25 @@ impl Client {
         };
         let anonymous_policy = token_policy(0, "anonymous");
         let username_policy = token_policy(1, crate::server::USERNAME_POLICY_ID);
+        // The server signature is only checked on ECC channels.
+        let server_signature = if self.sec.as_ref().is_some_and(|s| s.policy.is_ecc()) {
+            r.array(0, |r| r.bytes().map(|_| ())).map_err(|_| invalid("bad software certificates"))?;
+            r.str().map_err(|_| invalid("bad signature"))?;
+            r.bytes().map_err(|_| invalid("bad signature"))?.unwrap_or(&[]).to_vec()
+        } else {
+            Vec::new()
+        };
+        Ok(CreateSessionReply { server_key, token, server_nonce, anonymous_policy, username_policy, server_signature })
+    }
 
-        let signature = match &self.sec {
-            Some(sec) if sec.policy.ecc().is_some_and(|s| !s.is_aead()) => {
-                // Deprecated policies: the RSA-style data, no algorithm.
-                let suite = sec.policy.ecc().unwrap();
-                r.array(0, |r| r.bytes().map(|_| ())).map_err(|_| invalid("bad software certificates"))?;
-                r.str().map_err(|_| invalid("bad signature"))?;
-                let server_sig = r.bytes().map_err(|_| invalid("bad signature"))?.unwrap_or(&[]).to_vec();
-                suite
-                    .verify(&sec.server.rsa_public_key, &[&sec.cert[..], &client_nonce].concat(), &server_sig)
-                    .map_err(|_| invalid("server signature invalid"))?;
-                let data = [&sec.server.der[..], &server_nonce].concat();
-                Some((None, sec.ecc().sign(&data).map_err(|_| invalid("signing failed"))?))
-            }
-            Some(sec) if sec.policy.is_ecc() => {
-                // Channel-bound signatures (SecureChannelEnhancements).
-                let suite = sec.policy.ecc().unwrap();
-                let bound = |first: &[u8], certs: &[&[u8]], last: &[u8]| {
-                    let mut d = sec.thumbprint.clone();
-                    d.extend_from_slice(first);
-                    for c in certs {
-                        d.extend_from_slice(&suite.certificate_hash(c));
-                    }
-                    d.extend_from_slice(last);
-                    d
-                };
-                r.array(0, |r| r.bytes().map(|_| ())).map_err(|_| invalid("bad software certificates"))?;
-                r.str().map_err(|_| invalid("bad signature"))?;
-                let server_sig = r.bytes().map_err(|_| invalid("bad signature"))?.unwrap_or(&[]).to_vec();
-                let data = bound(&client_nonce, &[&sec.server.der, &sec.cert], &server_nonce);
-                suite
-                    .verify(&sec.server.rsa_public_key, &data, &server_sig)
-                    .map_err(|_| invalid("server signature invalid"))?;
-                let data = bound(&server_nonce, &[&sec.server.der, &sec.server.der, &sec.cert], &client_nonce);
-                Some((None, sec.ecc().sign(&data).map_err(|_| invalid("signing failed"))?))
-            }
-            Some(sec) if sec.policy != Policy::None => {
-                let mut data = sec.server.der.clone();
-                data.extend_from_slice(&server_nonce);
-                let sig = sec.policy.asym_sign(&sec.rsa().sign, &data).map_err(|_| invalid("signing failed"))?;
-                Some((Some(sec.policy.asym_signature_uri()), sig))
-            }
-            _ => None,
-        };
-        self.auth_token = token;
-        let token_data = match (user, ecc_suite) {
-            (None, _) => None,
-            (Some((u, p)), None) => Some((u.to_string(), p.as_bytes().to_vec())),
-            (Some((u, p)), Some(suite)) => {
-                let (public, sig) = server_key.ok_or_else(|| invalid("no ECDHKey from the server"))?;
-                let sec = self.sec.as_ref().unwrap();
-                suite.verify(&sec.server.rsa_public_key, &public, &sig).map_err(|_| invalid("ECDHKey signature"))?;
-                Some((u.to_string(), ecc_secret(suite, sec, &public, &server_nonce, p.as_bytes())?))
-            }
-        };
+    /// Sends ActivateSession with the client signature and the identity
+    /// token (anonymous, or a user name and its secret).
+    fn send_activate_session(
+        &mut self,
+        reply: &CreateSessionReply,
+        signature: Option<(Option<&'static str>, Vec<u8>)>,
+        token_data: Option<(String, Vec<u8>)>,
+    ) -> io::Result<()> {
         let (ty, body) = self.call(ids::ACTIVATE_SESSION_REQUEST, |w| {
             match &signature {
                 Some((alg, sig)) => {
@@ -893,12 +913,12 @@ impl Client {
             match &token_data {
                 None => {
                     let at = w.begin_extension_object(ids::ANONYMOUS_IDENTITY_TOKEN_ENCODING);
-                    w.string(&anonymous_policy);
+                    w.string(&reply.anonymous_policy);
                     w.end_extension_object(at);
                 }
                 Some((user, secret)) => {
                     let at = w.begin_extension_object(ids::USERNAME_IDENTITY_TOKEN_ENCODING);
-                    w.string(&username_policy);
+                    w.string(&reply.username_policy);
                     w.string(user);
                     w.bytes(Some(secret));
                     w.str(None);
@@ -908,13 +928,10 @@ impl Client {
             w.str(None);
             w.bytes(None);
         })?;
-        let res = if ty != ids::ACTIVATE_SESSION_RESPONSE {
-            Err(invalid(&format!("ActivateSession failed: {:08X}", service_result(body))))
-        } else {
-            Ok(())
-        };
-        self.ecdh = None;
-        res
+        if ty != ids::ACTIVATE_SESSION_RESPONSE {
+            return Err(invalid(&format!("ActivateSession failed: {:08X}", service_result(body))));
+        }
+        Ok(())
     }
 
     /// Sends a request without waiting for its response (see [`Client::receive`]).
@@ -1332,6 +1349,80 @@ fn response_ecdh_key(r: &mut Reader) -> crate::codec::DResult<Option<(Vec<u8>, V
         p.variant()?;
     }
     Ok(None)
+}
+
+/// A fresh client nonce for OpenSecureChannel (ECC: the public half of an
+/// ephemeral key, returned with it).
+fn client_nonce(policy: Policy) -> io::Result<(Vec<u8>, Option<ecc::Ephemeral>)> {
+    let mut nonce = vec![0u8; policy.nonce_len()];
+    crate::server::random_bytes(&mut nonce);
+    let eph = match policy.ecc() {
+        Some(s) => {
+            let e = ecc::Ephemeral::generate(s).map_err(|_| invalid("key generation"))?;
+            nonce.copy_from_slice(&e.public);
+            Some(e)
+        }
+        None => None,
+    };
+    Ok((nonce, eph))
+}
+
+/// What ActivateSession needs from the CreateSessionResponse.
+struct CreateSessionReply {
+    /// The ephemeral key the server offers for the user token secret
+    /// (public key, signature).
+    server_key: Option<(Vec<u8>, Vec<u8>)>,
+    token: NodeId,
+    server_nonce: Vec<u8>,
+    anonymous_policy: String,
+    username_policy: String,
+    /// ECC channels only (empty otherwise).
+    server_signature: Vec<u8>,
+}
+
+/// Checks the server signature (ECC) and signs for ActivateSession:
+/// (algorithm, signature), or `None` without security.
+fn session_signature(
+    sec: &Secure,
+    client_nonce: &[u8],
+    reply: &CreateSessionReply,
+) -> io::Result<Option<(Option<&'static str>, Vec<u8>)>> {
+    let server_nonce = &reply.server_nonce;
+    Ok(match sec.policy.ecc() {
+        Some(suite) if !suite.is_aead() => {
+            // Deprecated policies: the RSA-style data, no algorithm.
+            suite
+                .verify(&sec.server.rsa_public_key, &[&sec.cert[..], client_nonce].concat(), &reply.server_signature)
+                .map_err(|_| invalid("server signature invalid"))?;
+            let data = [&sec.server.der[..], server_nonce].concat();
+            Some((None, sec.ecc().sign(&data).map_err(|_| invalid("signing failed"))?))
+        }
+        Some(suite) => {
+            // Channel-bound signatures (SecureChannelEnhancements).
+            let bound = |first: &[u8], certs: &[&[u8]], last: &[u8]| {
+                let mut d = sec.thumbprint.clone();
+                d.extend_from_slice(first);
+                for c in certs {
+                    d.extend_from_slice(&suite.certificate_hash(c));
+                }
+                d.extend_from_slice(last);
+                d
+            };
+            let data = bound(client_nonce, &[&sec.server.der, &sec.cert], server_nonce);
+            suite
+                .verify(&sec.server.rsa_public_key, &data, &reply.server_signature)
+                .map_err(|_| invalid("server signature invalid"))?;
+            let data = bound(server_nonce, &[&sec.server.der, &sec.server.der, &sec.cert], client_nonce);
+            Some((None, sec.ecc().sign(&data).map_err(|_| invalid("signing failed"))?))
+        }
+        None if sec.policy != Policy::None => {
+            let mut data = sec.server.der.clone();
+            data.extend_from_slice(server_nonce);
+            let sig = sec.policy.asym_sign(&sec.rsa().sign, &data).map_err(|_| invalid("signing failed"))?;
+            Some((Some(sec.policy.asym_signature_uri()), sig))
+        }
+        None => None,
+    })
 }
 
 /// EccEncryptedSecret of `secret` for the server's ephemeral key `receiver`
