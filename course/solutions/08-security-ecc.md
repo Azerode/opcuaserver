@@ -236,7 +236,7 @@ How it works:
 
 ## Solution 8.6
 
-**Channel-bound signature data** · [`ecc_signature_data`](../../crates/fastua/src/services.rs#L591)
+**Channel-bound signature data** · [`ecc_signature_data`](../../crates/fastua/src/services.rs#L588)
 
 **Approach, step by step:**
 
@@ -271,7 +271,7 @@ How it works:
 
 ## Solution 8.7
 
-**EccEncryptedSecret** · [`decrypt_ecc_secret`](../../crates/fastua/src/services.rs#L181)
+**EccEncryptedSecret** · [`decrypt_ecc_secret`](../../crates/fastua/src/services.rs#L182)
 
 **Approach, step by step:**
 
@@ -752,7 +752,7 @@ How it works:
 
 ## Solution 8.10
 
-**CreateSession** · [`create_session`](../../crates/fastua/src/services.rs#L451)
+**CreateSession** · [`create_session`](../../crates/fastua/src/services.rs#L448)
 
 **Approach, step by step:**
 
@@ -799,7 +799,7 @@ fn create_session(ctx: &mut Ctx, h: &RequestHeader, r: &mut Reader, w: &mut Writ
                 return Err(status::BAD_SECURITY_CHECKS_FAILED);
             }
             if app_uri.is_none() || tls_cert.application_uri != app_uri {
-                return Err(crate::pki::codes::BAD_CERTIFICATE_URI_INVALID);
+                return Err(status::BAD_CERTIFICATE_URI_INVALID);
             }
         }
         None
@@ -813,7 +813,7 @@ fn create_session(ctx: &mut Ctx, h: &RequestHeader, r: &mut Reader, w: &mut Writ
             }
         }
         if app_uri.is_none() || channel_cert.application_uri != app_uri {
-            return Err(crate::pki::codes::BAD_CERTIFICATE_URI_INVALID);
+            return Err(status::BAD_CERTIFICATE_URI_INVALID);
         }
         if client_nonce.len() < crypto::NONCE_LEN {
             return Err(BAD_NONCE_INVALID);
@@ -923,7 +923,7 @@ How it works:
 
 ## Solution 8.11
 
-**ActivateSession and user tokens** · [`activate_session_inner`](../../crates/fastua/src/services.rs#L665)
+**ActivateSession and user tokens** · [`activate_session_inner`](../../crates/fastua/src/services.rs#L662)
 
 **Approach, step by step:**
 

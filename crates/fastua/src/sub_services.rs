@@ -2,8 +2,14 @@
 //! The state machines live in [`crate::subscription`].
 
 use super::*;
-use crate::events::{codes::BAD_EVENT_FILTER_INVALID, EventFilter, FilterResult};
-use crate::subscription::{codes::*, mono_ns, Filter, ItemParams, PublishRequest, SubParams, Subscription};
+use crate::events::{EventFilter, FilterResult};
+use crate::subscription::{mono_ns, Filter, ItemParams, PublishRequest, SubParams, Subscription};
+use crate::types::status::{
+    BAD_ARGUMENTS_MISSING, BAD_DEADBAND_FILTER_INVALID, BAD_EVENT_FILTER_INVALID, BAD_FILTER_NOT_ALLOWED,
+    BAD_INVALID_ARGUMENT, BAD_MESSAGE_NOT_AVAILABLE, BAD_METHOD_INVALID, BAD_MONITORED_ITEM_FILTER_INVALID,
+    BAD_MONITORED_ITEM_ID_INVALID, BAD_MONITORING_MODE_INVALID, BAD_NO_SUBSCRIPTION, BAD_SUBSCRIPTION_ID_INVALID,
+    BAD_TOO_MANY_ARGUMENTS, BAD_TOO_MANY_SUBSCRIPTIONS, GOOD_SUBSCRIPTION_TRANSFERRED,
+};
 use std::sync::MutexGuard;
 
 fn lock(s: &Session) -> MutexGuard<'_, crate::subscription::SessionSubs> {
@@ -561,11 +567,6 @@ pub(super) fn cancel(ctx: &mut Ctx, h: &RequestHeader, r: &mut Reader, w: &mut W
     w.u32(count);
     Ok(())
 }
-
-pub const BAD_METHOD_INVALID: u32 = 0x8075_0000;
-pub const BAD_ARGUMENTS_MISSING: u32 = 0x8076_0000;
-pub const BAD_TOO_MANY_ARGUMENTS: u32 = 0x80E5_0000;
-pub const BAD_INVALID_ARGUMENT: u32 = 0x80AB_0000;
 
 /// Result of one method call: outputs, or (status, input argument results).
 type CallResult = Result<Vec<Variant>, (u32, Vec<u32>)>;

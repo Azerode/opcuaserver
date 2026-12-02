@@ -3,14 +3,13 @@
 //! ConditionRefresh over a loopback connection.
 
 use fastua::address_space::ServerInfo;
-use fastua::alarms::codes::*;
 use fastua::alarms::types::*;
 use fastua::client::{Client, FilterOperand, MonitorSpec};
 use fastua::events::types::*;
 use fastua::pki::Pki;
 use fastua::reload::Store;
 use fastua::server::{Limits, Server, ServerConfig};
-use fastua::subscription::codes::*;
+use fastua::types::status::*;
 use fastua::types::*;
 use fastua::users::{Access, Users};
 use std::net::TcpListener;

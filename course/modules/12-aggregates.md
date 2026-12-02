@@ -67,26 +67,26 @@ A MonitoredItem on the Value attribute may carry an `AggregateFilter` (`startTim
 
 ### 2.1 Intervals and the window
 
-[`intervals`](../../crates/fastua/src/aggregates.rs#L142) yields `(start, end, partial, timestamp)` tuples with `start < end` always, in the order of the results; times are in 100 ns ticks, so the step is `interval_ms × 10 000`. [`interval_count`](../../crates/fastua/src/aggregates.rs#L163) gives their number without iterating, for paging: the processed read in [`history.rs`](../../crates/fastua/src/history.rs) returns at most `MAX_RETURN_VALUES` results per call and puts the number already returned in a continuation point, then resumes with `intervals(..).skip(from)`.
+[`intervals`](../../crates/fastua/src/aggregates.rs#L199) yields `(start, end, partial, timestamp)` tuples with `start < end` always, in the order of the results; times are in 100 ns ticks, so the step is `interval_ms × 10 000`. [`interval_count`](../../crates/fastua/src/aggregates.rs#L220) gives their number without iterating, for paging: the processed read in [`history.rs`](../../crates/fastua/src/history.rs) returns at most `MAX_RETURN_VALUES` results per call and puts the number already returned in a continuation point, then resumes with `intervals(..).skip(from)`.
 
-Each interval is computed from a [`Window`](../../crates/fastua/src/aggregates.rs#L130): the raw values inside `[start, end)` (a slice), the value just before (`before`) and the one just after (`after`). The history takes its lock once for the whole read (`window_with`) and the processed read cuts the windows out of the same slice with `partition_point`.
+Each interval is computed from a [`Window`](../../crates/fastua/src/aggregates.rs#L187): the raw values inside `[start, end)` (a slice), the value just before (`before`) and the one just after (`after`). The history takes its lock once for the whole read (`window_with`) and the processed read cuts the windows out of the same slice with `partition_point`.
 
 ### 2.2 Configuration and inputs
 
-[`Config`](../../crates/fastua/src/aggregates.rs#L75) mirrors the structure; [`Config::revise`](../../crates/fastua/src/aggregates.rs#L97) returns the configuration in effect (the defaults when `use_server_defaults`: uncertain is bad, 100 / 100, stepped extrapolation) or the rejection code.
+[`Config`](../../crates/fastua/src/aggregates.rs#L132) mirrors the structure; [`Config::revise`](../../crates/fastua/src/aggregates.rs#L154) returns the configuration in effect (the defaults when `use_server_defaults`: uncertain is bad, 100 / 100, stepped extrapolation) or the rejection code.
 
-[`accepts`](../../crates/fastua/src/aggregates.rs#L68) says whether an aggregate can work on a type: numbers and Booleans go everywhere; other types only to the aggregates that do not compute with the value (Interpolative, Count, Start, End, the quality family…), and never to the two DurationInState aggregates, which need a number to compare with zero. A refusal is `BadAggregateInvalidInputs`.
+[`accepts`](../../crates/fastua/src/aggregates.rs#L125) says whether an aggregate can work on a type: numbers and Booleans go everywhere; other types only to the aggregates that do not compute with the value (Interpolative, Count, Start, End, the quality family…), and never to the two DurationInState aggregates, which need a number to compare with zero. A refusal is `BadAggregateInvalidInputs`.
 
 ### 2.3 The calculator
 
-[`compute`](../../crates/fastua/src/aggregates.rs#L176) builds a `Calc` (type, stepped or not, configuration, interval, window) and dispatches on the aggregate id. The helpers on `Calc`:
+[`compute`](../../crates/fastua/src/aggregates.rs#L233) builds a `Calc` (type, stepped or not, configuration, interval, window) and dispatches on the aggregate id. The helpers on `Calc`:
 
 - `counts_as_good(status)`: Good, or Uncertain when uncertain is not treated as bad.
 - `good_values()`: an iterator over `(time, f64, status)` of the good values (Booleans as 0 / 1).
 - `count_status()` (share of good values by count), `duration_status()` (share of good time), both through `share_status(good, total)`, which applies the rule of §1.3. An empty total is Good.
-- [`Calc::at`](../../crates/fastua/src/aggregates.rs#L482)`(t)`: the value at `t` with its status and whether it was exact.
-- [`Calc::area`](../../crates/fastua/src/aggregates.rs#L548)`(only_good)`: the time-weighted integral.
-- [`Calc::quality_durations`](../../crates/fastua/src/aggregates.rs#L595) and [`Calc::state_duration`](../../crates/fastua/src/aggregates.rs#L613): milliseconds of good / bad quality, and milliseconds during which a predicate held.
+- [`Calc::at`](../../crates/fastua/src/aggregates.rs#L576)`(t)`: the value at `t` with its status and whether it was exact.
+- [`Calc::area`](../../crates/fastua/src/aggregates.rs#L642)`(only_good)`: the time-weighted integral.
+- [`Calc::quality_durations`](../../crates/fastua/src/aggregates.rs#L689) and [`Calc::state_duration`](../../crates/fastua/src/aggregates.rs#L707): milliseconds of good / bad quality, and milliseconds during which a predicate held.
 
 `stepped` is forced for types that are not numbers. The services always pass `stepped = false`: numeric values are interpolated with slopes.
 
@@ -109,9 +109,9 @@ TimeAverage is the area under the curve divided by the duration; Total is the ar
 
 ### 2.7 Aggregate items
 
-[`Subscription::aggregate_state`](../../crates/fastua/src/subscription.rs#L1093) checks the filter when an item is created or modified: Value attribute only (`BadFilterNotAllowed`), a variable with history (`BadMonitoredItemFilterUnsupported`, since the item reads the stored history of the interval), a supported aggregate that accepts the type, a valid configuration. It then revises the interval (at least the minimum sampling interval, the publishing interval when absent) and finds the end of the next interval: the first `start + k × interval` after now, so results stay aligned on the requested start.
+[`Subscription::aggregate_state`](../../crates/fastua/src/subscription.rs#L1081) checks the filter when an item is created or modified: Value attribute only (`BadFilterNotAllowed`), a variable with history (`BadMonitoredItemFilterUnsupported`, since the item reads the stored history of the interval), a supported aggregate that accepts the type, a valid configuration. It then revises the interval (at least the minimum sampling interval, the publishing interval when absent) and finds the end of the next interval: the first `start + k × interval` after now, so results stay aligned on the requested start.
 
-The item does not sample values itself: its source becomes `Source::Aggregate`. It is polled ten times per interval, so a result leaves at most a tenth of an interval after its end. Each poll computes every interval that has ended since ([`AggState::compute`](../../crates/fastua/src/subscription.rs#L149) over `[next_end - interval, next_end)`), skipping ahead if the thread fell more than a queue behind.
+The item does not sample values itself: its source becomes `Source::Aggregate`. It is polled ten times per interval, so a result leaves at most a tenth of an interval after its end. Each poll computes every interval that has ended since ([`AggState::compute`](../../crates/fastua/src/subscription.rs#L137) over `[next_end - interval, next_end)`), skipping ahead if the thread fell more than a queue behind.
 
 ## 3. Exercises
 

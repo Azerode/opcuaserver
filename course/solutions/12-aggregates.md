@@ -4,7 +4,7 @@
 
 ## Solution 12.1
 
-**Processing intervals** · [`intervals`](../../crates/fastua/src/aggregates.rs#L142), [`interval_count`](../../crates/fastua/src/aggregates.rs#L163)
+**Processing intervals** · [`intervals`](../../crates/fastua/src/aggregates.rs#L199), [`interval_count`](../../crates/fastua/src/aggregates.rs#L220)
 
 **Approach, step by step:**
 
@@ -59,7 +59,7 @@ How it works:
 
 ## Solution 12.2
 
-**Configuration and inputs** · [`Config::revise`](../../crates/fastua/src/aggregates.rs#L97), [`accepts`](../../crates/fastua/src/aggregates.rs#L68)
+**Configuration and inputs** · [`Config::revise`](../../crates/fastua/src/aggregates.rs#L154), [`accepts`](../../crates/fastua/src/aggregates.rs#L125)
 
 **Approach, step by step:**
 
@@ -100,7 +100,7 @@ How it works:
 
 ## Solution 12.3
 
-**The value at a time** · [`Calc::at`](../../crates/fastua/src/aggregates.rs#L482)
+**The value at a time** · [`Calc::at`](../../crates/fastua/src/aggregates.rs#L576)
 
 **Approach, step by step:**
 
@@ -188,7 +188,7 @@ How it works:
 
 ## Solution 12.4
 
-**Time-weighted area** · [`Calc::area`](../../crates/fastua/src/aggregates.rs#L548)
+**Time-weighted area** · [`Calc::area`](../../crates/fastua/src/aggregates.rs#L642)
 
 **Approach, step by step:**
 
@@ -257,7 +257,7 @@ How it works:
 
 ## Solution 12.5
 
-**Quality and state durations** · [`Calc::share_status`](../../crates/fastua/src/aggregates.rs#L464), [`Calc::quality_durations`](../../crates/fastua/src/aggregates.rs#L595), [`Calc::state_duration`](../../crates/fastua/src/aggregates.rs#L613)
+**Quality and state durations** · [`Calc::share_status`](../../crates/fastua/src/aggregates.rs#L558), [`Calc::quality_durations`](../../crates/fastua/src/aggregates.rs#L689), [`Calc::state_duration`](../../crates/fastua/src/aggregates.rs#L707)
 
 **Approach, step by step:**
 
@@ -335,7 +335,7 @@ How it works:
 
 ## Solution 12.6
 
-**The dispatch** · [`compute`](../../crates/fastua/src/aggregates.rs#L176)
+**The dispatch** · [`compute`](../../crates/fastua/src/aggregates.rs#L233)
 
 **Approach, step by step:**
 
@@ -579,7 +579,7 @@ How it works:
 
 ## Solution 12.7
 
-**Aggregate items** · [`Subscription::aggregate_state`](../../crates/fastua/src/subscription.rs#L1093)
+**Aggregate items** · [`Subscription::aggregate_state`](../../crates/fastua/src/subscription.rs#L1081)
 
 **Approach, step by step:**
 

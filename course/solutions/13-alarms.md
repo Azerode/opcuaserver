@@ -4,7 +4,7 @@
 
 ## Solution 13.1
 
-**Limit levels with a deadband** · [`Condition::level_of`](../../crates/fastua/src/alarms.rs#L497)
+**Limit levels with a deadband** · [`Condition::level_of`](../../crates/fastua/src/alarms.rs#L484)
 
 **Approach, step by step:**
 
@@ -63,7 +63,7 @@ How it works:
 
 ## Solution 13.2
 
-**Evaluating a value** · [`Condition::evaluate`](../../crates/fastua/src/alarms.rs#L533)
+**Evaluating a value** · [`Condition::evaluate`](../../crates/fastua/src/alarms.rs#L520)
 
 **Approach, step by step:**
 
@@ -182,7 +182,7 @@ How it works:
 
 ## Solution 13.3
 
-**Acknowledge, confirm, comment** · [`Condition::on_event`](../../crates/fastua/src/alarms.rs#L664), [`Condition::acknowledge`](../../crates/fastua/src/alarms.rs#L842), [`Condition::confirm`](../../crates/fastua/src/alarms.rs#L857), [`Condition::add_comment`](../../crates/fastua/src/alarms.rs#L834)
+**Acknowledge, confirm, comment** · [`Condition::on_event`](../../crates/fastua/src/alarms.rs#L651), [`Condition::acknowledge`](../../crates/fastua/src/alarms.rs#L829), [`Condition::confirm`](../../crates/fastua/src/alarms.rs#L844), [`Condition::add_comment`](../../crates/fastua/src/alarms.rs#L821)
 
 **Approach, step by step:**
 
@@ -269,7 +269,7 @@ How it works:
 
 ## Solution 13.4
 
-**Shelving** · [`Condition::shelve`](../../crates/fastua/src/alarms.rs#L691), [`Condition::tick`](../../crates/fastua/src/alarms.rs#L800)
+**Shelving** · [`Condition::shelve`](../../crates/fastua/src/alarms.rs#L678), [`Condition::tick`](../../crates/fastua/src/alarms.rs#L787)
 
 **Approach, step by step:**
 
@@ -340,7 +340,7 @@ How it works:
 
 ## Solution 13.5
 
-**Branches and ConditionRefresh** · [`State::retain`](../../crates/fastua/src/alarms.rs#L277), [`State::retain_branch`](../../crates/fastua/src/alarms.rs#L282), [`Condition::branch`](../../crates/fastua/src/alarms.rs#L624), [`Condition::refresh_events`](../../crates/fastua/src/alarms.rs#L643), [`Alarms::refresh`](../../crates/fastua/src/alarms.rs#L943)
+**Branches and ConditionRefresh** · [`State::retain`](../../crates/fastua/src/alarms.rs#L264), [`State::retain_branch`](../../crates/fastua/src/alarms.rs#L269), [`Condition::branch`](../../crates/fastua/src/alarms.rs#L611), [`Condition::refresh_events`](../../crates/fastua/src/alarms.rs#L630), [`Alarms::refresh`](../../crates/fastua/src/alarms.rs#L930)
 
 **Approach, step by step:**
 
@@ -428,7 +428,7 @@ How it works:
 
 ## Solution 13.6
 
-**State flags and Enable** · [`State::suppressed_or_shelved`](../../crates/fastua/src/alarms.rs#L273), [`Condition::set_state`](../../crates/fastua/src/alarms.rs#L753), [`Condition::enable`](../../crates/fastua/src/alarms.rs#L812)
+**State flags and Enable** · [`State::suppressed_or_shelved`](../../crates/fastua/src/alarms.rs#L260), [`Condition::set_state`](../../crates/fastua/src/alarms.rs#L740), [`Condition::enable`](../../crates/fastua/src/alarms.rs#L799)
 
 **Approach, step by step:**
 
@@ -518,7 +518,7 @@ How it works:
 
 ## Solution 13.7
 
-**The method dispatch** · [`call`](../../crates/fastua/src/alarms.rs#L982), [`Condition::respond`](../../crates/fastua/src/alarms.rs#L729)
+**The method dispatch** · [`call`](../../crates/fastua/src/alarms.rs#L969), [`Condition::respond`](../../crates/fastua/src/alarms.rs#L716)
 
 **Approach, step by step:**
 

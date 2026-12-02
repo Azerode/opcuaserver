@@ -4,7 +4,7 @@
 
 ## Solution 5.1
 
-**The RequestHeader** · [`RequestHeader::decode`](../../crates/fastua/src/services.rs#L77)
+**The RequestHeader** · [`RequestHeader::decode`](../../crates/fastua/src/services.rs#L78)
 
 **Approach, step by step:**
 
@@ -59,7 +59,7 @@ How it works:
 
 ## Solution 5.2
 
-**Responses and faults** · [`write_response_header`](../../crates/fastua/src/services.rs#L109), [`begin_raw`](../../crates/fastua/src/services.rs#L252), [`write_fault`](../../crates/fastua/src/services.rs#L267)
+**Responses and faults** · [`write_response_header`](../../crates/fastua/src/services.rs#L110), [`begin_raw`](../../crates/fastua/src/services.rs#L253), [`write_fault`](../../crates/fastua/src/services.rs#L268)
 
 **Approach, step by step:**
 
@@ -95,7 +95,7 @@ How it works:
 
 ## Solution 5.3
 
-**The dispatcher** · [`dispatch`](../../crates/fastua/src/services.rs#L276)
+**The dispatcher** · [`dispatch`](../../crates/fastua/src/services.rs#L277)
 
 **Approach, step by step:**
 
@@ -140,7 +140,7 @@ How it works:
 
 ## Solution 5.4
 
-**The session of a request** · [`session_ref`](../../crates/fastua/src/services.rs#L364), [`check_count`](../../crates/fastua/src/services.rs#L390)
+**The session of a request** · [`session_ref`](../../crates/fastua/src/services.rs#L365), [`check_count`](../../crates/fastua/src/services.rs#L391)
 
 **Approach, step by step:**
 
@@ -274,7 +274,7 @@ How it works:
 
 ## Solution 5.7
 
-**Discovery: GetEndpoints and FindServers** · [`get_endpoints`](../../crates/fastua/src/services.rs#L402), [`find_servers`](../../crates/fastua/src/services.rs#L419)
+**Discovery: GetEndpoints and FindServers** · [`get_endpoints`](../../crates/fastua/src/services.rs#L403), [`find_servers`](../../crates/fastua/src/services.rs#L420)
 
 **Approach, step by step:**
 

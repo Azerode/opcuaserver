@@ -708,7 +708,7 @@ fn parse_event_details(body: &[u8]) -> Result<EventQuery, u32> {
     // §6.5.2, Part 6 §5.2.6), not in an ExtensionObject.
     let (filter, result) = crate::events::parse_filter(r.rest()).map_err(bad)?;
     if !result.is_good() || filter.select_len() == 0 {
-        return Err(crate::events::codes::BAD_EVENT_FILTER_INVALID);
+        return Err(status::BAD_EVENT_FILTER_INVALID);
     }
     Ok(EventQuery { max, start, end, filter })
 }

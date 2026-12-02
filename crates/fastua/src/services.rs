@@ -9,6 +9,7 @@ use crate::server::{
     random_bytes, ContinuationPoint, Server, Session, CERTIFICATE_POLICY_ID, TRANSPORT_PROFILE_BINARY,
     USERNAME_POLICY_ID,
 };
+use crate::types::status::{BAD_APPLICATION_SIGNATURE_INVALID, BAD_NONCE_INVALID, BAD_USER_SIGNATURE_INVALID};
 use crate::types::*;
 use crate::value::ValueCell;
 use std::sync::atomic::Ordering;
@@ -444,10 +445,6 @@ fn read_application_uri(r: &mut Reader) -> DResult<Option<String>> {
     Ok(uri)
 }
 
-const BAD_NONCE_INVALID: u32 = 0x8024_0000;
-const BAD_USER_SIGNATURE_INVALID: u32 = 0x8057_0000;
-const BAD_APPLICATION_SIGNATURE_INVALID: u32 = 0x8058_0000;
-
 fn create_session(ctx: &mut Ctx, h: &RequestHeader, r: &mut Reader, w: &mut Writer) -> SResult {
     #[allow(clippy::type_complexity)]
     let mut parse =
@@ -483,7 +480,7 @@ fn create_session(ctx: &mut Ctx, h: &RequestHeader, r: &mut Reader, w: &mut Writ
                 return Err(status::BAD_SECURITY_CHECKS_FAILED);
             }
             if app_uri.is_none() || tls_cert.application_uri != app_uri {
-                return Err(crate::pki::codes::BAD_CERTIFICATE_URI_INVALID);
+                return Err(status::BAD_CERTIFICATE_URI_INVALID);
             }
         }
         None
@@ -497,7 +494,7 @@ fn create_session(ctx: &mut Ctx, h: &RequestHeader, r: &mut Reader, w: &mut Writ
             }
         }
         if app_uri.is_none() || channel_cert.application_uri != app_uri {
-            return Err(crate::pki::codes::BAD_CERTIFICATE_URI_INVALID);
+            return Err(status::BAD_CERTIFICATE_URI_INVALID);
         }
         if client_nonce.len() < crypto::NONCE_LEN {
             return Err(BAD_NONCE_INVALID);

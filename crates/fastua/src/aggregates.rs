@@ -10,45 +10,86 @@ use crate::history::{CALCULATED, INTERPOLATED, MULTI_VALUE, PARTIAL};
 use crate::types::*;
 use crate::value::{self, Sample};
 
-/// AggregateFunction node ids (namespace 0) with their browse names.
+/// AggregateFunction node ids (namespace 0).
+pub mod id {
+    pub const INTERPOLATIVE: u32 = 2341;
+    pub const AVERAGE: u32 = 2342;
+    pub const TIME_AVERAGE: u32 = 2343;
+    pub const TIME_AVERAGE2: u32 = 11285;
+    pub const TOTAL: u32 = 2344;
+    pub const TOTAL2: u32 = 11304;
+    pub const MINIMUM: u32 = 2346;
+    pub const MAXIMUM: u32 = 2347;
+    pub const MINIMUM_ACTUAL_TIME: u32 = 2348;
+    pub const MAXIMUM_ACTUAL_TIME: u32 = 2349;
+    pub const RANGE: u32 = 2350;
+    pub const MINIMUM2: u32 = 11286;
+    pub const MAXIMUM2: u32 = 11287;
+    pub const MINIMUM_ACTUAL_TIME2: u32 = 11305;
+    pub const MAXIMUM_ACTUAL_TIME2: u32 = 11306;
+    pub const RANGE2: u32 = 11288;
+    pub const ANNOTATION_COUNT: u32 = 2351;
+    pub const COUNT: u32 = 2352;
+    pub const DURATION_IN_STATE_ZERO: u32 = 11307;
+    pub const DURATION_IN_STATE_NON_ZERO: u32 = 11308;
+    pub const NUMBER_OF_TRANSITIONS: u32 = 2355;
+    pub const START: u32 = 2357;
+    pub const END: u32 = 2358;
+    pub const DELTA: u32 = 2359;
+    pub const START_BOUND: u32 = 11505;
+    pub const END_BOUND: u32 = 11506;
+    pub const DELTA_BOUNDS: u32 = 11507;
+    pub const DURATION_GOOD: u32 = 2360;
+    pub const DURATION_BAD: u32 = 2361;
+    pub const PERCENT_GOOD: u32 = 2362;
+    pub const PERCENT_BAD: u32 = 2363;
+    pub const WORST_QUALITY: u32 = 2364;
+    pub const WORST_QUALITY2: u32 = 11292;
+    pub const STANDARD_DEVIATION_SAMPLE: u32 = 11426;
+    pub const STANDARD_DEVIATION_POPULATION: u32 = 11427;
+    pub const VARIANCE_SAMPLE: u32 = 11428;
+    pub const VARIANCE_POPULATION: u32 = 11429;
+}
+
+/// The aggregates the server computes, with their browse names.
 pub const FUNCTIONS: &[(u32, &str)] = &[
-    (2341, "Interpolative"),
-    (2342, "Average"),
-    (2343, "TimeAverage"),
-    (11285, "TimeAverage2"),
-    (2344, "Total"),
-    (11304, "Total2"),
-    (2346, "Minimum"),
-    (2347, "Maximum"),
-    (2348, "MinimumActualTime"),
-    (2349, "MaximumActualTime"),
-    (2350, "Range"),
-    (11286, "Minimum2"),
-    (11287, "Maximum2"),
-    (11305, "MinimumActualTime2"),
-    (11306, "MaximumActualTime2"),
-    (11288, "Range2"),
-    (2351, "AnnotationCount"),
-    (2352, "Count"),
-    (11307, "DurationInStateZero"),
-    (11308, "DurationInStateNonZero"),
-    (2355, "NumberOfTransitions"),
-    (2357, "Start"),
-    (2358, "End"),
-    (2359, "Delta"),
-    (11505, "StartBound"),
-    (11506, "EndBound"),
-    (11507, "DeltaBounds"),
-    (2360, "DurationGood"),
-    (2361, "DurationBad"),
-    (2362, "PercentGood"),
-    (2363, "PercentBad"),
-    (2364, "WorstQuality"),
-    (11292, "WorstQuality2"),
-    (11426, "StandardDeviationSample"),
-    (11427, "StandardDeviationPopulation"),
-    (11428, "VarianceSample"),
-    (11429, "VariancePopulation"),
+    (id::INTERPOLATIVE, "Interpolative"),
+    (id::AVERAGE, "Average"),
+    (id::TIME_AVERAGE, "TimeAverage"),
+    (id::TIME_AVERAGE2, "TimeAverage2"),
+    (id::TOTAL, "Total"),
+    (id::TOTAL2, "Total2"),
+    (id::MINIMUM, "Minimum"),
+    (id::MAXIMUM, "Maximum"),
+    (id::MINIMUM_ACTUAL_TIME, "MinimumActualTime"),
+    (id::MAXIMUM_ACTUAL_TIME, "MaximumActualTime"),
+    (id::RANGE, "Range"),
+    (id::MINIMUM2, "Minimum2"),
+    (id::MAXIMUM2, "Maximum2"),
+    (id::MINIMUM_ACTUAL_TIME2, "MinimumActualTime2"),
+    (id::MAXIMUM_ACTUAL_TIME2, "MaximumActualTime2"),
+    (id::RANGE2, "Range2"),
+    (id::ANNOTATION_COUNT, "AnnotationCount"),
+    (id::COUNT, "Count"),
+    (id::DURATION_IN_STATE_ZERO, "DurationInStateZero"),
+    (id::DURATION_IN_STATE_NON_ZERO, "DurationInStateNonZero"),
+    (id::NUMBER_OF_TRANSITIONS, "NumberOfTransitions"),
+    (id::START, "Start"),
+    (id::END, "End"),
+    (id::DELTA, "Delta"),
+    (id::START_BOUND, "StartBound"),
+    (id::END_BOUND, "EndBound"),
+    (id::DELTA_BOUNDS, "DeltaBounds"),
+    (id::DURATION_GOOD, "DurationGood"),
+    (id::DURATION_BAD, "DurationBad"),
+    (id::PERCENT_GOOD, "PercentGood"),
+    (id::PERCENT_BAD, "PercentBad"),
+    (id::WORST_QUALITY, "WorstQuality"),
+    (id::WORST_QUALITY2, "WorstQuality2"),
+    (id::STANDARD_DEVIATION_SAMPLE, "StandardDeviationSample"),
+    (id::STANDARD_DEVIATION_POPULATION, "StandardDeviationPopulation"),
+    (id::VARIANCE_SAMPLE, "VarianceSample"),
+    (id::VARIANCE_POPULATION, "VariancePopulation"),
 ];
 
 pub const AGGREGATE_FUNCTION_TYPE: u32 = 2340;
@@ -61,13 +102,29 @@ pub fn supported(id: &NodeId) -> Option<u32> {
 
 /// Aggregates that need numeric values.
 fn numeric_only(agg: u32) -> bool {
-    !matches!(agg, 2341 | 2351 | 2352 | 2355 | 2357 | 2358 | 11505 | 11506 | 2360 | 2361 | 2362 | 2363 | 2364 | 11292)
+    !matches!(
+        agg,
+        id::INTERPOLATIVE
+            | id::ANNOTATION_COUNT
+            | id::COUNT
+            | id::NUMBER_OF_TRANSITIONS
+            | id::START
+            | id::END
+            | id::START_BOUND
+            | id::END_BOUND
+            | id::DURATION_GOOD
+            | id::DURATION_BAD
+            | id::PERCENT_GOOD
+            | id::PERCENT_BAD
+            | id::WORST_QUALITY
+            | id::WORST_QUALITY2
+    )
 }
 
 /// Whether `agg` accepts values of `kind`.
 pub fn accepts(agg: u32, kind: u8) -> bool {
     let numeric = value::bits_as_f64(kind, 0).is_some() || kind == builtin::BOOLEAN;
-    numeric || !numeric_only(agg) && !matches!(agg, 11307 | 11308)
+    numeric || !numeric_only(agg) && !matches!(agg, id::DURATION_IN_STATE_ZERO | id::DURATION_IN_STATE_NON_ZERO)
 }
 
 /// AggregateConfiguration (Part 13 §4.2.1.2).
@@ -193,29 +250,45 @@ pub fn compute(
     let same_type = |f: f64| value::variant_from_f64(kind, f).unwrap_or(Variant::Double(f));
     match agg {
         // Interpolative: the value at the start of the interval.
-        2341 => match c.at(start) {
+        id::INTERPOLATIVE => match c.at(start) {
             Some((v, st, exact)) => out(v, if exact { st } else { st | INTERPOLATED }),
             None => no_data(),
         },
-        2342 => {
+        id::AVERAGE => {
             let (sum, n) = c.good_values().fold((0.0, 0usize), |(s, n), v| (s + v.1, n + 1));
             if n == 0 {
                 return no_data();
             }
             out(dbl(sum / n as f64), c.count_status() | CALCULATED)
         }
-        2343 | 2344 | 11285 | 11304 => {
-            let v2 = matches!(agg, 11285 | 11304);
+        id::TIME_AVERAGE | id::TOTAL | id::TIME_AVERAGE2 | id::TOTAL2 => {
+            let v2 = matches!(agg, id::TIME_AVERAGE2 | id::TOTAL2);
             let Some((area, duration, st)) = c.area(v2) else { return no_data() };
             if duration <= 0.0 {
                 return no_data();
             }
             let avg = area / duration;
-            let v = if matches!(agg, 2343 | 11285) { avg } else { avg * (if v2 { duration } else { c.span_s() }) };
+            let v = if matches!(agg, id::TIME_AVERAGE | id::TIME_AVERAGE2) {
+                avg
+            } else {
+                avg * (if v2 { duration } else { c.span_s() })
+            };
             out(dbl(v), st | CALCULATED)
         }
-        2346 | 2347 | 2348 | 2349 | 2350 | 11286 | 11287 | 11305 | 11306 | 11288 => {
-            let with_bounds = matches!(agg, 11286 | 11287 | 11305 | 11306 | 11288);
+        id::MINIMUM
+        | id::MAXIMUM
+        | id::MINIMUM_ACTUAL_TIME
+        | id::MAXIMUM_ACTUAL_TIME
+        | id::RANGE
+        | id::MINIMUM2
+        | id::MAXIMUM2
+        | id::MINIMUM_ACTUAL_TIME2
+        | id::MAXIMUM_ACTUAL_TIME2
+        | id::RANGE2 => {
+            let with_bounds = matches!(
+                agg,
+                id::MINIMUM2 | id::MAXIMUM2 | id::MINIMUM_ACTUAL_TIME2 | id::MAXIMUM_ACTUAL_TIME2 | id::RANGE2
+            );
             let st = c.count_status();
             if !with_bounds {
                 // One pass, no allocation: extremes, first time and count of each.
@@ -234,13 +307,17 @@ pub fn compute(
                         nmax += 1;
                     }
                 }
-                if agg == 2350 {
+                if agg == id::RANGE {
                     return out(same_type(max - min), st | CALCULATED);
                 }
-                let (want, at, hits) = if matches!(agg, 2346 | 2348) { (min, tmin, nmin) } else { (max, tmax, nmax) };
+                let (want, at, hits) = if matches!(agg, id::MINIMUM | id::MINIMUM_ACTUAL_TIME) {
+                    (min, tmin, nmin)
+                } else {
+                    (max, tmax, nmax)
+                };
                 let multi = if hits > 1 { MULTI_VALUE } else { 0 };
                 let mut s = out(same_type(want), st | CALCULATED | multi);
-                if matches!(agg, 2348 | 2349) {
+                if matches!(agg, id::MINIMUM_ACTUAL_TIME | id::MAXIMUM_ACTUAL_TIME) {
                     s.source_ts = at;
                     s.server_ts = at;
                 }
@@ -265,12 +342,25 @@ pub fn compute(
             let min = pts.iter().map(|p| p.1).fold(f64::INFINITY, f64::min);
             let max = pts.iter().map(|p| p.1).fold(f64::NEG_INFINITY, f64::max);
             match agg {
-                2350 | 11288 => out(same_type(max - min), st | CALCULATED),
+                id::RANGE | id::RANGE2 => out(same_type(max - min), st | CALCULATED),
                 _ => {
-                    let want = if matches!(agg, 2346 | 2348 | 11286 | 11305) { min } else { max };
+                    let want = if matches!(
+                        agg,
+                        id::MINIMUM | id::MINIMUM_ACTUAL_TIME | id::MINIMUM2 | id::MINIMUM_ACTUAL_TIME2
+                    ) {
+                        min
+                    } else {
+                        max
+                    };
                     let hits: Vec<i64> = pts.iter().filter(|p| p.1 == want).map(|p| p.0).collect();
                     let multi = if hits.len() > 1 { MULTI_VALUE } else { 0 };
-                    let actual = matches!(agg, 2348 | 2349 | 11305 | 11306);
+                    let actual = matches!(
+                        agg,
+                        id::MINIMUM_ACTUAL_TIME
+                            | id::MAXIMUM_ACTUAL_TIME
+                            | id::MINIMUM_ACTUAL_TIME2
+                            | id::MAXIMUM_ACTUAL_TIME2
+                    );
                     let mut s = out(same_type(want), st | CALCULATED | multi);
                     if actual {
                         s.source_ts = hits[0];
@@ -280,19 +370,19 @@ pub fn compute(
                 }
             }
         }
-        2351 => out(Variant::Int32(0), status::GOOD | CALCULATED),
+        id::ANNOTATION_COUNT => out(Variant::Int32(0), status::GOOD | CALCULATED),
         // Count and NumberOfTransitions accept every type (`accepts`): they
         // look at the raw values, not at their numeric form.
-        2352 => {
+        id::COUNT => {
             let n = c.w.values.iter().filter(|s| c.counts_as_good(s.status)).count();
             out(Variant::Int32(n as i32), c.count_status_or_good() | CALCULATED)
         }
-        11307 | 11308 => {
-            let zero = agg == 11307;
+        id::DURATION_IN_STATE_ZERO | id::DURATION_IN_STATE_NON_ZERO => {
+            let zero = agg == id::DURATION_IN_STATE_ZERO;
             let d = c.state_duration(|f| (f == 0.0) == zero);
             out(dbl(d), c.duration_status() | CALCULATED)
         }
-        2355 => {
+        id::NUMBER_OF_TRANSITIONS => {
             let mut last = c.w.before.filter(|s| c.counts_as_good(s.status)).map(|s| &s.value);
             let mut n = 0;
             for s in c.w.values.iter().filter(|s| c.counts_as_good(s.status)) {
@@ -303,9 +393,9 @@ pub fn compute(
             }
             out(Variant::Int32(n), c.count_status_or_good() | CALCULATED)
         }
-        2357 | 2358 => {
+        id::START | id::END => {
             let mut good = c.w.values.iter().filter(|s| c.counts_as_good(s.status));
-            let s = if agg == 2357 { good.next() } else { good.next_back() };
+            let s = if agg == id::START { good.next() } else { good.next_back() };
             match s {
                 Some(s) => Sample {
                     value: s.value.clone(),
@@ -316,7 +406,7 @@ pub fn compute(
                 None => no_data(),
             }
         }
-        2359 => {
+        id::DELTA => {
             let mut good = c.good_values();
             let first = good.next();
             let last = good.last().or(first);
@@ -325,10 +415,10 @@ pub fn compute(
                 _ => no_data(),
             }
         }
-        11505..=11507 => {
+        id::START_BOUND..=id::DELTA_BOUNDS => {
             let bound = |t: i64| c.at(t);
             match agg {
-                11505 | 11506 => match bound(if agg == 11505 { start } else { end }) {
+                id::START_BOUND | id::END_BOUND => match bound(if agg == id::START_BOUND { start } else { end }) {
                     Some((v, st, exact)) => out(v, if exact { st } else { st | INTERPOLATED }),
                     None => no_data(),
                 },
@@ -346,21 +436,21 @@ pub fn compute(
                 },
             }
         }
-        2360..=2363 => {
+        id::DURATION_GOOD..=id::PERCENT_BAD => {
             let (good, bad) = c.quality_durations();
             let total = c.span_ms();
             let v = match agg {
-                2360 => good,
-                2361 => bad,
-                2362 => 100.0 * good / total,
+                id::DURATION_GOOD => good,
+                id::DURATION_BAD => bad,
+                id::PERCENT_GOOD => 100.0 * good / total,
                 _ => 100.0 * bad / total,
             };
             out(dbl(v), status::GOOD | CALCULATED)
         }
-        2364 | 11292 => {
+        id::WORST_QUALITY | id::WORST_QUALITY2 => {
             let mut worst = status::GOOD;
             let mut seen = 0;
-            let bounds = if agg == 11292 { c.w.before } else { None };
+            let bounds = if agg == id::WORST_QUALITY2 { c.w.before } else { None };
             for s in bounds.into_iter().chain(c.w.values.iter()) {
                 worst = worse(worst, s.status);
                 seen += 1;
@@ -370,9 +460,9 @@ pub fn compute(
             }
             out(Variant::StatusCode(worst & 0xFFFF_0000), status::GOOD | CALCULATED)
         }
-        11426..=11429 => {
+        id::STANDARD_DEVIATION_SAMPLE..=id::VARIANCE_POPULATION => {
             let good = c.good_values();
-            let sample = matches!(agg, 11426 | 11428);
+            let sample = matches!(agg, id::STANDARD_DEVIATION_SAMPLE | id::VARIANCE_SAMPLE);
             let (sum, n) = good.clone().fold((0.0, 0usize), |(s, n), v| (s + v.1, n + 1));
             if n == 0 || (sample && n < 2) {
                 return no_data();
@@ -380,7 +470,11 @@ pub fn compute(
             let mean = sum / n as f64;
             let ss: f64 = good.map(|s| (s.1 - mean).powi(2)).sum();
             let var = ss / if sample { (n - 1) as f64 } else { n as f64 };
-            let v = if matches!(agg, 11426 | 11427) { var.sqrt() } else { var };
+            let v = if matches!(agg, id::STANDARD_DEVIATION_SAMPLE | id::STANDARD_DEVIATION_POPULATION) {
+                var.sqrt()
+            } else {
+                var
+            };
             out(dbl(v), c.count_status() | CALCULATED)
         }
         _ => {
@@ -673,49 +767,49 @@ mod tests {
     fn basic_aggregates() {
         let g = status::GOOD;
         let d = [s(0, 0.0, g), s(2, 10.0, g), s(4, 20.0, g), s(6, 20.0, g), s(10, 40.0, g)];
-        assert_eq!(val(&run(2342, &d, 0, 10)), 12.5); // Average of 0, 10, 20, 20
-        assert_eq!(val(&run(2346, &d, 0, 10)), 0.0);
-        let max = run(2347, &d, 0, 10);
+        assert_eq!(val(&run(id::AVERAGE, &d, 0, 10)), 12.5); // Average of 0, 10, 20, 20
+        assert_eq!(val(&run(id::MINIMUM, &d, 0, 10)), 0.0);
+        let max = run(id::MAXIMUM, &d, 0, 10);
         assert_eq!(val(&max), 20.0);
         assert_eq!(max.status & MULTI_VALUE, MULTI_VALUE);
-        let at = run(2349, &d, 0, 10);
+        let at = run(id::MAXIMUM_ACTUAL_TIME, &d, 0, 10);
         assert_eq!(at.source_ts, 4 * S);
-        assert_eq!(val(&run(2350, &d, 0, 10)), 20.0);
-        assert_eq!(run(2352, &d, 0, 10).value, Variant::Int32(4));
-        assert_eq!(val(&run(2357, &d, 1, 10)), 10.0);
-        assert_eq!(val(&run(2358, &d, 0, 10)), 20.0);
-        assert_eq!(val(&run(2359, &d, 0, 10)), 20.0);
-        assert_eq!(run(2355, &d, 0, 10).value, Variant::Int32(2));
+        assert_eq!(val(&run(id::RANGE, &d, 0, 10)), 20.0);
+        assert_eq!(run(id::COUNT, &d, 0, 10).value, Variant::Int32(4));
+        assert_eq!(val(&run(id::START, &d, 1, 10)), 10.0);
+        assert_eq!(val(&run(id::END, &d, 0, 10)), 20.0);
+        assert_eq!(val(&run(id::DELTA, &d, 0, 10)), 20.0);
+        assert_eq!(run(id::NUMBER_OF_TRANSITIONS, &d, 0, 10).value, Variant::Int32(2));
         // Interpolative at t = 1: between 0 and 10.
-        let i = run(2341, &d, 1, 10);
+        let i = run(id::INTERPOLATIVE, &d, 1, 10);
         assert_eq!((val(&i), i.status), (5.0, INTERPOLATED));
         // TimeAverage over [0, 10): trapezoids 10 + 30 + 40 + 120 = 200 → 20.
-        assert_eq!(val(&run(2343, &d, 0, 10)), 20.0);
-        assert_eq!(val(&run(2344, &d, 0, 10)), 200.0);
-        assert_eq!(val(&run(11285, &d, 0, 10)), 20.0);
+        assert_eq!(val(&run(id::TIME_AVERAGE, &d, 0, 10)), 20.0);
+        assert_eq!(val(&run(id::TOTAL, &d, 0, 10)), 200.0);
+        assert_eq!(val(&run(id::TIME_AVERAGE2, &d, 0, 10)), 20.0);
         // Bounds.
-        assert_eq!(val(&run(11505, &d, 1, 5)), 5.0);
-        assert_eq!(val(&run(11506, &d, 1, 5)), 20.0);
-        assert_eq!(val(&run(11507, &d, 1, 5)), 15.0);
-        assert_eq!(val(&run(11286, &d, 1, 5)), 5.0);
+        assert_eq!(val(&run(id::START_BOUND, &d, 1, 5)), 5.0);
+        assert_eq!(val(&run(id::END_BOUND, &d, 1, 5)), 20.0);
+        assert_eq!(val(&run(id::DELTA_BOUNDS, &d, 1, 5)), 15.0);
+        assert_eq!(val(&run(id::MINIMUM2, &d, 1, 5)), 5.0);
         // Statistics: population variance of 0, 10, 20, 20 = 68.75.
-        assert_eq!(val(&run(11429, &d, 0, 10)), 68.75);
-        assert_eq!(run(2342, &d, 20, 30).status, status::BAD_NO_DATA);
+        assert_eq!(val(&run(id::VARIANCE_POPULATION, &d, 0, 10)), 68.75);
+        assert_eq!(run(id::AVERAGE, &d, 20, 30).status, status::BAD_NO_DATA);
     }
 
     #[test]
     fn quality_aggregates() {
         let (g, b) = (status::GOOD, 0x8000_0000);
         let d = [s(0, 1.0, g), s(4, 2.0, b), s(6, 3.0, g)];
-        assert_eq!(val(&run(2360, &d, 0, 10)), 8000.0);
-        assert_eq!(val(&run(2361, &d, 0, 10)), 2000.0);
-        assert_eq!(val(&run(2362, &d, 0, 10)), 80.0);
-        assert_eq!(run(2364, &d, 0, 10).value, Variant::StatusCode(b));
+        assert_eq!(val(&run(id::DURATION_GOOD, &d, 0, 10)), 8000.0);
+        assert_eq!(val(&run(id::DURATION_BAD, &d, 0, 10)), 2000.0);
+        assert_eq!(val(&run(id::PERCENT_GOOD, &d, 0, 10)), 80.0);
+        assert_eq!(run(id::WORST_QUALITY, &d, 0, 10).value, Variant::StatusCode(b));
         // One bad value of three: Uncertain with the default 100 / 100.
-        assert_eq!(run(2342, &d, 0, 10).status & 0xFFFF_0000, status::UNCERTAIN_DATA_SUB_NORMAL);
+        assert_eq!(run(id::AVERAGE, &d, 0, 10).status & 0xFFFF_0000, status::UNCERTAIN_DATA_SUB_NORMAL);
         let zero = [s(0, 0.0, g), s(3, 1.0, g), s(5, 0.0, g)];
-        assert_eq!(val(&run(11307, &zero, 0, 10)), 8000.0);
-        assert_eq!(val(&run(11308, &zero, 0, 10)), 2000.0);
+        assert_eq!(val(&run(id::DURATION_IN_STATE_ZERO, &zero, 0, 10)), 8000.0);
+        assert_eq!(val(&run(id::DURATION_IN_STATE_NON_ZERO, &zero, 0, 10)), 2000.0);
     }
 
     /// Count and NumberOfTransitions accept strings (`accepts`).
@@ -731,9 +825,9 @@ mod tests {
         let before = st(0, "off");
         let w = Window { before: Some(&before), values: &values, after: None };
         let run = |agg| compute(agg, builtin::STRING, true, &Config::default(), 0, 10 * S, false, 0, &w);
-        assert_eq!(run(2352).value, Variant::Int32(4));
+        assert_eq!(run(id::COUNT).value, Variant::Int32(4));
         // off -> on, on -> off, off -> on.
-        assert_eq!(run(2355).value, Variant::Int32(3));
+        assert_eq!(run(id::NUMBER_OF_TRANSITIONS).value, Variant::Int32(3));
     }
 
     #[test]
@@ -743,8 +837,8 @@ mod tests {
             .is_err());
         let c = Config { use_server_defaults: false, percent_bad: 50, percent_good: 60, ..Config::default() };
         assert_eq!(c.revise(), Ok(c));
-        assert!(accepts(2342, builtin::DOUBLE));
-        assert!(!accepts(2342, builtin::STRING));
-        assert!(accepts(2352, builtin::STRING));
+        assert!(accepts(id::AVERAGE, builtin::DOUBLE));
+        assert!(!accepts(id::AVERAGE, builtin::STRING));
+        assert!(accepts(id::COUNT, builtin::STRING));
     }
 }

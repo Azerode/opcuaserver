@@ -10,6 +10,7 @@
 //! 4. Subscriptions: engine cost per item, write -> notification latency.
 
 use fastua::address_space::ServerInfo;
+use fastua::aggregates::id;
 use fastua::channel::Security;
 use fastua::client::Client;
 use fastua::codec::{Reader, Writer};
@@ -429,7 +430,12 @@ fn aggregates_engine(h: &fastua::history::History, last: i64) {
         best = best.min(t.elapsed().as_nanos() as f64);
     }
     println!("aggregates     window       10000 values                  {:>6.1} ns/value", best / n as f64);
-    for (name, agg) in [("Average", 2342u32), ("TimeAverage", 2343), ("Minimum", 2346), ("StdDev", 11426)] {
+    for (name, agg) in [
+        ("Average", id::AVERAGE),
+        ("TimeAverage", id::TIME_AVERAGE),
+        ("Minimum", id::MINIMUM),
+        ("StdDev", id::STANDARD_DEVIATION_SAMPLE),
+    ] {
         let mut best = f64::MAX;
         for _ in 0..7 {
             let t = Instant::now();

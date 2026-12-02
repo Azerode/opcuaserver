@@ -332,7 +332,7 @@ How it works:
 
 ## Solution 7.7
 
-**Splitting a certificate chain** · [`split_chain`](../../crates/fastua/src/pki.rs#L43), [`der_len`](../../crates/fastua/src/pki.rs#L63)
+**Splitting a certificate chain** · [`split_chain`](../../crates/fastua/src/pki.rs#L33), [`der_len`](../../crates/fastua/src/pki.rs#L53)
 
 **Approach, step by step:**
 
@@ -393,7 +393,7 @@ How it works:
 
 ## Solution 7.8
 
-**Validating a chain** · [`TrustStore::validate`](../../crates/fastua/src/pki.rs#L246)
+**Validating a chain** · [`TrustStore::validate`](../../crates/fastua/src/pki.rs#L236)
 
 The chain building and trust steps:
 

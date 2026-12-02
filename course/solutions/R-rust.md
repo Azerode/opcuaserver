@@ -139,7 +139,7 @@ How it works:
 
 ## Solution R.4
 
-**Result and the ? operator** · [`Config::decode`](../../crates/fastua/src/aggregates.rs#L110), [`Config::encode`](../../crates/fastua/src/aggregates.rs#L120)
+**Result and the ? operator** · [`Config::decode`](../../crates/fastua/src/aggregates.rs#L167), [`Config::encode`](../../crates/fastua/src/aggregates.rs#L177)
 
 **Approach, step by step:**
 
@@ -312,7 +312,7 @@ How it works:
 
 ## Solution R.9
 
-**Collections and Arc: the table of conditions** · [`Alarms::upsert`](../../crates/fastua/src/alarms.rs#L903), [`Alarms::retain`](../../crates/fastua/src/alarms.rs#L924), [`Alarms::get`](../../crates/fastua/src/alarms.rs#L929)
+**Collections and Arc: the table of conditions** · [`Alarms::upsert`](../../crates/fastua/src/alarms.rs#L890), [`Alarms::retain`](../../crates/fastua/src/alarms.rs#L911), [`Alarms::get`](../../crates/fastua/src/alarms.rs#L916)
 
 **Approach, step by step:**
 
@@ -364,7 +364,7 @@ How it works:
 
 ## Solution R.10
 
-**Atomics: ids and counters without a lock** · [`Server::next_channel_id`](../../crates/fastua/src/server.rs#L551), [`Server::next_subscription_id`](../../crates/fastua/src/server.rs#L690), [`count_request`](../../crates/fastua/src/services.rs#L333)
+**Atomics: ids and counters without a lock** · [`Server::next_channel_id`](../../crates/fastua/src/server.rs#L551), [`Server::next_subscription_id`](../../crates/fastua/src/server.rs#L690), [`count_request`](../../crates/fastua/src/services.rs#L334)
 
 **Approach, step by step:**
 
@@ -431,7 +431,7 @@ How it works:
 
 ## Solution R.11
 
-**Writing a test** · [`tests::count_and_transitions_on_strings`](../../crates/fastua/src/aggregates.rs#L723)
+**Writing a test** · [`tests::count_and_transitions_on_strings`](../../crates/fastua/src/aggregates.rs#L817)
 
 **Approach, step by step:**
 
