@@ -61,11 +61,11 @@ fastua issues authentication tokens as Guid NodeIds (16 random bytes): decoding 
 - the connection keeps the last session it used (`ctx.session`); if its token matches, no lookup at all. Otherwise one lookup in the server's table (a mutex-protected `FxHashMap<NodeId, Arc<Session>>`), and the result is cached;
 - a session marked `closed` (closed or expired by another thread) is refused and dropped from the cache;
 - for services that need an active session, `activated` must be set and the session must be bound to this channel;
-- finally, `touched` is set: a plain store of `true`. There is **no clock read** on the request path. The `fastua-sessions` thread wakes every second, turns `touched` into a `last_seen` timestamp and expires sessions idle for longer than their timeout ([`Server::expire_sessions`](../../crates/fastua/src/server.rs#L620)). A session therefore expires up to one second late, which the specification allows.
+- finally, `touched` is set: a plain store of `true`. There is **no clock read** on the request path. The `fastua-sessions` thread wakes every second, turns `touched` into a `last_seen` timestamp and expires sessions idle for longer than their timeout ([`Server::expire_sessions`](../../crates/fastua/src/server.rs#L642)). A session therefore expires up to one second late, which the specification allows.
 
 ### 2.4 Creating and activating
 
-`create_session` decodes the request, checks what the channel imposes (on a secure channel: the session certificate must be the channel's, its ApplicationUri must match the certificate, the client nonce must be at least 32 bytes), clamps the timeout to `[min_session_timeout_ms, max_session_timeout_ms]`, signs the client certificate and nonce with the server key, and registers the session ([`Server::create_session`](../../crates/fastua/src/server.rs#L561)). The endpoints are not re-encoded: they were encoded once at startup (`endpoints_encoded`) and are copied.
+`create_session` decodes the request, checks what the channel imposes (on a secure channel: the session certificate must be the channel's, its ApplicationUri must match the certificate, the client nonce must be at least 32 bytes), clamps the timeout to `[min_session_timeout_ms, max_session_timeout_ms]`, signs the client certificate and nonce with the server key, and registers the session ([`Server::create_session`](../../crates/fastua/src/server.rs#L591)). The endpoints are not re-encoded: they were encoded once at startup (`endpoints_encoded`) and are copied.
 
 `activate_session_inner` checks that the calling channel has the same policy, mode and certificate as the session's, verifies the client signature, then the user token:
 
@@ -198,7 +198,7 @@ Validate: `cargo test -p fastua --test end_to_end requests_without_session_are_r
 
 Write `Server::create_session`, `Server::find_session`, `Server::remove_session` and `Server::expire_sessions`.
 
-- `create_session` refuses beyond `max_sessions` (`BadTooManySessions`), draws a 16-byte random token (`random_bytes`) used as a Guid NodeId in namespace 1, gives the session the next numeric id in namespace 1, inserts it, then, **after releasing the table's lock**, registers it with the diagnostics and increments `current_sessions` and `cumulated_sessions`.
+- `create_session` takes a `NewSession` (name, channel, revised timeout, security, nonces, diagnostics). It refuses beyond `max_sessions` (`BadTooManySessions`), draws a 16-byte random token (`random_bytes`) used as a Guid NodeId in namespace 1, gives the session the next numeric id in namespace 1, inserts it, then, **after releasing the table's lock**, registers it with the diagnostics and increments `current_sessions` and `cumulated_sessions`.
 - `remove_session` removes it, marks it `closed` and decrements `current_sessions`.
 - `expire_sessions` (called every second): for each session, if `touched` was set (swap it to false), record `last_seen` (ms since start) and `diag.last_contact` (now); remove the sessions idle for longer than their timeout, marking them closed. After releasing the lock, update the diagnostics (`current_sessions`, `session_timeouts`) and raise an `AuditSessionEventType` "Session/Timeout" for each. Finally drop the orphaned subscriptions whose lifetime has ended.
 

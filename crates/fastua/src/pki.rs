@@ -241,29 +241,9 @@ impl TrustStore {
         pool.extend(lists.issuers.iter().map(Vec::as_slice));
         let parsed_pool: Vec<X509Certificate> =
             pool.iter().filter_map(|d| X509Certificate::from_der(d).ok().map(|(_, c)| c)).collect();
-
         let (_, leaf) = X509Certificate::from_der(leaf_der).map_err(|_| BAD_CERTIFICATE_INVALID)?;
 
-        // Build the chain up to a self-signed certificate.
-        let mut chain: Vec<&X509Certificate> = Vec::new();
-        let mut current = &leaf;
-        loop {
-            if current.issuer().as_raw() == current.subject().as_raw() {
-                if !signed_by(current, current) {
-                    return Err(BAD_CERTIFICATE_INVALID);
-                }
-                break;
-            }
-            let issuer = parsed_pool.iter().find(|c| signed_by(current, c));
-            match issuer {
-                Some(i) if chain.len() < 8 => {
-                    chain.push(i);
-                    current = i;
-                }
-                _ => return Err(BAD_CERTIFICATE_CHAIN_INCOMPLETE),
-            }
-        }
-
+        let chain = build_chain(&leaf, &parsed_pool)?;
         // Trust: the leaf itself, or any CA of its chain, is in the trusted list.
         let trusted = lists.trusted.iter().any(|t| t.as_slice() == leaf_der)
             || chain.iter().any(|c| lists.trusted.iter().any(|t| t.as_slice() == c.as_ref()));
@@ -271,7 +251,6 @@ impl TrustStore {
             self.reject(leaf_der);
             return Err(BAD_CERTIFICATE_UNTRUSTED);
         }
-
         // Validity periods.
         if !leaf.validity().is_valid() {
             return Err(BAD_CERTIFICATE_TIME_INVALID);
@@ -279,54 +258,88 @@ impl TrustStore {
         if chain.iter().any(|c| !c.validity().is_valid()) {
             return Err(BAD_CERTIFICATE_ISSUER_TIME_INVALID);
         }
-
-        // Usage.
-        if application {
-            let ku = leaf.key_usage().map_err(|_| BAD_CERTIFICATE_INVALID)?;
-            // ECC keys sign and agree on keys: they do not encipher.
-            let ecc = key_curve(&leaf).is_some();
-            if let Some(ku) = ku {
-                let k = ku.value;
-                if !k.digital_signature() || !ecc && !k.key_encipherment() && !k.data_encipherment() {
-                    return Err(BAD_CERTIFICATE_USE_NOT_ALLOWED);
-                }
-            }
-        }
-        for ca in &chain {
-            let is_ca = ca.basic_constraints().ok().flatten().is_some_and(|b| b.value.ca);
-            let can_sign = ca.key_usage().ok().flatten().is_none_or(|k| k.value.key_cert_sign());
-            if !is_ca || !can_sign {
-                return Err(BAD_CERTIFICATE_ISSUER_USE_NOT_ALLOWED);
-            }
-        }
-
-        // Revocation: every CA-issued certificate needs its issuer's CRL.
-        let mut subject: &X509Certificate = &leaf;
-        for (depth, issuer) in chain.iter().enumerate() {
-            let (unknown, revoked) = if depth == 0 {
-                (BAD_CERTIFICATE_REVOCATION_UNKNOWN, BAD_CERTIFICATE_REVOKED)
-            } else {
-                (BAD_CERTIFICATE_ISSUER_REVOCATION_UNKNOWN, BAD_CERTIFICATE_ISSUER_REVOKED)
-            };
-            let crl = lists.crls.iter().find_map(|d| {
-                let (_, crl) = CertificateRevocationList::from_der(d).ok()?;
-                let ok = crl.issuer().as_raw() == issuer.subject().as_raw()
-                    && verify_signed(
-                        issuer,
-                        crl.tbs_cert_list.as_ref(),
-                        &crl.signature_algorithm.algorithm.to_id_string(),
-                        &crl.signature_value.data,
-                    );
-                ok.then_some(crl)
-            });
-            let Some(crl) = crl else { return Err(unknown) };
-            if crl.iter_revoked_certificates().any(|r| r.raw_serial() == subject.raw_serial()) {
-                return Err(revoked);
-            }
-            subject = issuer;
-        }
-        Ok(())
+        check_usage(&leaf, &chain, application)?;
+        check_revocation(&leaf, &chain, &lists.crls)
     }
+}
+
+/// The issuers of `leaf` up to a self-signed certificate (at most 8),
+/// found in `pool`. The self-signed end is checked too.
+fn build_chain<'a>(
+    leaf: &'a X509Certificate<'a>,
+    pool: &'a [X509Certificate<'a>],
+) -> Result<Vec<&'a X509Certificate<'a>>, u32> {
+    let mut chain = Vec::new();
+    let mut current = leaf;
+    loop {
+        if current.issuer().as_raw() == current.subject().as_raw() {
+            if !signed_by(current, current) {
+                return Err(BAD_CERTIFICATE_INVALID);
+            }
+            return Ok(chain);
+        }
+        match pool.iter().find(|c| signed_by(current, c)) {
+            Some(i) if chain.len() < 8 => {
+                chain.push(i);
+                current = i;
+            }
+            _ => return Err(BAD_CERTIFICATE_CHAIN_INCOMPLETE),
+        }
+    }
+}
+
+/// Key usage: an application certificate signs (and RSA keys encipher);
+/// every issuer is a CA allowed to sign certificates.
+fn check_usage(leaf: &X509Certificate, chain: &[&X509Certificate], application: bool) -> Result<(), u32> {
+    if application {
+        let ku = leaf.key_usage().map_err(|_| BAD_CERTIFICATE_INVALID)?;
+        // ECC keys sign and agree on keys: they do not encipher.
+        let ecc = key_curve(leaf).is_some();
+        if let Some(ku) = ku {
+            let k = ku.value;
+            if !k.digital_signature() || !ecc && !k.key_encipherment() && !k.data_encipherment() {
+                return Err(BAD_CERTIFICATE_USE_NOT_ALLOWED);
+            }
+        }
+    }
+    for ca in chain {
+        let is_ca = ca.basic_constraints().ok().flatten().is_some_and(|b| b.value.ca);
+        let can_sign = ca.key_usage().ok().flatten().is_none_or(|k| k.value.key_cert_sign());
+        if !is_ca || !can_sign {
+            return Err(BAD_CERTIFICATE_ISSUER_USE_NOT_ALLOWED);
+        }
+    }
+    Ok(())
+}
+
+/// Revocation: every CA-issued certificate needs its issuer's CRL, signed
+/// by that issuer, and must not be listed in it.
+fn check_revocation(leaf: &X509Certificate, chain: &[&X509Certificate], crls: &[Vec<u8>]) -> Result<(), u32> {
+    let mut subject = leaf;
+    for (depth, issuer) in chain.iter().enumerate() {
+        let (unknown, revoked) = if depth == 0 {
+            (BAD_CERTIFICATE_REVOCATION_UNKNOWN, BAD_CERTIFICATE_REVOKED)
+        } else {
+            (BAD_CERTIFICATE_ISSUER_REVOCATION_UNKNOWN, BAD_CERTIFICATE_ISSUER_REVOKED)
+        };
+        let crl = crls.iter().find_map(|d| {
+            let (_, crl) = CertificateRevocationList::from_der(d).ok()?;
+            let ok = crl.issuer().as_raw() == issuer.subject().as_raw()
+                && verify_signed(
+                    issuer,
+                    crl.tbs_cert_list.as_ref(),
+                    &crl.signature_algorithm.algorithm.to_id_string(),
+                    &crl.signature_value.data,
+                );
+            ok.then_some(crl)
+        });
+        let Some(crl) = crl else { return Err(unknown) };
+        if crl.iter_revoked_certificates().any(|r| r.raw_serial() == subject.raw_serial()) {
+            return Err(revoked);
+        }
+        subject = issuer;
+    }
+    Ok(())
 }
 
 pub fn hex(b: &[u8]) -> String {

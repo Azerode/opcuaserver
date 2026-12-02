@@ -91,7 +91,7 @@ A password cannot be RSA-encrypted any more. The client asks for an ephemeral se
 
 ### 2.6 Checking the OpenSecureChannel
 
-[`Connection::unprotect_ecc`](../../crates/fastua/src/channel.rs#L579) mirrors `unprotect_asymmetric` (exercise 7.6): certificate present and valid, its key on the suite's curve, the thumbprint of the server's certificate **for that curve** (fastua has one ECC certificate per curve, [`Pki::ecc_own`](../../crates/fastua/src/pki.rs#L359)), the same certificate on renewal, then the signature over the message header and everything before the signature. It also returns the signature: for the first exchange of an AEAD policy, the server's response signature covers it, and becomes the ChannelThumbprint.
+[`Connection::unprotect_ecc`](../../crates/fastua/src/channel.rs#L579) mirrors `unprotect_asymmetric` (exercise 7.6): certificate present and valid, its key on the suite's curve, the thumbprint of the server's certificate **for that curve** (fastua has one ECC certificate per curve, [`Pki::ecc_own`](../../crates/fastua/src/pki.rs#L372)), the same certificate on renewal, then the signature over the message header and everything before the signature. It also returns the signature: for the first exchange of an AEAD policy, the server's response signature covers it, and becomes the ChannelThumbprint.
 
 ### 2.7 Session signatures and secrets
 

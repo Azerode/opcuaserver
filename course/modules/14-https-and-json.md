@@ -58,7 +58,7 @@ A service message is itself written like an ExtensionObject: `{"TypeId": "i=629"
 
 ### 2.1 The HTTPS connection loop
 
-[`serve`](../../crates/fastua/src/https.rs#L165) accepts connections and runs each in its own thread. [`connection`](../../crates/fastua/src/https.rs#L263) wraps the socket in rustls and a 64 KiB `BufReader`, then loops: [`read_head`](../../crates/fastua/src/https.rs#L204) parses the request line and headers into a [`Head`](../../crates/fastua/src/https.rs#L195) (POST or not, Content-Length, chunked, close, JSON or not); the body is read with `read_exact`; the request goes through the same `services::dispatch` as opc.tcp; the response is sent with a Content-Length. Anything but a POST with a Content-Length gets an error status and the connection closes; a body larger than the server's maximum message size is refused with 413.
+[`serve`](../../crates/fastua/src/https.rs#L165) accepts connections and runs each in its own thread. [`connection`](../../crates/fastua/src/https.rs#L265) wraps the socket in rustls and a 64 KiB `BufReader`, then loops: [`read_head`](../../crates/fastua/src/https.rs#L204) parses the request line and headers into a [`Head`](../../crates/fastua/src/https.rs#L195) (POST or not, Content-Length, chunked, close, JSON or not); the body is read with `read_exact`; the request goes through the same `services::dispatch` as opc.tcp; the response is sent with a Content-Length. Anything but a POST with a Content-Length gets an error status and the connection closes; a body larger than the server's maximum message size is refused with 413.
 
 The first request (once the TLS handshake is done) is where the client certificate is checked: against the application trust list, like an opc.tcp client certificate; a rejected certificate gets 403.
 
@@ -70,7 +70,7 @@ On opc.tcp, a session belongs to the secure channel it was activated on. With HT
 
 ### 2.3 Publish over HTTP
 
-`dispatch` marks a Publish as deferred (nothing to send yet). Over opc.tcp the session thread answers it later on the channel. Over HTTP the connection's thread must answer it itself, in the HTTP response: [`wait_publish`](../../crates/fastua/src/https.rs#L393) loops, running the session's subscriptions (`tick`) and checking whether its request is at the front of the session's queue. At the front, `write_next` writes a response if one is due; the response is kept for Republish. Behind another connection's request, it waits until shortly after the next deadline, when that request has been answered. A closed session, or a session moved to another channel, gets `BadSessionClosed`.
+`dispatch` marks a Publish as deferred (nothing to send yet). Over opc.tcp the session thread answers it later on the channel. Over HTTP the connection's thread must answer it itself, in the HTTP response: [`wait_publish`](../../crates/fastua/src/https.rs#L424) loops, running the session's subscriptions (`tick`) and checking whether its request is at the front of the session's queue. At the front, `write_next` writes a response if one is due; the response is kept for Republish. Behind another connection's request, it waits until shortly after the next deadline, when that request has been answered. A closed session, or a session moved to another channel, gets `BadSessionClosed`.
 
 ### 2.4 The type table
 

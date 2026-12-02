@@ -83,15 +83,15 @@ fn main() {
 
     // ---- 1. service layer
     let session = server
-        .create_session(
-            "bench".into(),
-            1,
-            60_000.0,
-            Security::NONE,
-            vec![],
-            vec![],
-            fastua::server::SessionDiag::new(&[], None, None, 0),
-        )
+        .create_session(fastua::server::NewSession {
+            name: "bench".into(),
+            channel_id: 1,
+            timeout_ms: 60_000.0,
+            security: Security::NONE,
+            server_nonce: vec![],
+            client_nonce: vec![],
+            diag: fastua::server::SessionDiag::new(&[], None, None, 0),
+        })
         .unwrap();
     session.activated.store(true, Ordering::Release);
     for batch in [1usize, 10, 100] {

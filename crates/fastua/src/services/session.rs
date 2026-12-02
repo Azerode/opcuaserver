@@ -4,7 +4,7 @@
 use super::*;
 use crate::crypto::{self, Mode, Policy};
 use crate::pki::{CertInfo, Pki};
-use crate::server::{random_bytes, Limits, CERTIFICATE_POLICY_ID, USERNAME_POLICY_ID};
+use crate::server::{random_bytes, Limits, NewSession, CERTIFICATE_POLICY_ID, USERNAME_POLICY_ID};
 use crate::types::status::{BAD_APPLICATION_SIGNATURE_INVALID, BAD_NONCE_INVALID, BAD_USER_SIGNATURE_INVALID};
 use crate::users::Access;
 
@@ -168,15 +168,15 @@ pub(super) fn create_session(ctx: &mut Ctx, h: &RequestHeader, r: &mut Reader, w
     random_bytes(&mut nonce);
     let server_signature =
         channel_cert.map(|cert| sign_client_nonce(&security, pki, &cert, &req.client_nonce, &nonce)).transpose()?;
-    let session = ctx.server.create_session(
-        req.name,
-        ctx.channel_id,
-        timeout,
-        security.clone(),
-        nonce.clone(),
-        req.client_nonce.clone(),
-        req.diag,
-    )?;
+    let session = ctx.server.create_session(NewSession {
+        name: req.name,
+        channel_id: ctx.channel_id,
+        timeout_ms: timeout,
+        security: security.clone(),
+        server_nonce: nonce.clone(),
+        client_nonce: req.client_nonce.clone(),
+        diag: req.diag,
+    })?;
     audit_create_session(ctx, &session, req.client_cert.as_deref(), timeout);
 
     begin(w, ids::CREATE_SESSION_RESPONSE, h);

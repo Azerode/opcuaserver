@@ -260,6 +260,8 @@ fn respond_as(w: &mut impl Write, code: &str, content_type: &str, body: &[u8], c
     w.flush()
 }
 
+type TlsStream = rustls::StreamOwned<rustls::ServerConnection, TcpStream>;
+
 fn connection(
     server: &Arc<Server>,
     shared: &Shared,
@@ -286,40 +288,17 @@ fn connection(
         let Some(head) = read_head(&mut tls, &mut line)? else { return Ok(()) };
         if std::mem::take(&mut first) {
             // The handshake is done: check the client certificate, if any.
-            if let Some(certs) = tls.get_ref().conn.peer_certificates() {
-                let chain: Vec<u8> = certs.iter().flat_map(|c| c.as_ref().iter().copied()).collect();
-                match server.pki().validate_application(&chain) {
-                    Ok(info) => {
-                        security.client_cert = Some(Arc::new(info));
-                        channel_id = shared.channel_for(server, &chain);
-                    }
-                    Err(code) => {
-                        crate::log!("https client certificate rejected (0x{code:08X})");
-                        respond(tls.get_mut(), "403 Forbidden", b"", true)?;
-                        return Ok(());
-                    }
-                }
+            if !check_client_certificate(server, shared, tls.get_mut(), &mut security, &mut channel_id)? {
+                return Ok(());
             }
         }
         // Sessions may idle longer than a HEL: from now on, wait for the
         // next request as long as the longest session timeout.
         tls.get_ref().sock.set_read_timeout(Some(Duration::from_millis(limits.max_session_timeout_ms as u64)))?;
-        if !head.post {
-            respond(tls.get_mut(), "405 Method Not Allowed", b"", true)?;
-            return Ok(());
-        }
-        if head.chunked {
-            respond(tls.get_mut(), "411 Length Required", b"", true)?;
-            return Ok(());
-        }
-        let Some(len) = head.length else {
-            respond(tls.get_mut(), "411 Length Required", b"", true)?;
-            return Ok(());
+        let len = match body_length(&head, limits.max_message_size as usize) {
+            Ok(len) => len,
+            Err(refusal) => return respond(tls.get_mut(), refusal, b"", true),
         };
-        if len > limits.max_message_size as usize {
-            respond(tls.get_mut(), "413 Content Too Large", b"", true)?;
-            return Ok(());
-        }
         body.resize(len, 0);
         tls.read_exact(&mut body)?;
         let request_id = shared.next_request_id();
@@ -365,26 +344,78 @@ fn connection(
             // Publish: answer it once the session has something to send.
             wait_publish(server, channel_id, request_id, session.clone(), &mut conn, &mut space, &mut tx);
         }
-        let _ = handle;
         if tx.len() - MSG_HEADER_LEN > conn.max_response {
             tx.truncate(MSG_HEADER_LEN);
             services::write_fault(&mut Writer::new(&mut tx), handle, crate::types::status::BAD_RESPONSE_TOO_LARGE);
         }
-        match ns {
-            None => respond(tls.get_mut(), "200 OK", &tx[MSG_HEADER_LEN..], head.close)?,
-            Some(ns) => match Transcoder::new(&ns.namespaces).message_to_json(&tx[MSG_HEADER_LEN..]) {
-                Ok(out) => respond_as(tls.get_mut(), "200 OK", json::CONTENT_TYPE, &out, head.close)?,
-                Err(e) => {
-                    crate::log!("https json response not encodable: {e}");
-                    respond_as(tls.get_mut(), "500 Internal Server Error", "text/plain", e.as_bytes(), true)?;
-                    return Ok(());
-                }
-            },
-        }
-        if head.close {
+        if !send_response(tls.get_mut(), ns.as_deref(), &tx[MSG_HEADER_LEN..], head.close)? || head.close {
             return Ok(());
         }
     }
+}
+
+/// Checks the TLS client certificate, if any: a valid one gives the
+/// connection the channel of that certificate. Answers 403 and returns
+/// false for a rejected one.
+fn check_client_certificate(
+    server: &Arc<Server>,
+    shared: &Shared,
+    tls: &mut TlsStream,
+    security: &mut Security,
+    channel_id: &mut u32,
+) -> io::Result<bool> {
+    let Some(certs) = tls.conn.peer_certificates() else { return Ok(true) };
+    let chain: Vec<u8> = certs.iter().flat_map(|c| c.as_ref().iter().copied()).collect();
+    match server.pki().validate_application(&chain) {
+        Ok(info) => {
+            security.client_cert = Some(Arc::new(info));
+            *channel_id = shared.channel_for(server, &chain);
+            Ok(true)
+        }
+        Err(code) => {
+            crate::log!("https client certificate rejected (0x{code:08X})");
+            respond(tls, "403 Forbidden", b"", true)?;
+            Ok(false)
+        }
+    }
+}
+
+/// The length of the request body, or the status line that refuses the
+/// request: only POST, with a Content-Length up to `max`.
+fn body_length(head: &Head, max: usize) -> Result<usize, &'static str> {
+    if !head.post {
+        return Err("405 Method Not Allowed");
+    }
+    let len = match (head.chunked, head.length) {
+        (false, Some(len)) => len,
+        _ => return Err("411 Length Required"),
+    };
+    if len > max {
+        return Err("413 Content Too Large");
+    }
+    Ok(len)
+}
+
+/// Sends the UA binary response `msg`, transcoded to JSON when the
+/// request was JSON (`ns`). Returns false when the connection must close.
+fn send_response(
+    tls: &mut TlsStream,
+    ns: Option<&crate::address_space::AddressSpace>,
+    msg: &[u8],
+    close: bool,
+) -> io::Result<bool> {
+    match ns {
+        None => respond(tls, "200 OK", msg, close)?,
+        Some(ns) => match Transcoder::new(&ns.namespaces).message_to_json(msg) {
+            Ok(out) => respond_as(tls, "200 OK", json::CONTENT_TYPE, &out, close)?,
+            Err(e) => {
+                crate::log!("https json response not encodable: {e}");
+                respond_as(tls, "500 Internal Server Error", "text/plain", e.as_bytes(), true)?;
+                return Ok(false);
+            }
+        },
+    }
+    Ok(true)
 }
 
 /// Runs the session's subscriptions until the Publish request `request_id`

@@ -61,7 +61,7 @@ How it works:
 
 ## Solution 15.2
 
-**Spin permits** · [`Server::acquire_spin`](../../crates/fastua/src/server.rs#L313), [`Server::spin_oversubscribed`](../../crates/fastua/src/server.rs#L328), [`Connection::may_spin`](../../crates/fastua/src/channel.rs#L241), [`Connection::stop_spinning`](../../crates/fastua/src/channel.rs#L253)
+**Spin permits** · [`Server::acquire_spin`](../../crates/fastua/src/server.rs#L405), [`Server::spin_oversubscribed`](../../crates/fastua/src/server.rs#L420), [`Connection::may_spin`](../../crates/fastua/src/channel.rs#L241), [`Connection::stop_spinning`](../../crates/fastua/src/channel.rs#L253)
 
 **Approach, step by step:**
 

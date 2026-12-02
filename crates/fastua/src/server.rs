@@ -233,6 +233,19 @@ impl SessionDiag {
     }
 }
 
+/// A session being created (CreateSession), before it gets its id and
+/// authentication token.
+pub struct NewSession {
+    pub name: String,
+    pub channel_id: u32,
+    /// Revised session timeout.
+    pub timeout_ms: f64,
+    pub security: Security,
+    pub server_nonce: Vec<u8>,
+    pub client_nonce: Vec<u8>,
+    pub diag: SessionDiag,
+}
+
 pub struct Server {
     pub store: Arc<Store>,
     pki: Arc<Pki>,
@@ -292,6 +305,85 @@ pub fn random_bytes(buf: &mut [u8]) {
     {
         use std::io::Read;
         std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(buf)).expect("no OS random source available");
+    }
+}
+
+/// An ECC endpoint needs our certificate on its curve.
+fn drop_ecc_endpoints_without_certificate(config: &mut ServerConfig, pki: &Pki) {
+    config.endpoints.retain(|(p, _)| match p.ecc() {
+        Some(s) if pki.ecc_own(s.curve).is_none() => {
+            crate::log!("no {:?} certificate: {} not offered", s.curve, p.uri());
+            false
+        }
+        _ => true,
+    });
+}
+
+/// The GetEndpoints answer (array included), encoded once, and the bounds
+/// of the endpoints of each transport profile (opc.tcp, https-uabinary,
+/// https-uajson): (start, end, count).
+fn encode_endpoints(
+    config: &ServerConfig,
+    info: &ServerInfo,
+    pki: &Pki,
+    has_users: bool,
+) -> (Vec<u8>, [(usize, usize, i32); 3]) {
+    // (url, policy, mode, transport profile)
+    let mut offered: Vec<(&str, Policy, Mode, &str)> =
+        config.endpoints.iter().map(|&(p, m)| (config.endpoint_url.as_str(), p, m, TRANSPORT_PROFILE_BINARY)).collect();
+    if let Some(url) = &config.https_url {
+        offered.push((url, Policy::None, Mode::None, crate::https::TRANSPORT_PROFILE_HTTPS));
+        offered.push((url, Policy::None, Mode::None, crate::https::TRANSPORT_PROFILE_HTTPS_JSON));
+    }
+    let mut encoded = Vec::new();
+    let mut transports = [(0usize, 0usize, 0i32); 3];
+    let mut w = Writer::new(&mut encoded);
+    w.i32(offered.len() as i32);
+    for &(url, policy, mode, profile) in &offered {
+        let t = match profile {
+            TRANSPORT_PROFILE_BINARY => 0,
+            crate::https::TRANSPORT_PROFILE_HTTPS => 1,
+            _ => 2,
+        };
+        if transports[t].2 == 0 {
+            transports[t].0 = w.len();
+        }
+        transports[t].2 += 1;
+        w.string(url);
+        write_application_description(&mut w, info, &config.endpoint_url);
+        w.bytes(Some(pki.certificate_for(policy)));
+        w.i32(mode as i32);
+        w.string(policy.uri());
+        write_user_token_policies(&mut w, policy, config.anonymous.is_some(), has_users);
+        w.string(profile);
+        w.u8(policy.security_level(mode));
+        transports[t].1 = w.len();
+    }
+    (encoded, transports)
+}
+
+/// The UserTokenPolicies of an endpoint: anonymous (when allowed), user
+/// name (when users are configured) and certificate.
+fn write_user_token_policies(w: &mut Writer, policy: Policy, anonymous: bool, has_users: bool) {
+    // Credentials on an unsecured channel are protected with
+    // Basic256Sha256 against the server certificate.
+    let token_policy = if policy == Policy::None { Some(Policy::Basic256Sha256.uri()) } else { None };
+    let mut tokens: Vec<(&str, i32, Option<&str>)> = Vec::new();
+    if anonymous {
+        tokens.push((ANONYMOUS_POLICY_ID, 0, None));
+    }
+    // ECC: the password travels as an EccEncryptedSecret.
+    if has_users {
+        tokens.push((USERNAME_POLICY_ID, 1, token_policy));
+    }
+    tokens.push((CERTIFICATE_POLICY_ID, 2, token_policy));
+    w.i32(tokens.len() as i32);
+    for (id, ty, sec) in tokens {
+        w.string(id);
+        w.i32(ty);
+        w.str(None);
+        w.str(None);
+        w.str(sec);
     }
 }
 
@@ -411,69 +503,8 @@ impl Server {
         let info = store.info().clone();
         // EnabledFlag of ServerDiagnostics.
         info.diagnostics.counting.store(config.session_diagnostics, Ordering::Relaxed);
-        // An ECC endpoint needs our certificate on its curve.
-        config.endpoints.retain(|(p, _)| match p.ecc() {
-            Some(s) if pki.ecc_own(s.curve).is_none() => {
-                crate::log!("no {:?} certificate: {} not offered", s.curve, p.uri());
-                false
-            }
-            _ => true,
-        });
-        // (url, policy, mode, transport profile)
-        let mut offered: Vec<(&str, Policy, Mode, &str)> = config
-            .endpoints
-            .iter()
-            .map(|&(p, m)| (config.endpoint_url.as_str(), p, m, TRANSPORT_PROFILE_BINARY))
-            .collect();
-        if let Some(url) = &config.https_url {
-            offered.push((url, Policy::None, Mode::None, crate::https::TRANSPORT_PROFILE_HTTPS));
-            offered.push((url, Policy::None, Mode::None, crate::https::TRANSPORT_PROFILE_HTTPS_JSON));
-        }
-        let mut endpoints_encoded = Vec::new();
-        let mut transports = [(0usize, 0usize, 0i32); 3];
-        {
-            let mut w = Writer::new(&mut endpoints_encoded);
-            w.i32(offered.len() as i32);
-            for &(url, policy, mode, profile) in &offered {
-                let t = match profile {
-                    TRANSPORT_PROFILE_BINARY => 0,
-                    crate::https::TRANSPORT_PROFILE_HTTPS => 1,
-                    _ => 2,
-                };
-                if transports[t].2 == 0 {
-                    transports[t].0 = w.len();
-                }
-                transports[t].2 += 1;
-                w.string(url);
-                write_application_description(&mut w, &info, &config.endpoint_url);
-                w.bytes(Some(pki.certificate_for(policy)));
-                w.i32(mode as i32);
-                w.string(policy.uri());
-                // Credentials on an unsecured channel are protected with
-                // Basic256Sha256 against the server certificate.
-                let token_policy = if policy == Policy::None { Some(Policy::Basic256Sha256.uri()) } else { None };
-                let mut tokens: Vec<(&str, i32, Option<&str>)> = Vec::new();
-                if config.anonymous.is_some() {
-                    tokens.push((ANONYMOUS_POLICY_ID, 0, None));
-                }
-                // ECC: the password travels as an EccEncryptedSecret.
-                if !users.is_empty() {
-                    tokens.push((USERNAME_POLICY_ID, 1, token_policy));
-                }
-                tokens.push((CERTIFICATE_POLICY_ID, 2, token_policy));
-                w.i32(tokens.len() as i32);
-                for (id, ty, sec) in tokens {
-                    w.string(id);
-                    w.i32(ty);
-                    w.str(None);
-                    w.str(None);
-                    w.str(sec);
-                }
-                w.string(profile);
-                w.u8(policy.security_level(mode));
-                transports[t].1 = w.len();
-            }
-        }
+        drop_ecc_endpoints_without_certificate(&mut config, &pki);
+        let (endpoints_encoded, transports) = encode_endpoints(&config, &info, &pki, !users.is_empty());
         let mut application_encoded = Vec::new();
         {
             let mut w = Writer::new(&mut application_encoded);
@@ -557,17 +588,8 @@ impl Server {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub fn create_session(
-        &self,
-        name: String,
-        channel_id: u32,
-        timeout_ms: f64,
-        security: Security,
-        server_nonce: Vec<u8>,
-        client_nonce: Vec<u8>,
-        diag: SessionDiag,
-    ) -> Result<Arc<Session>, u32> {
+    pub fn create_session(&self, new: NewSession) -> Result<Arc<Session>, u32> {
+        let NewSession { name, channel_id, timeout_ms, security, server_nonce, client_nonce, diag } = new;
         let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
         if sessions.len() >= self.limits().max_sessions {
             return Err(status::BAD_TOO_MANY_SESSIONS);

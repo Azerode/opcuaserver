@@ -118,7 +118,7 @@ HMAC is `H((K ⊕ opad) | H((K ⊕ ipad) | message))`. The key blocks `K ⊕ ipa
 
 [`Connection::unprotect_open`](../../crates/fastua/src/channel.rs#L643) reads the asymmetric header, picks the policy (it must be enabled on an endpoint, and must not change on a renewal), then calls [`Connection::unprotect_asymmetric`](../../crates/fastua/src/channel.rs#L527), which checks in this order:
 
-1. a SenderCertificate is present, and it passes [`Pki::validate_application`](../../crates/fastua/src/pki.rs#L453) (the failure code is sent to the client in an ERR message);
+1. a SenderCertificate is present, and it passes [`Pki::validate_application`](../../crates/fastua/src/pki.rs#L466) (the failure code is sent to the client in an ERR message);
 2. its key size is within the policy's 2048 to 4096 bits;
 3. the thumbprint is the server's own certificate thumbprint (the client encrypted for **this** server);
 4. on a renewal, the certificate is the one of the channel;
@@ -317,7 +317,7 @@ Validate: `cargo test -p fastua --lib pki::tests::chain_splitting`
 
 **Validating a chain** · ★★★ · `pki.rs`
 
-Write `TrustStore::validate(chain_der, application)`, the five steps of §2.8. The pool of candidate issuers is the rest of `chain_der`, then `trusted`, then `issuers` (parsed with `X509Certificate::from_der`). Use `signed_by`, `verify_signed`, `key_curve`, `self.reject` and the codes of `pki::codes`. For revocation, the CRL of an issuer is one of `lists.crls` whose issuer is the CA's subject and whose signature verifies with the CA's key; compare serial numbers with `raw_serial`.
+Write `TrustStore::validate(chain_der, application)`, the five steps of §2.8, with the helpers `build_chain` (step 1), `check_usage` (step 4) and `check_revocation` (step 5). The pool of candidate issuers is the rest of `chain_der`, then `trusted`, then `issuers` (parsed with `X509Certificate::from_der`). Use `signed_by`, `verify_signed`, `key_curve`, `self.reject` and the status codes of `types::status`. For revocation, the CRL of an issuer is one of `lists.crls` whose issuer is the CA's subject and whose signature verifies with the CA's key; compare serial numbers with `raw_serial`.
 
 **How to proceed:** write the five steps in order and run `pki::tests::self_signed_client_trust_flow` after step 2: a self-signed client is rejected, copied to `rejected/certs`, then accepted once moved to `trusted/certs`. `ca_issued_certificate_with_crl` then checks a certificate issued by a CA: without the CA (chain incomplete), with the CA trusted but no CRL (revocation unknown), with an empty CRL (accepted) and with the certificate revoked. Keep the certificates of the chain in a `Vec`, in order from the leaf up, so that the later steps can look at each certificate together with its issuer.
 
@@ -326,7 +326,7 @@ Write `TrustStore::validate(chain_der, application)`, the five steps of §2.8. T
 **Before you start**, read:
 
 - §2.8 (the five steps) and the How to proceed block above;
-- `signed_by`, `verify_signed`, `key_curve`, `self.reject`, `raw_serial` and `pki::codes` in `pki.rs`.
+- `signed_by`, `verify_signed`, `key_curve`, `self.reject`, `raw_serial` in `pki.rs`, and the status codes in `types::status`.
 
 **Pitfalls:**
 

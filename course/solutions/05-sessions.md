@@ -181,7 +181,7 @@ How it works:
 
 ## Solution 5.5
 
-**The session table and its sweeper** · [`Server::create_session`](../../crates/fastua/src/server.rs#L561), [`Server::remove_session`](../../crates/fastua/src/server.rs#L612), [`Server::expire_sessions`](../../crates/fastua/src/server.rs#L620)
+**The session table and its sweeper** · [`Server::create_session`](../../crates/fastua/src/server.rs#L591), [`Server::remove_session`](../../crates/fastua/src/server.rs#L634), [`Server::expire_sessions`](../../crates/fastua/src/server.rs#L642)
 
 The sweeper is the interesting part:
 
