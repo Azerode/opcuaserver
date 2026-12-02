@@ -152,7 +152,7 @@ How it works:
 
 - `wrapping_add(1)` covers the ECC rule (2³² − 1 is followed by 0) without a branch.
 - The legacy rule allows a jump to any value below 1 024 once past 2³² − 1 024: that is what the RSA rule says ("the sender shall wrap to a value less than 1 024"); it does not say which.
-- `last_client_seq` is reset when a channel is issued (`open_channel_inner`), and `legacy_seq` is set from the policy there: the same connection object could in principle carry an ECC channel after an RSA attempt.
+- `last_client_seq` is reset when a channel is issued (`decode_open_request`), and `legacy_seq` is set from the policy there: the same connection object could in principle carry an ECC channel after an RSA attempt.
 - The server's own numbering starts at 1 (or 0 for ECC, set when the channel is issued) and, for legacy, wraps to 1 before the forbidden zone, so it never has to send a value the client would refuse.
 - Every chunk gets its own number: `send_response` calls `next_sequence` once per chunk.
 
@@ -162,7 +162,7 @@ How it works:
 
 ## Solution 2.4
 
-**Two tokens at once** · [`Channel::sending`](../../crates/fastua/src/channel.rs#L97), [`Connection::accept`](../../crates/fastua/src/channel.rs#L951)
+**Two tokens at once** · [`Channel::sending`](../../crates/fastua/src/channel.rs#L97), [`Connection::accept`](../../crates/fastua/src/channel.rs#L940)
 
 **Approach, step by step:**
 
@@ -205,7 +205,7 @@ How it works:
 
 ## Solution 2.5
 
-**Chunked responses** · [`Connection::send_response`](../../crates/fastua/src/channel.rs#L1043), [`Connection::too_big`](../../crates/fastua/src/channel.rs#L1088), [`write_msg_header`](../../crates/fastua/src/channel.rs#L1202)
+**Chunked responses** · [`Connection::send_response`](../../crates/fastua/src/channel.rs#L1032), [`Connection::too_big`](../../crates/fastua/src/channel.rs#L1077), [`write_msg_header`](../../crates/fastua/src/channel.rs#L1296)
 
 The heart of it is the size of one chunk's payload:
 
@@ -263,7 +263,7 @@ r?;
 How it works:
 
 - In SignAndEncrypt, everything after the first 16 bytes (header + channel id + token) is encrypted, in whole AES blocks. The encrypted part holds the 8-byte sequence header, the body, at least one padding byte and the signature, hence `encrypted − 8 − signature − 1`.
-- `chunks(max_body)` cuts the body into slices; each one goes behind its own 24-byte header and is padded, signed and encrypted on its own by [`Connection::finish_chunk`](../../crates/fastua/src/channel.rs#L1115). All chunks of the response share the request id; each has its own sequence number.
+- `chunks(max_body)` cuts the body into slices; each one goes behind its own 24-byte header and is padded, signed and encrypted on its own by [`Connection::finish_chunk`](../../crates/fastua/src/channel.rs#L1104). All chunks of the response share the request id; each has its own sequence number.
 - The recursion after a `BadResponseTooLarge` stops at one level: a ServiceFault is a few dozen bytes, which always fits in one chunk.
 - `self.out` is taken and given back (`mem::take`) because `finish_chunk` borrows `self`; the buffer, and its capacity, are reused for the next large response.
 - `large_response_is_chunked` reads 3 000 ServerStatus structures (a response of several hundred KB) and checks that all come back; `secure_channels_end_to_end` does the same on every RSA policy and mode, which exercises the three `max_body` formulas with signature and encryption.
@@ -274,7 +274,7 @@ How it works:
 
 ## Solution 2.6
 
-**Padding** · [`strip_padding`](../../crates/fastua/src/channel.rs#L1183)
+**Padding** · [`strip_padding`](../../crates/fastua/src/channel.rs#L1172)
 
 **Approach, step by step:**
 
@@ -310,7 +310,7 @@ How it works:
 
 ## Solution 2.7
 
-**Reassembling a chunked request** · [`Connection::message`](../../crates/fastua/src/channel.rs#L967)
+**Reassembling a chunked request** · [`Connection::message`](../../crates/fastua/src/channel.rs#L956)
 
 **Approach, step by step:**
 
