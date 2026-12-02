@@ -151,6 +151,42 @@ jobs:
             target/release/examples/soak
           if-no-files-found: error
 
+  # Pull requests: the bench of the base branch and of the PR, run alternately
+  # on the same runner (runners vary too much between jobs to compare runs).
+  bench-ab:
+    if: github.event_name == 'pull_request'
+    name: bench-ab-${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: bench-ab-${{ matrix.arch }}
+      - name: Build head and base benchmarks
+        run: |
+          cargo build --release --locked --example bench
+          cp target/release/examples/bench "$RUNNER_TEMP/bench-head"
+          git worktree add "$RUNNER_TEMP/base" "${{ github.event.pull_request.base.sha }}"
+          CARGO_TARGET_DIR="$PWD/target" cargo build --release --locked --example bench \
+            --manifest-path "$RUNNER_TEMP/base/Cargo.toml"
+          cp target/release/examples/bench "$RUNNER_TEMP/bench-base"
+      - name: Interleaved A/B
+        run: |
+          { echo "### Benchmark A/B, Linux ${{ matrix.arch }}: base ${GITHUB_BASE_REF} vs this PR"
+            python3 crates/fastua/tools/bench_ab.py "$RUNNER_TEMP/bench-base" "$RUNNER_TEMP/bench-head" --rounds 5
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
   windows:
     name: windows-${{ matrix.arch }}
     strategy:
