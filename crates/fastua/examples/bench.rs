@@ -419,7 +419,7 @@ fn history_engine() {
 /// Processed reads as the service computes them: one window, then every
 /// interval of 100 values.
 fn aggregates_engine(h: &fastua::history::History, last: i64) {
-    use fastua::aggregates::{compute, intervals, Config, Window};
+    use fastua::aggregates::{compute, intervals, Config, Interval, Window};
     let n = 10_000i64;
     let (start, end) = (last - n + 1, last + 1);
     let cfg = Config::default();
@@ -449,7 +449,7 @@ fn aggregates_engine(h: &fastua::history::History, last: i64) {
                         values: &values[a..b],
                         after: values.get(b).or(all.after),
                     };
-                    black_box(compute(agg, h.kind(), false, &cfg, s, e, partial, ts, &w));
+                    black_box(compute(agg, h.kind(), false, &cfg, Interval { start: s, end: e, partial, ts }, &w));
                 }
             });
             best = best.min(t.elapsed().as_nanos() as f64);

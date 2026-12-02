@@ -168,6 +168,185 @@ pub struct RawQuery {
     pub bounds: bool,
 }
 
+/// Which bounds a raw read has and which way it reads.
+#[derive(Clone, Copy)]
+struct Direction {
+    start_set: bool,
+    end_set: bool,
+    /// Oldest first.
+    forward: bool,
+}
+
+impl Direction {
+    /// Part 11 §6.4.3.2: at least one bound, and both when there is no
+    /// maximum; reverse order when the end is before the start, or when
+    /// only the end is given.
+    fn of(q: &RawQuery) -> Result<Self, u32> {
+        let (start_set, end_set) = (q.start != 0, q.end != 0);
+        if !start_set && !end_set {
+            return Err(status::BAD_INVALID_TIMESTAMP_ARGUMENT);
+        }
+        if (!start_set || !end_set) && q.max == 0 {
+            return Err(status::BAD_INVALID_TIMESTAMP_ARGUMENT);
+        }
+        let forward = if start_set && end_set { q.start <= q.end } else { start_set };
+        Ok(Direction { start_set, end_set, forward })
+    }
+}
+
+/// The rows a raw read walks, in source time order: the raw values, or
+/// the modified values (logged in modification order, so sorted here).
+struct Rows<'a> {
+    st: &'a Store,
+    modified: bool,
+    /// Modified reads: indexes into `st.modified`, by source time.
+    order: Vec<usize>,
+}
+
+impl<'a> Rows<'a> {
+    fn new(st: &'a Store, modified: bool) -> Self {
+        let order = if modified {
+            let mut o: Vec<usize> = (0..st.modified.len()).collect();
+            o.sort_by_key(|&i| st.modified[i].sample.source_ts);
+            o
+        } else {
+            Vec::new()
+        };
+        Rows { st, modified, order }
+    }
+
+    fn len(&self) -> usize {
+        if self.modified {
+            self.order.len()
+        } else {
+            self.st.raw.len()
+        }
+    }
+
+    fn sample(&self, i: usize) -> &'a Sample {
+        if self.modified {
+            &self.st.modified[self.order[i]].sample
+        } else {
+            &self.st.raw[i]
+        }
+    }
+
+    fn ts(&self, i: usize) -> i64 {
+        self.sample(i).source_ts
+    }
+
+    /// Modified reads: when, how and by whom row `i` was changed.
+    fn modification(&self, i: usize) -> Option<(i64, u32, &'a Arc<str>)> {
+        self.modified.then(|| {
+            let m = &self.st.modified[self.order[i]];
+            (m.time, m.kind, &m.user)
+        })
+    }
+
+    /// The first row whose timestamp fails `pred` (rows are sorted).
+    fn partition_point(&self, pred: &dyn Fn(i64) -> bool) -> usize {
+        let (mut a, mut b) = (0, self.len());
+        while a < b {
+            let m = (a + b) / 2;
+            if pred(self.ts(m)) {
+                a = m + 1;
+            } else {
+                b = m;
+            }
+        }
+        a
+    }
+
+    /// The rows `lo..hi` inside the range, from `first` (inclusive) in
+    /// reading order. Equal start and end select the values at that time.
+    fn index_range(&self, q: &RawQuery, dir: Direction, first: i64) -> (usize, usize) {
+        if dir.forward {
+            let lo = self.partition_point(&|t| t < first);
+            let hi = match (dir.end_set, q.start == q.end) {
+                (false, _) => self.len(),
+                (true, true) => self.partition_point(&|t| t <= q.end),
+                (true, false) => self.partition_point(&|t| t < q.end),
+            };
+            (lo, hi.max(lo))
+        } else {
+            let hi = self.partition_point(&|t| t <= first);
+            let lo = if dir.start_set && dir.end_set { self.partition_point(&|t| t <= q.end) } else { 0 };
+            (lo.min(hi), hi)
+        }
+    }
+
+    /// The start bound: the value just outside the range on the start
+    /// side (`Some(None)` when there is none), or no bound at all (`None`)
+    /// when a value sits exactly on the start time.
+    fn start_bound(&self, start: i64, forward: bool, lo: usize, hi: usize) -> Option<Option<usize>> {
+        if forward {
+            if lo < self.len() && self.ts(lo) == start {
+                None
+            } else {
+                Some(lo.checked_sub(1))
+            }
+        } else if hi > 0 && self.ts(hi - 1) == start {
+            None
+        } else {
+            Some((hi < self.len()).then_some(hi))
+        }
+    }
+}
+
+/// One page of a raw read: hands rows to `f` until `max`, then records
+/// where the next page resumes.
+struct Page<'r, 'a, F> {
+    rows: &'r Rows<'a>,
+    /// The end of the range (where a page that stops before the end bound
+    /// resumes).
+    end: i64,
+    resume: Option<Resume>,
+    max: usize,
+    /// Entries returned so far.
+    n: usize,
+    /// Values returned with the timestamp of the last one.
+    run_ts: i64,
+    run: usize,
+    more: Option<Resume>,
+    f: F,
+}
+
+impl<F: FnMut(&Sample, Option<(i64, u32, &Arc<str>)>)> Page<'_, '_, F> {
+    /// Returns row `e` (`None`: a missing bound) at `ts`; true when the
+    /// page is full and this entry starts the next one.
+    fn emit(&mut self, e: Option<usize>, ts: i64, is_value: bool) -> bool {
+        if self.n == self.max {
+            self.more = Some(if is_value {
+                // Values with this timestamp already returned, on this
+                // page and (when it started on that timestamp) before.
+                let here = if self.run_ts == ts { self.run } else { 0 };
+                let before = match self.resume {
+                    Some(r) if r.ts == ts => r.skip as usize,
+                    _ => 0,
+                };
+                Resume { ts, skip: (here + before) as u32 }
+            } else {
+                // Only the end bound is left: an empty range at the end.
+                Resume { ts: self.end, skip: 0 }
+            });
+            return true;
+        }
+        self.n += 1;
+        if is_value {
+            if self.run_ts == ts {
+                self.run += 1;
+            } else {
+                (self.run_ts, self.run) = (ts, 1);
+            }
+        }
+        match e {
+            Some(i) => (self.f)(self.rows.sample(i), self.rows.modification(i)),
+            None => (self.f)(&bound_missing(ts), None),
+        }
+        false
+    }
+}
+
 fn bound_missing(ts: i64) -> Sample {
     Sample { value: Variant::Empty, status: status::BAD_BOUND_NOT_FOUND, source_ts: ts, server_ts: ts }
 }
@@ -366,132 +545,41 @@ impl History {
         &self,
         q: &RawQuery,
         resume: Option<Resume>,
-        mut f: impl FnMut(&Sample, Option<(i64, u32, &Arc<str>)>),
+        f: impl FnMut(&Sample, Option<(i64, u32, &Arc<str>)>),
     ) -> Result<Option<Resume>, u32> {
-        let (s_set, e_set) = (q.start != 0, q.end != 0);
-        if !s_set && !e_set {
-            return Err(status::BAD_INVALID_TIMESTAMP_ARGUMENT);
-        }
-        if (!s_set || !e_set) && q.max == 0 {
-            return Err(status::BAD_INVALID_TIMESTAMP_ARGUMENT);
-        }
-        let forward = if s_set && e_set { q.start <= q.end } else { s_set };
+        let dir = Direction::of(q)?;
         let st = self.lock();
-        // Modified values are logged in modification order: sort indexes.
-        let order: Vec<usize> = if q.modified {
-            let mut o: Vec<usize> = (0..st.modified.len()).collect();
-            o.sort_by_key(|&i| st.modified[i].sample.source_ts);
-            o
-        } else {
-            Vec::new()
-        };
-        let len = if q.modified { order.len() } else { st.raw.len() };
-        let sample = |i: usize| if q.modified { &st.modified[order[i]].sample } else { &st.raw[i] };
-        let ts_at = |i: usize| sample(i).source_ts;
-        let pp = |pred: &dyn Fn(i64) -> bool| -> usize {
-            let (mut a, mut b) = (0, len);
-            while a < b {
-                let m = (a + b) / 2;
-                if pred(ts_at(m)) {
-                    a = m + 1;
-                } else {
-                    b = m;
-                }
-            }
-            a
-        };
-        let resumed = resume.is_some();
-        let skip = resume.map_or(0, |r| r.skip as usize);
+        let rows = Rows::new(&st, q.modified);
         // The first timestamp in reading order (inclusive).
-        let first = resume.map_or(if s_set { q.start } else { q.end }, |r| r.ts);
-        let (lo, hi) = if forward {
-            let lo = pp(&|t| t < first);
-            let hi = match (e_set, q.start == q.end) {
-                (false, _) => len,
-                (true, true) => pp(&|t| t <= q.end),
-                (true, false) => pp(&|t| t < q.end),
-            };
-            (lo, hi.max(lo))
-        } else {
-            let hi = pp(&|t| t <= first);
-            let lo = if s_set && e_set { pp(&|t| t <= q.end) } else { 0 };
-            (lo.min(hi), hi)
-        };
-        let max = if q.max == 0 { MAX_RETURN_VALUES } else { q.max.min(MAX_RETURN_VALUES) };
+        let first = resume.map_or(if dir.start_set { q.start } else { q.end }, |r| r.ts);
+        let (lo, hi) = rows.index_range(q, dir, first);
         let bounds = q.bounds && !q.modified;
+        let max = if q.max == 0 { MAX_RETURN_VALUES } else { q.max.min(MAX_RETURN_VALUES) };
+        let mut page = Page { rows: &rows, end: q.end, resume, max, n: 0, run_ts: i64::MIN, run: 0, more: None, f };
 
-        // Emits entries until `max`; the entry after that sets `more`.
-        let mut n = 0usize;
-        // Values returned so far with the timestamp of the last one.
-        let (mut run_ts, mut run) = (i64::MIN, 0usize);
-        let mut more: Option<Resume> = None;
-        let mut emit = |e: Option<usize>, ts: i64, is_value: bool| -> bool {
-            if n == max {
-                more = Some(if is_value {
-                    // Values with this timestamp already returned, on this
-                    // page and (when it started on that timestamp) before.
-                    let here = if run_ts == ts { run } else { 0 };
-                    let before = if resume.is_some_and(|r| r.ts == ts) { skip } else { 0 };
-                    Resume { ts, skip: (here + before) as u32 }
-                } else {
-                    // Only the end bound is left: an empty range at the end.
-                    Resume { ts: q.end, skip: 0 }
-                });
-                return true;
-            }
-            n += 1;
-            if is_value {
-                if run_ts == ts {
-                    run += 1;
-                } else {
-                    (run_ts, run) = (ts, 1);
-                }
-            }
-            match e {
-                Some(i) => {
-                    let m = q.modified.then(|| {
-                        let m = &st.modified[order[i]];
-                        (m.time, m.kind, &m.user)
-                    });
-                    f(sample(i), m);
-                }
-                None => f(&bound_missing(ts), None),
-            }
-            false
-        };
-        // Start bound: the value just outside the range on the start side,
-        // unless a value sits exactly on the start time.
-        if bounds && !resumed && s_set {
-            let b = if forward {
-                if lo < len && ts_at(lo) == q.start {
-                    None
-                } else {
-                    Some(lo.checked_sub(1))
-                }
-            } else if hi > 0 && ts_at(hi - 1) == q.start {
-                None
-            } else {
-                Some((hi < len).then_some(hi))
-            };
-            if let Some(i) = b {
-                emit(i, i.map_or(q.start, ts_at), false);
+        if bounds && resume.is_none() && dir.start_set {
+            if let Some(i) = rows.start_bound(q.start, dir.forward, lo, hi) {
+                page.emit(i, i.map_or(q.start, |i| rows.ts(i)), false);
             }
         }
+        // On a resumed page, the values at `first` already returned.
+        let skip = resume.map_or(0, |r| r.skip as usize);
         let mut skipped = 0;
         let mut value = |i: usize| -> bool {
-            let ts = ts_at(i);
+            let ts = rows.ts(i);
             if skipped < skip && ts == first {
                 skipped += 1;
                 return false;
             }
-            emit(Some(i), ts, true)
+            page.emit(Some(i), ts, true)
         };
-        let stopped = if forward { (lo..hi).any(&mut value) } else { (lo..hi).rev().any(&mut value) };
-        if !stopped && bounds && e_set && s_set && q.start != q.end {
-            let i = if forward { (hi < len).then_some(hi) } else { lo.checked_sub(1) };
-            emit(i, i.map_or(q.end, ts_at), false);
+        let stopped = if dir.forward { (lo..hi).any(&mut value) } else { (lo..hi).rev().any(&mut value) };
+        if !stopped && bounds && dir.end_set && dir.start_set && q.start != q.end {
+            // End bound: the value just outside the range on the end side.
+            let i = if dir.forward { (hi < rows.len()).then_some(hi) } else { lo.checked_sub(1) };
+            page.emit(i, i.map_or(q.end, |i| rows.ts(i)), false);
         }
-        Ok(more)
+        Ok(page.more)
     }
 
     /// ReadAtTimeDetails: the value at each time, interpolated between the
@@ -1047,7 +1135,14 @@ fn read_processed(
                 values: &values[a_..b_],
                 after: values.get(b_).or(all.after),
             };
-            let out = agg::compute(a, hist.kind(), false, &q.config, s, e, partial, t, &window);
+            let out = agg::compute(
+                a,
+                hist.kind(),
+                false,
+                &q.config,
+                agg::Interval { start: s, end: e, partial, ts: t },
+                &window,
+            );
             write_sample(&mut wb, &out, ts, node.range);
         }
     });
@@ -1065,15 +1160,7 @@ fn read_events(
     release: bool,
     body: &mut Vec<u8>,
 ) -> Result<NodeResult, u32> {
-    use crate::address_space::NodeKind;
-    let node = space.get(id).ok_or(status::BAD_NODE_ID_UNKNOWN)?;
-    let NodeKind::Object { event_notifier } = node.kind else {
-        return Err(status::BAD_HISTORY_OPERATION_UNSUPPORTED);
-    };
-    // EventNotifier bit 2: HistoryRead.
-    if event_notifier & 4 == 0 {
-        return Err(status::BAD_HISTORY_OPERATION_UNSUPPORTED);
-    }
+    check_event_history(space, id)?;
     // Part 11 §6.5.4: an open-ended read needs a count.
     if (q.start == 0 && q.end == 0) || ((q.start == 0 || q.end == 0) && q.max == 0) {
         return Err(status::BAD_INVALID_TIMESTAMP_ARGUMENT);
@@ -1082,55 +1169,83 @@ fn read_events(
     if release {
         return Ok((status::GOOD, None, None));
     }
-    let max = if q.max == 0 { MAX_RETURN_VALUES } else { q.max.min(MAX_RETURN_VALUES) };
-    let reverse = q.reverse();
     body.clear();
     let mut w = Writer::new(body);
     w.i32(0);
     let mut count = 0usize;
-    let more = space.events.history_with(|h| {
-        let (first, next) = (h.first(), h.next);
-        // Events dropped from the history since the continuation point
-        // was handed out are skipped.
-        let mut seq = match resume {
-            Some(r) => (r.ts as u64).clamp(first, next),
-            None if reverse => next,
-            None => first,
-        };
-        let time = |ev: &crate::events::Event| match ev.get(TIME) {
-            Some(Variant::DateTime(t)) => *t,
-            _ => 0,
-        };
-        loop {
-            let ev = if reverse {
-                if seq == first {
-                    return None;
-                }
-                seq -= 1;
-                &h.events[(seq - first) as usize]
-            } else {
-                if seq == next {
-                    return None;
-                }
-                seq += 1;
-                &h.events[(seq - 1 - first) as usize]
-            };
-            if q.in_range(time(ev)) && q.filter.matches(ev) {
-                q.filter.write_fields(ev, &mut w);
-                count += 1;
-                if count == max {
-                    // The last one returned: resume after it.
-                    let at_end = if reverse { seq == first } else { seq == next };
-                    let limited = q.max != 0 && q.max <= MAX_RETURN_VALUES && (q.start == 0 || q.end == 0);
-                    return (!at_end && !limited).then_some(seq);
-                }
-            }
-        }
-    });
+    let more = space.events.history_with(|h| write_events(h, q, resume, &mut w, &mut count));
     w.patch_u32(0, count as u32);
     let code = if count == 0 { status::GOOD_NO_DATA } else { status::GOOD };
     let cp = more.map(|seq| cp_encode(id, CP_EVENTS, Resume { ts: seq as i64, skip: 0 }));
     Ok((code, cp, Some(ids::HISTORY_EVENT_ENCODING)))
+}
+
+/// The node is an object whose EventNotifier allows HistoryRead (bit 2).
+fn check_event_history(space: &crate::address_space::AddressSpace, id: &NodeId) -> Result<(), u32> {
+    use crate::address_space::NodeKind;
+    let node = space.get(id).ok_or(status::BAD_NODE_ID_UNKNOWN)?;
+    let NodeKind::Object { event_notifier } = node.kind else {
+        return Err(status::BAD_HISTORY_OPERATION_UNSUPPORTED);
+    };
+    if event_notifier & 4 == 0 {
+        return Err(status::BAD_HISTORY_OPERATION_UNSUPPORTED);
+    }
+    Ok(())
+}
+
+/// Writes the fields of the recorded events that match, in reading order,
+/// from `resume` (a sequence number) until `max`. Returns the sequence
+/// number to resume from when the page is full and events are left.
+fn write_events(
+    h: &crate::events::EventHistory,
+    q: &EventQuery,
+    resume: Option<Resume>,
+    w: &mut Writer,
+    count: &mut usize,
+) -> Option<u64> {
+    let max = if q.max == 0 { MAX_RETURN_VALUES } else { q.max.min(MAX_RETURN_VALUES) };
+    let reverse = q.reverse();
+    let (first, next) = (h.first(), h.next);
+    // Events dropped from the history since the continuation point was
+    // handed out are skipped.
+    let mut seq = match resume {
+        Some(r) => (r.ts as u64).clamp(first, next),
+        None if reverse => next,
+        None => first,
+    };
+    loop {
+        let ev = if reverse {
+            if seq == first {
+                return None;
+            }
+            seq -= 1;
+            &h.events[(seq - first) as usize]
+        } else {
+            if seq == next {
+                return None;
+            }
+            seq += 1;
+            &h.events[(seq - 1 - first) as usize]
+        };
+        if q.in_range(event_time(ev)) && q.filter.matches(ev) {
+            q.filter.write_fields(ev, w);
+            *count += 1;
+            if *count == max {
+                // The last one returned: resume after it.
+                let at_end = if reverse { seq == first } else { seq == next };
+                let limited = q.max != 0 && q.max <= MAX_RETURN_VALUES && (q.start == 0 || q.end == 0);
+                return (!at_end && !limited).then_some(seq);
+            }
+        }
+    }
+}
+
+/// The Time field of an event (0 when missing).
+fn event_time(ev: &crate::events::Event) -> i64 {
+    match ev.get(TIME) {
+        Some(Variant::DateTime(t)) => *t,
+        _ => 0,
+    }
 }
 
 /// (status, continuation point, encoding id of the result in `body`).
