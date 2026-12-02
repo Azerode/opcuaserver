@@ -14,6 +14,7 @@ use crate::pki::CertInfo;
 use crate::server::{random_bytes, Server, Session};
 use crate::services;
 use crate::subscription::mono_ns;
+use crate::types::status::BAD_NONCE_INVALID;
 use crate::types::*;
 use std::io::{self, Read, Write};
 use std::net::TcpStream;
@@ -27,7 +28,6 @@ const MIN_BUFFER: u32 = 8192;
 pub const MSG_HEADER_LEN: usize = 24;
 /// Part of the MSG header that stays in clear text when encrypting.
 const SYM_CLEAR_LEN: usize = 16;
-const BAD_NONCE_INVALID: u32 = 0x8024_0000;
 
 /// Security settings of a channel, visible to the service layer.
 #[derive(Clone)]

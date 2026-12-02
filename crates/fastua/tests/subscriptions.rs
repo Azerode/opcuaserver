@@ -5,7 +5,7 @@ use fastua::client::{Client, MonitorSpec, Publish};
 use fastua::pki::Pki;
 use fastua::reload::Store;
 use fastua::server::{Limits, Server, ServerConfig};
-use fastua::subscription::codes::*;
+use fastua::types::status::*;
 use fastua::types::*;
 use fastua::users::{Access, Users};
 use std::net::TcpListener;

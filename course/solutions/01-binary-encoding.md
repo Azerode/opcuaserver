@@ -334,7 +334,7 @@ How it works:
 - `self.pos` only moves at the very end. Every `return None` leaves the reader untouched, which is what the test's "nothing consumed on fallback" assertion checks; the caller can then decode the same bytes with the generic decoder.
 - The slice patterns (`[0x01, ns, lo, hi, ..]`) compile to a length check and direct loads: no loop, no call.
 
-The gain is measured, not guessed: with this path and the RequestHeader fast path (module 5), a one-value Read costs about 36 ns in the service layer on x86_64 CI ([Performance](../../docs/performance.md)). The caller is the Read handler, [`read`](../../crates/fastua/src/services.rs#L1154).
+The gain is measured, not guessed: with this path and the RequestHeader fast path (module 5), a one-value Read costs about 36 ns in the service layer on x86_64 CI ([Performance](../../docs/performance.md)). The caller is the Read handler, [`read`](../../crates/fastua/src/services.rs#L1151).
 
 **Common mistakes:**
 

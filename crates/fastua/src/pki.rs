@@ -17,27 +17,17 @@
 //! are re-read automatically when their directories change.
 
 use crate::crypto::{thumbprint, CryptoError, PrivateKey};
+use crate::types::status::{
+    BAD_CERTIFICATE_CHAIN_INCOMPLETE, BAD_CERTIFICATE_INVALID, BAD_CERTIFICATE_ISSUER_REVOCATION_UNKNOWN,
+    BAD_CERTIFICATE_ISSUER_REVOKED, BAD_CERTIFICATE_ISSUER_TIME_INVALID, BAD_CERTIFICATE_ISSUER_USE_NOT_ALLOWED,
+    BAD_CERTIFICATE_REVOCATION_UNKNOWN, BAD_CERTIFICATE_REVOKED, BAD_CERTIFICATE_TIME_INVALID,
+    BAD_CERTIFICATE_UNTRUSTED, BAD_CERTIFICATE_USE_NOT_ALLOWED,
+};
 use aws_lc_rs::signature::{self, UnparsedPublicKey, VerificationAlgorithm};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 use x509_parser::prelude::*;
-
-pub mod codes {
-    pub const BAD_CERTIFICATE_INVALID: u32 = 0x8012_0000;
-    pub const BAD_CERTIFICATE_TIME_INVALID: u32 = 0x8014_0000;
-    pub const BAD_CERTIFICATE_ISSUER_TIME_INVALID: u32 = 0x8015_0000;
-    pub const BAD_CERTIFICATE_URI_INVALID: u32 = 0x8017_0000;
-    pub const BAD_CERTIFICATE_USE_NOT_ALLOWED: u32 = 0x8018_0000;
-    pub const BAD_CERTIFICATE_ISSUER_USE_NOT_ALLOWED: u32 = 0x8019_0000;
-    pub const BAD_CERTIFICATE_UNTRUSTED: u32 = 0x801A_0000;
-    pub const BAD_CERTIFICATE_REVOCATION_UNKNOWN: u32 = 0x801B_0000;
-    pub const BAD_CERTIFICATE_ISSUER_REVOCATION_UNKNOWN: u32 = 0x801C_0000;
-    pub const BAD_CERTIFICATE_REVOKED: u32 = 0x801D_0000;
-    pub const BAD_CERTIFICATE_ISSUER_REVOKED: u32 = 0x801E_0000;
-    pub const BAD_CERTIFICATE_CHAIN_INCOMPLETE: u32 = 0x810D_0000;
-}
-use codes::*;
 
 /// Splits a concatenation of DER certificates (SenderCertificate may carry a chain).
 pub fn split_chain(mut der: &[u8]) -> Result<Vec<&[u8]>, u32> {

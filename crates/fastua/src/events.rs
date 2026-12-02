@@ -147,6 +147,10 @@ pub mod types {
     /// selected with the NodeId attribute and an empty browse path.
     pub const CONDITION_ID: u32 = u32::MAX - 1;
 }
+use crate::types::status::{
+    BAD_FILTER_OPERAND_COUNT_MISMATCH, BAD_FILTER_OPERAND_INVALID, BAD_FILTER_OPERATOR_INVALID,
+    BAD_FILTER_OPERATOR_UNSUPPORTED, BAD_TYPE_DEFINITION_INVALID,
+};
 use types::*;
 
 pub struct EventTypeDef {
@@ -654,17 +658,6 @@ impl EventBus {
 }
 
 // ---------------------------------------------------------------- filters
-
-pub mod codes {
-    pub const BAD_EVENT_FILTER_INVALID: u32 = 0x8047_0000;
-    pub const BAD_FILTER_OPERAND_INVALID: u32 = 0x8049_0000;
-    pub const BAD_TYPE_DEFINITION_INVALID: u32 = 0x8063_0000;
-    pub const BAD_FILTER_OPERATOR_INVALID: u32 = 0x80C1_0000;
-    pub const BAD_FILTER_OPERATOR_UNSUPPORTED: u32 = 0x80C2_0000;
-    pub const BAD_FILTER_OPERAND_COUNT_MISMATCH: u32 = 0x80C3_0000;
-    pub const BAD_FILTER_ELEMENT_INVALID: u32 = 0x80C4_0000;
-}
-use codes::*;
 
 pub const EVENT_FILTER_RESULT_ENCODING: u32 = 736;
 pub const EVENT_NOTIFICATION_LIST_ENCODING: u32 = 916;

@@ -4,7 +4,7 @@
 
 ## Solution 10.1
 
-**Type hierarchy and field lookup** · [`is_subtype`](../../crates/fastua/src/events.rs#L459), [`declared`](../../crates/fastua/src/events.rs#L484), [`field`](../../crates/fastua/src/events.rs#L474)
+**Type hierarchy and field lookup** · [`is_subtype`](../../crates/fastua/src/events.rs#L463), [`declared`](../../crates/fastua/src/events.rs#L488), [`field`](../../crates/fastua/src/events.rs#L478)
 
 **Approach, step by step:**
 
@@ -62,7 +62,7 @@ How it works:
 
 ## Solution 10.2
 
-**Parsing an EventFilter** · [`read_simple_operand`](../../crates/fastua/src/events.rs#L771), [`parse_filter`](../../crates/fastua/src/events.rs#L811)
+**Parsing an EventFilter** · [`read_simple_operand`](../../crates/fastua/src/events.rs#L764), [`parse_filter`](../../crates/fastua/src/events.rs#L804)
 
 **Approach, step by step:**
 
@@ -182,7 +182,7 @@ How it works:
 
 ## Solution 10.3
 
-**Like** · [`like`](../../crates/fastua/src/events.rs#L930)
+**Like** · [`like`](../../crates/fastua/src/events.rs#L923)
 
 **Approach, step by step:**
 
@@ -240,7 +240,7 @@ How it works:
 
 ## Solution 10.4
 
-**Three-valued evaluation** · [`compare`](../../crates/fastua/src/events.rs#L884), [`EventFilter::eval`](../../crates/fastua/src/events.rs#L982)
+**Three-valued evaluation** · [`compare`](../../crates/fastua/src/events.rs#L877), [`EventFilter::eval`](../../crates/fastua/src/events.rs#L975)
 
 **Approach, step by step:**
 
@@ -339,7 +339,7 @@ How it works:
 
 ## Solution 10.5
 
-**The event bus** · [`EventBus::emit`](../../crates/fastua/src/events.rs#L617), [`EventBus::since`](../../crates/fastua/src/events.rs#L645)
+**The event bus** · [`EventBus::emit`](../../crates/fastua/src/events.rs#L621), [`EventBus::since`](../../crates/fastua/src/events.rs#L649)
 
 **Approach, step by step:**
 
@@ -398,7 +398,7 @@ How it works:
 
 ## Solution 10.6
 
-**Event queues with overflow events** · [`EventItem::poll`](../../crates/fastua/src/events.rs#L1132), [`EventItem::push`](../../crates/fastua/src/events.rs#L1161), [`EventItem::overflow`](../../crates/fastua/src/events.rs#L1187)
+**Event queues with overflow events** · [`EventItem::poll`](../../crates/fastua/src/events.rs#L1125), [`EventItem::push`](../../crates/fastua/src/events.rs#L1154), [`EventItem::overflow`](../../crates/fastua/src/events.rs#L1180)
 
 **Approach, step by step:**
 
@@ -493,7 +493,7 @@ How it works:
 
 ## Solution 10.7
 
-**Call** · [`call_method`](../../crates/fastua/src/sub_services.rs#L610), [`subscription_argument`](../../crates/fastua/src/sub_services.rs#L683)
+**Call** · [`call_method`](../../crates/fastua/src/sub_services.rs#L611), [`subscription_argument`](../../crates/fastua/src/sub_services.rs#L684)
 
 **Approach, step by step:**
 

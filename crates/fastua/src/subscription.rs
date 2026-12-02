@@ -17,6 +17,12 @@ use crate::address_space::{encode_server_status, AddressSpace, NodeKind, ValueSo
 use crate::codec::Writer;
 use crate::events::{EventFilter, EventItem};
 use crate::server::Limits;
+use crate::types::status::{
+    BAD_DEADBAND_FILTER_INVALID, BAD_FILTER_NOT_ALLOWED, BAD_MONITORED_ITEM_FILTER_INVALID,
+    BAD_MONITORED_ITEM_FILTER_UNSUPPORTED, BAD_MONITORED_ITEM_ID_INVALID, BAD_MONITORING_MODE_INVALID,
+    BAD_NO_SUBSCRIPTION, BAD_SEQUENCE_NUMBER_UNKNOWN, BAD_SUBSCRIPTION_ID_INVALID, BAD_TOO_MANY_MONITORED_ITEMS,
+    BAD_TOO_MANY_PUBLISH_REQUESTS,
+};
 use crate::types::*;
 use crate::value::{self, ValueCell, ENCODED_MAX, NO_SOURCE_TS};
 use std::collections::VecDeque;
@@ -80,24 +86,6 @@ fn ms_to_ns(ms: f64) -> u64 {
 fn next_seq(s: u32) -> u32 {
     s.checked_add(1).unwrap_or(1)
 }
-
-pub mod codes {
-    pub const BAD_SUBSCRIPTION_ID_INVALID: u32 = 0x8028_0000;
-    pub const BAD_NO_SUBSCRIPTION: u32 = 0x8079_0000;
-    pub const BAD_TOO_MANY_SUBSCRIPTIONS: u32 = 0x8077_0000;
-    pub const BAD_TOO_MANY_PUBLISH_REQUESTS: u32 = 0x8078_0000;
-    pub const BAD_MESSAGE_NOT_AVAILABLE: u32 = 0x807B_0000;
-    pub const BAD_SEQUENCE_NUMBER_UNKNOWN: u32 = 0x807A_0000;
-    pub const BAD_MONITORED_ITEM_ID_INVALID: u32 = 0x8042_0000;
-    pub const BAD_MONITORING_MODE_INVALID: u32 = 0x8041_0000;
-    pub const BAD_MONITORED_ITEM_FILTER_INVALID: u32 = 0x8043_0000;
-    pub const BAD_MONITORED_ITEM_FILTER_UNSUPPORTED: u32 = 0x8044_0000;
-    pub const BAD_FILTER_NOT_ALLOWED: u32 = 0x8045_0000;
-    pub const BAD_DEADBAND_FILTER_INVALID: u32 = 0x808E_0000;
-    pub const BAD_TOO_MANY_MONITORED_ITEMS: u32 = 0x80DB_0000;
-    pub const GOOD_SUBSCRIPTION_TRANSFERRED: u32 = 0x002D_0000;
-}
-use codes::*;
 
 // ---------------------------------------------------------------- items
 

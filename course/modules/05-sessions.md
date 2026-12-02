@@ -42,7 +42,7 @@ Requests that need a session and come without a valid token get `BadSessionIdInv
 
 ### 2.1 Dispatch
 
-`channel.rs` calls [`dispatch`](../../crates/fastua/src/services.rs#L276) with a `Ctx` (server, channel id and security, the connection's cached session and snapshot, the connection state) and the request body:
+`channel.rs` calls [`dispatch`](../../crates/fastua/src/services.rs#L277) with a `Ctx` (server, channel id and security, the connection's cached session and snapshot, the connection state) and the request body:
 
 1. decode the type NodeId and the RequestHeader; if that fails, answer `ServiceFault(BadDecodingError)`;
 2. `match` the type id to a handler `fn(&mut Ctx, &RequestHeader, &mut Reader, &mut Writer) -> SResult` (`SResult = Result<(), u32>`);
@@ -52,11 +52,11 @@ Handlers write their response directly into the send buffer, starting with `begi
 
 ### 2.2 The RequestHeader fast path
 
-fastua issues authentication tokens as Guid NodeIds (16 random bytes): decoding one needs no heap allocation, unlike a ByteString token. Nearly every request therefore has a 46-byte header with a fixed layout: Guid token (19 bytes), timestamp, handle, return diagnostics, null AuditEntryId (`FF FF FF FF`), timeout hint, null AdditionalHeader (`00 00 00`). [`RequestHeader::decode`](../../crates/fastua/src/services.rs#L77) recognises it with one `peek::<46>()` and three comparisons, and falls back to the field-by-field decoder otherwise. It also takes the ResponseHeader timestamp from the **coarse** clock (`CLOCK_REALTIME_COARSE`, 1-4 ms resolution, a few nanoseconds to read): reading the precise clock cost 24 to 31 ns, a third of a Read at the time.
+fastua issues authentication tokens as Guid NodeIds (16 random bytes): decoding one needs no heap allocation, unlike a ByteString token. Nearly every request therefore has a 46-byte header with a fixed layout: Guid token (19 bytes), timestamp, handle, return diagnostics, null AuditEntryId (`FF FF FF FF`), timeout hint, null AdditionalHeader (`00 00 00`). [`RequestHeader::decode`](../../crates/fastua/src/services.rs#L78) recognises it with one `peek::<46>()` and three comparisons, and falls back to the field-by-field decoder otherwise. It also takes the ResponseHeader timestamp from the **coarse** clock (`CLOCK_REALTIME_COARSE`, 1-4 ms resolution, a few nanoseconds to read): reading the precise clock cost 24 to 31 ns, a third of a Read at the time.
 
 ### 2.3 The session on every request
 
-[`session_ref`](../../crates/fastua/src/services.rs#L364) resolves the session of a request:
+[`session_ref`](../../crates/fastua/src/services.rs#L365) resolves the session of a request:
 
 - the connection keeps the last session it used (`ctx.session`); if its token matches, no lookup at all. Otherwise one lookup in the server's table (a mutex-protected `FxHashMap<NodeId, Arc<Session>>`), and the result is cached;
 - a session marked `closed` (closed or expired by another thread) is refused and dropped from the cache;

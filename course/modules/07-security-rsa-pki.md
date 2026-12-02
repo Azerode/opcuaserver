@@ -118,7 +118,7 @@ HMAC is `H((K ⊕ opad) | H((K ⊕ ipad) | message))`. The key blocks `K ⊕ ipa
 
 [`Connection::open_channel_inner`](../../crates/fastua/src/channel.rs#L617) reads the asymmetric header, picks the policy (it must be enabled on an endpoint, and must not change on a renewal), then calls [`Connection::unprotect_asymmetric`](../../crates/fastua/src/channel.rs#L527), which checks in this order:
 
-1. a SenderCertificate is present, and it passes [`Pki::validate_application`](../../crates/fastua/src/pki.rs#L463) (the failure code is sent to the client in an ERR message);
+1. a SenderCertificate is present, and it passes [`Pki::validate_application`](../../crates/fastua/src/pki.rs#L453) (the failure code is sent to the client in an ERR message);
 2. its key size is within the policy's 2048 to 4096 bits;
 3. the thumbprint is the server's own certificate thumbprint (the client encrypted for **this** server);
 4. on a renewal, the certificate is the one of the channel;
@@ -134,15 +134,15 @@ On receive, [`Connection::unprotect`](../../crates/fastua/src/channel.rs#L863) d
 
 ### 2.8 The certificate store
 
-[`TrustStore`](../../crates/fastua/src/pki.rs#L185) is one directory tree (`trusted/certs`, `trusted/crl`, `issuers/certs`, `issuers/crl`, `rejected/certs`). Its `lists` method keeps the files in memory and reads them again only when the modification time of one of the directories changed: trusting a client is a file move, with no restart. [`split_chain`](../../crates/fastua/src/pki.rs#L43) cuts SenderCertificate into DER certificates using [`der_len`](../../crates/fastua/src/pki.rs#L63), at most 16. [`TrustStore::validate`](../../crates/fastua/src/pki.rs#L246) then:
+[`TrustStore`](../../crates/fastua/src/pki.rs#L175) is one directory tree (`trusted/certs`, `trusted/crl`, `issuers/certs`, `issuers/crl`, `rejected/certs`). Its `lists` method keeps the files in memory and reads them again only when the modification time of one of the directories changed: trusting a client is a file move, with no restart. [`split_chain`](../../crates/fastua/src/pki.rs#L33) cuts SenderCertificate into DER certificates using [`der_len`](../../crates/fastua/src/pki.rs#L53), at most 16. [`TrustStore::validate`](../../crates/fastua/src/pki.rs#L236) then:
 
-1. builds the chain from the leaf: each step looks, among the certificates sent by the client, the trusted ones and the issuers, for one whose subject is the current issuer and whose key verifies the current signature ([`signed_by`](../../crates/fastua/src/pki.rs#L166)); a self-signed certificate ends the chain (its own signature must verify); no issuer found, or more than 8 levels, is `BadCertificateChainIncomplete`;
+1. builds the chain from the leaf: each step looks, among the certificates sent by the client, the trusted ones and the issuers, for one whose subject is the current issuer and whose key verifies the current signature ([`signed_by`](../../crates/fastua/src/pki.rs#L156)); a self-signed certificate ends the chain (its own signature must verify); no issuer found, or more than 8 levels, is `BadCertificateChainIncomplete`;
 2. checks trust: the leaf or one of the CAs of the chain is, byte for byte, in `trusted/certs`; otherwise the leaf is copied to `rejected/certs/<thumbprint>.der` and the answer is `BadCertificateUntrusted`;
 3. checks validity periods (`BadCertificateTimeInvalid` for the leaf, `BadCertificateIssuerTimeInvalid` for a CA);
 4. checks usages: for an application certificate, digitalSignature and (except for ECC keys, which do not encipher) keyEncipherment or dataEncipherment; for each CA, the CA flag and keyCertSign;
 5. checks revocation: for each certificate signed by a CA, a CRL issued **and signed** by that CA must exist (`…RevocationUnknown`) and must not list its serial number (`…Revoked`).
 
-SHA-1 and MD5 signatures on certificates are refused ([`verification_alg`](../../crates/fastua/src/pki.rs#L142) knows only SHA-2 RSA, PSS, ECDSA and Ed25519).
+SHA-1 and MD5 signatures on certificates are refused ([`verification_alg`](../../crates/fastua/src/pki.rs#L132) knows only SHA-2 RSA, PSS, ECDSA and Ed25519).
 
 ## 3. Exercises
 
@@ -341,5 +341,5 @@ Validate: `cargo test -p fastua --lib pki::tests::self_signed_client_trust_flow`
 - The test `ca_issued_certificate_with_crl` sleeps 20 ms before writing a CRL. What would go wrong without it on a file system with a coarse modification time?
 - Why does `unprotect_asymmetric` check the receiver thumbprint **before** decrypting, when a wrong thumbprint would make decryption fail anyway?
 - Every chunk of a token is encrypted with the same AES-CBC IV. What would leak if the sequence header did not change from one chunk to the next?
-- The user name token is encrypted with the server's RSA key in a legacy format, `length | password | serverNonce` ([`decrypt_secret`](../../crates/fastua/src/services.rs#L614) in `services.rs`). Why does the server nonce have to be inside the encrypted secret?
+- The user name token is encrypted with the server's RSA key in a legacy format, `length | password | serverNonce` ([`decrypt_secret`](../../crates/fastua/src/services.rs#L611) in `services.rs`). Why does the server nonce have to be inside the encrypted secret?
 - Module 8 replaces RSA with ephemeral elliptic-curve keys: compare what each side must keep secret, and for how long.
