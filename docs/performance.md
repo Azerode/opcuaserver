@@ -190,6 +190,6 @@ Attempts that did not improve the measurements are not kept, but their result is
 
 - `cargo run --release --example bench` prints the cost of a Read in the service layer, the loopback round-trip latency, the secure channel costs, the subscription engine cost per item and the write → notification latency. Each measure is the best of 7 runs.
 - GitHub runners vary a lot from one job to another (x86 loopback round trip from 7.7 to 30 µs, service from 36 to 54 ns): only compare numbers from **one run**.
-- Before keeping an optimisation, both binaries are compared in an interleaved A/B on the same machine.
+- Before keeping an optimisation, both binaries are compared in an interleaved A/B on the same machine. `python3 crates/fastua/tools/bench_ab.py BASE_BENCH HEAD_BENCH` runs two `bench` binaries alternately, keeps the best of each measure and flags CPU measures that moved by more than 5 %. `crates/fastua/tools/asm_diff.sh BASE HEAD` says whether two builds have the same machine code, addresses ignored: a purely structural change (renames, moved functions, named constants) gives identical code. The CI job `bench-ab` runs both on every pull request (base branch against the PR, x86_64 and aarch64) and puts the results in the job summary.
 - `cargo test --release --test https latency -- --ignored --nocapture` measures the HTTPS round trip.
 - Every number above is loopback on one machine. For a real network (client and server on two machines), for hours of sustained load, or with limited CPU and memory, see [Load testing](load-testing.md).
