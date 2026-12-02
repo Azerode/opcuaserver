@@ -283,7 +283,7 @@ How it works:
 
 ## Solution R.8
 
-**Sharing between threads: a Mutex that survives a panic** · [`History::lock`](../../crates/fastua/src/history.rs#L196)
+**Sharing between threads: a Mutex that survives a panic** · [`History::lock`](../../crates/fastua/src/history.rs#L385)
 
 **Approach, step by step:**
 
@@ -431,7 +431,7 @@ How it works:
 
 ## Solution R.11
 
-**Writing a test** · [`tests::count_and_transitions_on_strings`](../../crates/fastua/src/aggregates.rs#L822)
+**Writing a test** · [`tests::count_and_transitions_on_strings`](../../crates/fastua/src/aggregates.rs#L892)
 
 **Approach, step by step:**
 

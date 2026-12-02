@@ -145,7 +145,14 @@ impl AggState {
             };
         };
         h.window_with(s, e, |w| {
-            crate::aggregates::compute(self.aggregate, h.kind(), false, &self.config, s, e, false, s, w)
+            crate::aggregates::compute(
+                self.aggregate,
+                h.kind(),
+                false,
+                &self.config,
+                crate::aggregates::Interval { start: s, end: e, partial: false, ts: s },
+                w,
+            )
         })
     }
 }

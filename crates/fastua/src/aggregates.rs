@@ -228,53 +228,26 @@ pub fn interval_count(start: i64, end: i64, interval_ms: f64) -> usize {
     }
 }
 
-/// Computes `agg` over `[start, end)`; `ts` is the reported timestamp.
-#[allow(clippy::too_many_arguments)]
-pub fn compute(
-    agg: u32,
-    kind: u8,
-    stepped: bool,
-    cfg: &Config,
-    start: i64,
-    end: i64,
-    partial: bool,
-    ts: i64,
-    w: &Window,
-) -> Sample {
-    let c = Calc { kind, stepped: stepped || value::bits_as_f64(kind, 0).is_none(), cfg, start, end, w };
-    let partial_bit = if partial { PARTIAL } else { 0 };
-    let out =
-        |value: Variant, status: u32| Sample { value, status: status | partial_bit, source_ts: ts, server_ts: ts };
-    let no_data = || Sample { value: Variant::Empty, status: status::BAD_NO_DATA, source_ts: ts, server_ts: ts };
-    let dbl = Variant::Double;
-    let same_type = |f: f64| value::variant_from_f64(kind, f).unwrap_or(Variant::Double(f));
+/// The interval an aggregate is computed over: `[start, end)`, whether it
+/// is shorter than the processing interval (`partial`) and the timestamp
+/// of its results (`ts`).
+#[derive(Clone, Copy, Debug)]
+pub struct Interval {
+    pub start: i64,
+    pub end: i64,
+    pub partial: bool,
+    pub ts: i64,
+}
+
+/// Computes `agg` over the interval `iv`.
+pub fn compute(agg: u32, kind: u8, stepped: bool, cfg: &Config, iv: Interval, w: &Window) -> Sample {
+    let stepped = stepped || value::bits_as_f64(kind, 0).is_none();
+    let c = Calc { kind, stepped, cfg, start: iv.start, end: iv.end, w };
+    let o = Out { kind, ts: iv.ts, partial_bit: if iv.partial { PARTIAL } else { 0 } };
     match agg {
-        // Interpolative: the value at the start of the interval.
-        id::INTERPOLATIVE => match c.at(start) {
-            Some((v, st, exact)) => out(v, if exact { st } else { st | INTERPOLATED }),
-            None => no_data(),
-        },
-        id::AVERAGE => {
-            let (sum, n) = c.good_values().fold((0.0, 0usize), |(s, n), v| (s + v.1, n + 1));
-            if n == 0 {
-                return no_data();
-            }
-            out(dbl(sum / n as f64), c.count_status() | CALCULATED)
-        }
-        id::TIME_AVERAGE | id::TOTAL | id::TIME_AVERAGE2 | id::TOTAL2 => {
-            let v2 = matches!(agg, id::TIME_AVERAGE2 | id::TOTAL2);
-            let Some((area, duration, st)) = c.area(v2) else { return no_data() };
-            if duration <= 0.0 {
-                return no_data();
-            }
-            let avg = area / duration;
-            let v = if matches!(agg, id::TIME_AVERAGE | id::TIME_AVERAGE2) {
-                avg
-            } else {
-                avg * (if v2 { duration } else { c.span_s() })
-            };
-            out(dbl(v), st | CALCULATED)
-        }
+        id::INTERPOLATIVE => o.bound(c.at(iv.start)),
+        id::AVERAGE => c.average(&o),
+        id::TIME_AVERAGE | id::TOTAL | id::TIME_AVERAGE2 | id::TOTAL2 => c.time_average_or_total(agg, &o),
         id::MINIMUM
         | id::MAXIMUM
         | id::MINIMUM_ACTUAL_TIME
@@ -284,127 +257,217 @@ pub fn compute(
         | id::MAXIMUM2
         | id::MINIMUM_ACTUAL_TIME2
         | id::MAXIMUM_ACTUAL_TIME2
-        | id::RANGE2 => {
-            let st = c.count_status();
-            let Some(e) = c.extreme(agg) else { return no_data() };
-            let multi = if e.multi { MULTI_VALUE } else { 0 };
-            let mut s = out(same_type(e.value), st | CALCULATED | multi);
-            if let Some(at) = e.at {
-                s.source_ts = at;
-                s.server_ts = at;
+        | id::RANGE2 => c.minimum_maximum_range(agg, &o),
+        id::ANNOTATION_COUNT => o.calculated(Variant::Int32(0), status::GOOD),
+        id::COUNT => c.count(&o),
+        id::DURATION_IN_STATE_ZERO | id::DURATION_IN_STATE_NON_ZERO => c.duration_in_state(agg, &o),
+        id::NUMBER_OF_TRANSITIONS => c.number_of_transitions(&o),
+        id::START | id::END => c.start_or_end(agg, &o),
+        id::DELTA => c.delta(&o),
+        id::START_BOUND => o.bound(c.at(iv.start)),
+        id::END_BOUND => o.bound(c.at(iv.end)),
+        id::DELTA_BOUNDS => c.delta_bounds(&o),
+        id::DURATION_GOOD..=id::PERCENT_BAD => c.quality_duration(agg, &o),
+        id::WORST_QUALITY | id::WORST_QUALITY2 => c.worst_quality(agg, &o),
+        id::STANDARD_DEVIATION_SAMPLE..=id::VARIANCE_POPULATION => c.statistics(agg, &o),
+        _ => o.with_status(Variant::Empty, status::BAD_AGGREGATE_NOT_SUPPORTED),
+    }
+}
+
+/// How the results of one interval are built.
+struct Out {
+    /// The variable's type, for the results of the same type.
+    kind: u8,
+    ts: i64,
+    /// `PARTIAL` when the interval is partial.
+    partial_bit: u32,
+}
+
+impl Out {
+    /// A result at `ts`, with the partial bit.
+    fn sample(&self, value: Variant, status: u32) -> Sample {
+        Sample { value, status: status | self.partial_bit, source_ts: self.ts, server_ts: self.ts }
+    }
+
+    /// A computed result.
+    fn calculated(&self, value: Variant, status: u32) -> Sample {
+        self.sample(value, status | CALCULATED)
+    }
+
+    /// A status alone at `ts` (no partial bit): no data, unsupported.
+    fn with_status(&self, value: Variant, status: u32) -> Sample {
+        Sample { value, status, source_ts: self.ts, server_ts: self.ts }
+    }
+
+    fn no_data(&self) -> Sample {
+        self.with_status(Variant::Empty, status::BAD_NO_DATA)
+    }
+
+    /// `f` in the variable's type, or a Double.
+    fn same_type(&self, f: f64) -> Variant {
+        value::variant_from_f64(self.kind, f).unwrap_or(Variant::Double(f))
+    }
+
+    /// Interpolative and the bounds: the value at a time, `INTERPOLATED`
+    /// unless it is a raw value.
+    fn bound(&self, at: Option<(Variant, u32, bool)>) -> Sample {
+        match at {
+            Some((v, st, exact)) => self.sample(v, if exact { st } else { st | INTERPOLATED }),
+            None => self.no_data(),
+        }
+    }
+}
+
+/// The aggregate families, one method each.
+impl Calc<'_> {
+    fn average(&self, o: &Out) -> Sample {
+        let (sum, n) = self.good_values().fold((0.0, 0usize), |(s, n), v| (s + v.1, n + 1));
+        if n == 0 {
+            return o.no_data();
+        }
+        o.calculated(Variant::Double(sum / n as f64), self.count_status())
+    }
+
+    /// TimeAverage and Total (and their `2` versions, which leave the bad
+    /// periods out).
+    fn time_average_or_total(&self, agg: u32, o: &Out) -> Sample {
+        let v2 = matches!(agg, id::TIME_AVERAGE2 | id::TOTAL2);
+        let Some((area, duration, st)) = self.area(v2) else { return o.no_data() };
+        if duration <= 0.0 {
+            return o.no_data();
+        }
+        let avg = area / duration;
+        let v = if matches!(agg, id::TIME_AVERAGE | id::TIME_AVERAGE2) {
+            avg
+        } else {
+            avg * (if v2 { duration } else { self.span_s() })
+        };
+        o.calculated(Variant::Double(v), st)
+    }
+
+    fn minimum_maximum_range(&self, agg: u32, o: &Out) -> Sample {
+        let st = self.count_status();
+        let Some(e) = self.extreme(agg) else { return o.no_data() };
+        let multi = if e.multi { MULTI_VALUE } else { 0 };
+        let mut s = o.calculated(o.same_type(e.value), st | multi);
+        if let Some(at) = e.at {
+            s.source_ts = at;
+            s.server_ts = at;
+        }
+        s
+    }
+
+    /// Count looks at the raw values, not at their numeric form: it
+    /// accepts every type (`accepts`).
+    fn count(&self, o: &Out) -> Sample {
+        let n = self.w.values.iter().filter(|s| self.counts_as_good(s.status)).count();
+        o.calculated(Variant::Int32(n as i32), self.count_status_or_good())
+    }
+
+    fn duration_in_state(&self, agg: u32, o: &Out) -> Sample {
+        let zero = agg == id::DURATION_IN_STATE_ZERO;
+        let d = self.state_duration(|f| (f == 0.0) == zero);
+        o.calculated(Variant::Double(d), self.duration_status())
+    }
+
+    /// Changes of value between consecutive good raw values, counting from
+    /// the last good value before the interval. Any type, like Count.
+    fn number_of_transitions(&self, o: &Out) -> Sample {
+        let mut last = self.w.before.filter(|s| self.counts_as_good(s.status)).map(|s| &s.value);
+        let mut n = 0;
+        for s in self.w.values.iter().filter(|s| self.counts_as_good(s.status)) {
+            if last.is_some_and(|l| *l != s.value) {
+                n += 1;
             }
-            s
+            last = Some(&s.value);
         }
-        id::ANNOTATION_COUNT => out(Variant::Int32(0), status::GOOD | CALCULATED),
-        // Count and NumberOfTransitions accept every type (`accepts`): they
-        // look at the raw values, not at their numeric form.
-        id::COUNT => {
-            let n = c.w.values.iter().filter(|s| c.counts_as_good(s.status)).count();
-            out(Variant::Int32(n as i32), c.count_status_or_good() | CALCULATED)
+        o.calculated(Variant::Int32(n), self.count_status_or_good())
+    }
+
+    /// The first or last good raw value, with its own timestamp.
+    fn start_or_end(&self, agg: u32, o: &Out) -> Sample {
+        let mut good = self.w.values.iter().filter(|s| self.counts_as_good(s.status));
+        let s = if agg == id::START { good.next() } else { good.next_back() };
+        match s {
+            Some(s) => Sample {
+                value: s.value.clone(),
+                status: s.status | o.partial_bit,
+                source_ts: s.source_ts,
+                server_ts: s.source_ts,
+            },
+            None => o.no_data(),
         }
-        id::DURATION_IN_STATE_ZERO | id::DURATION_IN_STATE_NON_ZERO => {
-            let zero = agg == id::DURATION_IN_STATE_ZERO;
-            let d = c.state_duration(|f| (f == 0.0) == zero);
-            out(dbl(d), c.duration_status() | CALCULATED)
+    }
+
+    fn delta(&self, o: &Out) -> Sample {
+        let mut good = self.good_values();
+        let first = good.next();
+        let last = good.last().or(first);
+        match (first, last) {
+            (Some(a), Some(b)) => o.calculated(o.same_type(b.1 - a.1), self.count_status()),
+            _ => o.no_data(),
         }
-        id::NUMBER_OF_TRANSITIONS => {
-            let mut last = c.w.before.filter(|s| c.counts_as_good(s.status)).map(|s| &s.value);
-            let mut n = 0;
-            for s in c.w.values.iter().filter(|s| c.counts_as_good(s.status)) {
-                if last.is_some_and(|l| *l != s.value) {
-                    n += 1;
-                }
-                last = Some(&s.value);
-            }
-            out(Variant::Int32(n), c.count_status_or_good() | CALCULATED)
+    }
+
+    /// The value at the end minus the value at the start, with the worse
+    /// of their two statuses.
+    fn delta_bounds(&self, o: &Out) -> Sample {
+        let (Some((a, sa, _)), Some((b, sb, _))) = (self.at(self.start), self.at(self.end)) else {
+            return o.no_data();
+        };
+        match (value::variant_as_f64(&a), value::variant_as_f64(&b)) {
+            (Some(a), Some(b)) => o.calculated(o.same_type(b - a), worse(sa, sb) & 0xFFFF_0000),
+            _ => o.no_data(),
         }
-        id::START | id::END => {
-            let mut good = c.w.values.iter().filter(|s| c.counts_as_good(s.status));
-            let s = if agg == id::START { good.next() } else { good.next_back() };
-            match s {
-                Some(s) => Sample {
-                    value: s.value.clone(),
-                    status: s.status | partial_bit,
-                    source_ts: s.source_ts,
-                    server_ts: s.source_ts,
-                },
-                None => no_data(),
-            }
+    }
+
+    /// DurationGood, DurationBad (ms), PercentGood, PercentBad.
+    fn quality_duration(&self, agg: u32, o: &Out) -> Sample {
+        let (good, bad) = self.quality_durations();
+        let total = self.span_ms();
+        let v = match agg {
+            id::DURATION_GOOD => good,
+            id::DURATION_BAD => bad,
+            id::PERCENT_GOOD => 100.0 * good / total,
+            _ => 100.0 * bad / total,
+        };
+        o.calculated(Variant::Double(v), status::GOOD)
+    }
+
+    /// The worst status of the raw values (WorstQuality2 also counts the
+    /// value before the interval).
+    fn worst_quality(&self, agg: u32, o: &Out) -> Sample {
+        let mut worst = status::GOOD;
+        let mut seen = 0;
+        let bounds = if agg == id::WORST_QUALITY2 { self.w.before } else { None };
+        for s in bounds.into_iter().chain(self.w.values.iter()) {
+            worst = worse(worst, s.status);
+            seen += 1;
         }
-        id::DELTA => {
-            let mut good = c.good_values();
-            let first = good.next();
-            let last = good.last().or(first);
-            match (first, last) {
-                (Some(a), Some(b)) => out(same_type(b.1 - a.1), c.count_status() | CALCULATED),
-                _ => no_data(),
-            }
+        if seen == 0 {
+            return o.no_data();
         }
-        id::START_BOUND..=id::DELTA_BOUNDS => {
-            let bound = |t: i64| c.at(t);
-            match agg {
-                id::START_BOUND | id::END_BOUND => match bound(if agg == id::START_BOUND { start } else { end }) {
-                    Some((v, st, exact)) => out(v, if exact { st } else { st | INTERPOLATED }),
-                    None => no_data(),
-                },
-                _ => match (bound(start), bound(end)) {
-                    (Some((a, sa, _)), Some((b, sb, _))) => {
-                        match (value::variant_as_f64(&a), value::variant_as_f64(&b)) {
-                            (Some(a), Some(b)) => {
-                                let st = worse(sa, sb) & 0xFFFF_0000;
-                                out(same_type(b - a), st | CALCULATED)
-                            }
-                            _ => no_data(),
-                        }
-                    }
-                    _ => no_data(),
-                },
-            }
+        o.calculated(Variant::StatusCode(worst & 0xFFFF_0000), status::GOOD)
+    }
+
+    /// Standard deviation and variance, of a sample (n - 1) or of the
+    /// population (n).
+    fn statistics(&self, agg: u32, o: &Out) -> Sample {
+        let good = self.good_values();
+        let sample = matches!(agg, id::STANDARD_DEVIATION_SAMPLE | id::VARIANCE_SAMPLE);
+        let (sum, n) = good.clone().fold((0.0, 0usize), |(s, n), v| (s + v.1, n + 1));
+        if n == 0 || (sample && n < 2) {
+            return o.no_data();
         }
-        id::DURATION_GOOD..=id::PERCENT_BAD => {
-            let (good, bad) = c.quality_durations();
-            let total = c.span_ms();
-            let v = match agg {
-                id::DURATION_GOOD => good,
-                id::DURATION_BAD => bad,
-                id::PERCENT_GOOD => 100.0 * good / total,
-                _ => 100.0 * bad / total,
-            };
-            out(dbl(v), status::GOOD | CALCULATED)
-        }
-        id::WORST_QUALITY | id::WORST_QUALITY2 => {
-            let mut worst = status::GOOD;
-            let mut seen = 0;
-            let bounds = if agg == id::WORST_QUALITY2 { c.w.before } else { None };
-            for s in bounds.into_iter().chain(c.w.values.iter()) {
-                worst = worse(worst, s.status);
-                seen += 1;
-            }
-            if seen == 0 {
-                return no_data();
-            }
-            out(Variant::StatusCode(worst & 0xFFFF_0000), status::GOOD | CALCULATED)
-        }
-        id::STANDARD_DEVIATION_SAMPLE..=id::VARIANCE_POPULATION => {
-            let good = c.good_values();
-            let sample = matches!(agg, id::STANDARD_DEVIATION_SAMPLE | id::VARIANCE_SAMPLE);
-            let (sum, n) = good.clone().fold((0.0, 0usize), |(s, n), v| (s + v.1, n + 1));
-            if n == 0 || (sample && n < 2) {
-                return no_data();
-            }
-            let mean = sum / n as f64;
-            let ss: f64 = good.map(|s| (s.1 - mean).powi(2)).sum();
-            let var = ss / if sample { (n - 1) as f64 } else { n as f64 };
-            let v = if matches!(agg, id::STANDARD_DEVIATION_SAMPLE | id::STANDARD_DEVIATION_POPULATION) {
-                var.sqrt()
-            } else {
-                var
-            };
-            out(dbl(v), c.count_status() | CALCULATED)
-        }
-        _ => {
-            Sample { value: Variant::Empty, status: status::BAD_AGGREGATE_NOT_SUPPORTED, source_ts: ts, server_ts: ts }
-        }
+        let mean = sum / n as f64;
+        let ss: f64 = good.map(|s| (s.1 - mean).powi(2)).sum();
+        let var = ss / if sample { (n - 1) as f64 } else { n as f64 };
+        let v = if matches!(agg, id::STANDARD_DEVIATION_SAMPLE | id::STANDARD_DEVIATION_POPULATION) {
+            var.sqrt()
+        } else {
+            var
+        };
+        o.calculated(Variant::Double(v), self.count_status())
     }
 }
 
@@ -750,7 +813,14 @@ mod tests {
         let values: Vec<Sample> =
             data.iter().filter(|x| x.source_ts >= start * S && x.source_ts < end * S).cloned().collect();
         let w = Window { before, values: &values, after };
-        compute(agg, builtin::DOUBLE, false, &Config::default(), start * S, end * S, false, start * S, &w)
+        compute(
+            agg,
+            builtin::DOUBLE,
+            false,
+            &Config::default(),
+            Interval { start: start * S, end: end * S, partial: false, ts: start * S },
+            &w,
+        )
     }
 
     fn val(s: &Sample) -> f64 {
@@ -829,7 +899,16 @@ mod tests {
         let values = [st(1, "on"), st(2, "on"), st(3, "off"), st(4, "on")];
         let before = st(0, "off");
         let w = Window { before: Some(&before), values: &values, after: None };
-        let run = |agg| compute(agg, builtin::STRING, true, &Config::default(), 0, 10 * S, false, 0, &w);
+        let run = |agg| {
+            compute(
+                agg,
+                builtin::STRING,
+                true,
+                &Config::default(),
+                Interval { start: 0, end: 10 * S, partial: false, ts: 0 },
+                &w,
+            )
+        };
         assert_eq!(run(id::COUNT).value, Variant::Int32(4));
         // off -> on, on -> off, off -> on.
         assert_eq!(run(id::NUMBER_OF_TRANSITIONS).value, Variant::Int32(3));
@@ -845,7 +924,14 @@ mod tests {
         };
         let run = |agg, values: &[Sample]| {
             let w = Window { before: None, values, after: None };
-            compute(agg, builtin::DOUBLE, false, &Config::default(), 0, 10 * S, false, 0, &w)
+            compute(
+                agg,
+                builtin::DOUBLE,
+                false,
+                &Config::default(),
+                Interval { start: 0, end: 10 * S, partial: false, ts: 0 },
+                &w,
+            )
         };
         let all_nan = [dv(1, f64::NAN), dv(2, f64::NAN)];
         for agg in [id::MINIMUM, id::MAXIMUM_ACTUAL_TIME, id::RANGE, id::MINIMUM_ACTUAL_TIME2, id::MAXIMUM2] {

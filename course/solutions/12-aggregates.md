@@ -100,7 +100,7 @@ How it works:
 
 ## Solution 12.3
 
-**The value at a time** · [`Calc::at`](../../crates/fastua/src/aggregates.rs#L581)
+**The value at a time** · [`Calc::at`](../../crates/fastua/src/aggregates.rs#L644)
 
 **Approach, step by step:**
 
@@ -188,7 +188,7 @@ How it works:
 
 ## Solution 12.4
 
-**Time-weighted area** · [`Calc::area`](../../crates/fastua/src/aggregates.rs#L647)
+**Time-weighted area** · [`Calc::area`](../../crates/fastua/src/aggregates.rs#L710)
 
 **Approach, step by step:**
 
@@ -257,7 +257,7 @@ How it works:
 
 ## Solution 12.5
 
-**Quality and state durations** · [`Calc::share_status`](../../crates/fastua/src/aggregates.rs#L563), [`Calc::quality_durations`](../../crates/fastua/src/aggregates.rs#L694), [`Calc::state_duration`](../../crates/fastua/src/aggregates.rs#L712)
+**Quality and state durations** · [`Calc::share_status`](../../crates/fastua/src/aggregates.rs#L626), [`Calc::quality_durations`](../../crates/fastua/src/aggregates.rs#L757), [`Calc::state_duration`](../../crates/fastua/src/aggregates.rs#L775)
 
 **Approach, step by step:**
 
@@ -335,60 +335,23 @@ How it works:
 
 ## Solution 12.6
 
-**The dispatch** · [`compute`](../../crates/fastua/src/aggregates.rs#L233), [`Calc::extreme`](../../crates/fastua/src/aggregates.rs#L452), [`Calc::points_with_bounds`](../../crates/fastua/src/aggregates.rs#L504)
+**The dispatch** · [`compute`](../../crates/fastua/src/aggregates.rs#L243), [`Calc::average`](../../crates/fastua/src/aggregates.rs#L323), [`Calc::time_average_or_total`](../../crates/fastua/src/aggregates.rs#L333), [`Calc::minimum_maximum_range`](../../crates/fastua/src/aggregates.rs#L348), [`Calc::count`](../../crates/fastua/src/aggregates.rs#L362), [`Calc::duration_in_state`](../../crates/fastua/src/aggregates.rs#L367), [`Calc::number_of_transitions`](../../crates/fastua/src/aggregates.rs#L375), [`Calc::start_or_end`](../../crates/fastua/src/aggregates.rs#L388), [`Calc::delta`](../../crates/fastua/src/aggregates.rs#L402), [`Calc::delta_bounds`](../../crates/fastua/src/aggregates.rs#L414), [`Calc::quality_duration`](../../crates/fastua/src/aggregates.rs#L425), [`Calc::worst_quality`](../../crates/fastua/src/aggregates.rs#L439), [`Calc::statistics`](../../crates/fastua/src/aggregates.rs#L455), [`Calc::extreme`](../../crates/fastua/src/aggregates.rs#L515), [`Calc::points_with_bounds`](../../crates/fastua/src/aggregates.rs#L567)
 
 **Approach, step by step:**
 
-1. Build `Calc` and the two result closures.
-2. Write each family of the table in turn, running `basic_aggregates` after each. For Minimum/Maximum/Range, write `Calc::extreme` (value, time and "several matches" flag) and `Calc::points_with_bounds` first.
+1. Build `Calc` and the `Out` that stamps each result with `ts` and the partial bit.
+2. Write the match, then each family method in turn, running `basic_aggregates` after each. For Minimum/Maximum/Range, write `Calc::extreme` (value, time and "several matches" flag) and `Calc::points_with_bounds` first.
 3. Finish with `_ => BadAggregateNotSupported`.
 
 ```rust
-pub fn compute(
-    agg: u32,
-    kind: u8,
-    stepped: bool,
-    cfg: &Config,
-    start: i64,
-    end: i64,
-    partial: bool,
-    ts: i64,
-    w: &Window,
-) -> Sample {
-    let c = Calc { kind, stepped: stepped || value::bits_as_f64(kind, 0).is_none(), cfg, start, end, w };
-    let partial_bit = if partial { PARTIAL } else { 0 };
-    let out =
-        |value: Variant, status: u32| Sample { value, status: status | partial_bit, source_ts: ts, server_ts: ts };
-    let no_data = || Sample { value: Variant::Empty, status: status::BAD_NO_DATA, source_ts: ts, server_ts: ts };
-    let dbl = Variant::Double;
-    let same_type = |f: f64| value::variant_from_f64(kind, f).unwrap_or(Variant::Double(f));
+pub fn compute(agg: u32, kind: u8, stepped: bool, cfg: &Config, iv: Interval, w: &Window) -> Sample {
+    let stepped = stepped || value::bits_as_f64(kind, 0).is_none();
+    let c = Calc { kind, stepped, cfg, start: iv.start, end: iv.end, w };
+    let o = Out { kind, ts: iv.ts, partial_bit: if iv.partial { PARTIAL } else { 0 } };
     match agg {
-        // Interpolative: the value at the start of the interval.
-        id::INTERPOLATIVE => match c.at(start) {
-            Some((v, st, exact)) => out(v, if exact { st } else { st | INTERPOLATED }),
-            None => no_data(),
-        },
-        id::AVERAGE => {
-            let (sum, n) = c.good_values().fold((0.0, 0usize), |(s, n), v| (s + v.1, n + 1));
-            if n == 0 {
-                return no_data();
-            }
-            out(dbl(sum / n as f64), c.count_status() | CALCULATED)
-        }
-        id::TIME_AVERAGE | id::TOTAL | id::TIME_AVERAGE2 | id::TOTAL2 => {
-            let v2 = matches!(agg, id::TIME_AVERAGE2 | id::TOTAL2);
-            let Some((area, duration, st)) = c.area(v2) else { return no_data() };
-            if duration <= 0.0 {
-                return no_data();
-            }
-            let avg = area / duration;
-            let v = if matches!(agg, id::TIME_AVERAGE | id::TIME_AVERAGE2) {
-                avg
-            } else {
-                avg * (if v2 { duration } else { c.span_s() })
-            };
-            out(dbl(v), st | CALCULATED)
-        }
+        id::INTERPOLATIVE => o.bound(c.at(iv.start)),
+        id::AVERAGE => c.average(&o),
+        id::TIME_AVERAGE | id::TOTAL | id::TIME_AVERAGE2 | id::TOTAL2 => c.time_average_or_total(agg, &o),
         id::MINIMUM
         | id::MAXIMUM
         | id::MINIMUM_ACTUAL_TIME
@@ -398,129 +361,158 @@ pub fn compute(
         | id::MAXIMUM2
         | id::MINIMUM_ACTUAL_TIME2
         | id::MAXIMUM_ACTUAL_TIME2
-        | id::RANGE2 => {
-            let st = c.count_status();
-            let Some(e) = c.extreme(agg) else { return no_data() };
-            let multi = if e.multi { MULTI_VALUE } else { 0 };
-            let mut s = out(same_type(e.value), st | CALCULATED | multi);
-            if let Some(at) = e.at {
-                s.source_ts = at;
-                s.server_ts = at;
-            }
-            s
-        }
-        id::ANNOTATION_COUNT => out(Variant::Int32(0), status::GOOD | CALCULATED),
-        // Count and NumberOfTransitions accept every type (`accepts`): they
-        // look at the raw values, not at their numeric form.
-        id::COUNT => {
-            let n = c.w.values.iter().filter(|s| c.counts_as_good(s.status)).count();
-            out(Variant::Int32(n as i32), c.count_status_or_good() | CALCULATED)
-        }
-        id::DURATION_IN_STATE_ZERO | id::DURATION_IN_STATE_NON_ZERO => {
-            let zero = agg == id::DURATION_IN_STATE_ZERO;
-            let d = c.state_duration(|f| (f == 0.0) == zero);
-            out(dbl(d), c.duration_status() | CALCULATED)
-        }
-        id::NUMBER_OF_TRANSITIONS => {
-            let mut last = c.w.before.filter(|s| c.counts_as_good(s.status)).map(|s| &s.value);
-            let mut n = 0;
-            for s in c.w.values.iter().filter(|s| c.counts_as_good(s.status)) {
-                if last.is_some_and(|l| *l != s.value) {
-                    n += 1;
-                }
-                last = Some(&s.value);
-            }
-            out(Variant::Int32(n), c.count_status_or_good() | CALCULATED)
-        }
-        id::START | id::END => {
-            let mut good = c.w.values.iter().filter(|s| c.counts_as_good(s.status));
-            let s = if agg == id::START { good.next() } else { good.next_back() };
-            match s {
-                Some(s) => Sample {
-                    value: s.value.clone(),
-                    status: s.status | partial_bit,
-                    source_ts: s.source_ts,
-                    server_ts: s.source_ts,
-                },
-                None => no_data(),
-            }
-        }
-        id::DELTA => {
-            let mut good = c.good_values();
-            let first = good.next();
-            let last = good.last().or(first);
-            match (first, last) {
-                (Some(a), Some(b)) => out(same_type(b.1 - a.1), c.count_status() | CALCULATED),
-                _ => no_data(),
-            }
-        }
-        id::START_BOUND..=id::DELTA_BOUNDS => {
-            let bound = |t: i64| c.at(t);
-            match agg {
-                id::START_BOUND | id::END_BOUND => match bound(if agg == id::START_BOUND { start } else { end }) {
-                    Some((v, st, exact)) => out(v, if exact { st } else { st | INTERPOLATED }),
-                    None => no_data(),
-                },
-                _ => match (bound(start), bound(end)) {
-                    (Some((a, sa, _)), Some((b, sb, _))) => {
-                        match (value::variant_as_f64(&a), value::variant_as_f64(&b)) {
-                            (Some(a), Some(b)) => {
-                                let st = worse(sa, sb) & 0xFFFF_0000;
-                                out(same_type(b - a), st | CALCULATED)
-                            }
-                            _ => no_data(),
-                        }
-                    }
-                    _ => no_data(),
-                },
-            }
-        }
-        id::DURATION_GOOD..=id::PERCENT_BAD => {
-            let (good, bad) = c.quality_durations();
-            let total = c.span_ms();
-            let v = match agg {
-                id::DURATION_GOOD => good,
-                id::DURATION_BAD => bad,
-                id::PERCENT_GOOD => 100.0 * good / total,
-                _ => 100.0 * bad / total,
-            };
-            out(dbl(v), status::GOOD | CALCULATED)
-        }
-        id::WORST_QUALITY | id::WORST_QUALITY2 => {
-            let mut worst = status::GOOD;
-            let mut seen = 0;
-            let bounds = if agg == id::WORST_QUALITY2 { c.w.before } else { None };
-            for s in bounds.into_iter().chain(c.w.values.iter()) {
-                worst = worse(worst, s.status);
-                seen += 1;
-            }
-            if seen == 0 {
-                return no_data();
-            }
-            out(Variant::StatusCode(worst & 0xFFFF_0000), status::GOOD | CALCULATED)
-        }
-        id::STANDARD_DEVIATION_SAMPLE..=id::VARIANCE_POPULATION => {
-            let good = c.good_values();
-            let sample = matches!(agg, id::STANDARD_DEVIATION_SAMPLE | id::VARIANCE_SAMPLE);
-            let (sum, n) = good.clone().fold((0.0, 0usize), |(s, n), v| (s + v.1, n + 1));
-            if n == 0 || (sample && n < 2) {
-                return no_data();
-            }
-            let mean = sum / n as f64;
-            let ss: f64 = good.map(|s| (s.1 - mean).powi(2)).sum();
-            let var = ss / if sample { (n - 1) as f64 } else { n as f64 };
-            let v = if matches!(agg, id::STANDARD_DEVIATION_SAMPLE | id::STANDARD_DEVIATION_POPULATION) {
-                var.sqrt()
-            } else {
-                var
-            };
-            out(dbl(v), c.count_status() | CALCULATED)
-        }
-        _ => {
-            Sample { value: Variant::Empty, status: status::BAD_AGGREGATE_NOT_SUPPORTED, source_ts: ts, server_ts: ts }
-        }
+        | id::RANGE2 => c.minimum_maximum_range(agg, &o),
+        id::ANNOTATION_COUNT => o.calculated(Variant::Int32(0), status::GOOD),
+        id::COUNT => c.count(&o),
+        id::DURATION_IN_STATE_ZERO | id::DURATION_IN_STATE_NON_ZERO => c.duration_in_state(agg, &o),
+        id::NUMBER_OF_TRANSITIONS => c.number_of_transitions(&o),
+        id::START | id::END => c.start_or_end(agg, &o),
+        id::DELTA => c.delta(&o),
+        id::START_BOUND => o.bound(c.at(iv.start)),
+        id::END_BOUND => o.bound(c.at(iv.end)),
+        id::DELTA_BOUNDS => c.delta_bounds(&o),
+        id::DURATION_GOOD..=id::PERCENT_BAD => c.quality_duration(agg, &o),
+        id::WORST_QUALITY | id::WORST_QUALITY2 => c.worst_quality(agg, &o),
+        id::STANDARD_DEVIATION_SAMPLE..=id::VARIANCE_POPULATION => c.statistics(agg, &o),
+        _ => o.with_status(Variant::Empty, status::BAD_AGGREGATE_NOT_SUPPORTED),
     }
 }
+
+    fn average(&self, o: &Out) -> Sample {
+        let (sum, n) = self.good_values().fold((0.0, 0usize), |(s, n), v| (s + v.1, n + 1));
+        if n == 0 {
+            return o.no_data();
+        }
+        o.calculated(Variant::Double(sum / n as f64), self.count_status())
+    }
+
+    fn time_average_or_total(&self, agg: u32, o: &Out) -> Sample {
+        let v2 = matches!(agg, id::TIME_AVERAGE2 | id::TOTAL2);
+        let Some((area, duration, st)) = self.area(v2) else { return o.no_data() };
+        if duration <= 0.0 {
+            return o.no_data();
+        }
+        let avg = area / duration;
+        let v = if matches!(agg, id::TIME_AVERAGE | id::TIME_AVERAGE2) {
+            avg
+        } else {
+            avg * (if v2 { duration } else { self.span_s() })
+        };
+        o.calculated(Variant::Double(v), st)
+    }
+
+    fn minimum_maximum_range(&self, agg: u32, o: &Out) -> Sample {
+        let st = self.count_status();
+        let Some(e) = self.extreme(agg) else { return o.no_data() };
+        let multi = if e.multi { MULTI_VALUE } else { 0 };
+        let mut s = o.calculated(o.same_type(e.value), st | multi);
+        if let Some(at) = e.at {
+            s.source_ts = at;
+            s.server_ts = at;
+        }
+        s
+    }
+
+    fn count(&self, o: &Out) -> Sample {
+        let n = self.w.values.iter().filter(|s| self.counts_as_good(s.status)).count();
+        o.calculated(Variant::Int32(n as i32), self.count_status_or_good())
+    }
+
+    fn duration_in_state(&self, agg: u32, o: &Out) -> Sample {
+        let zero = agg == id::DURATION_IN_STATE_ZERO;
+        let d = self.state_duration(|f| (f == 0.0) == zero);
+        o.calculated(Variant::Double(d), self.duration_status())
+    }
+
+    fn number_of_transitions(&self, o: &Out) -> Sample {
+        let mut last = self.w.before.filter(|s| self.counts_as_good(s.status)).map(|s| &s.value);
+        let mut n = 0;
+        for s in self.w.values.iter().filter(|s| self.counts_as_good(s.status)) {
+            if last.is_some_and(|l| *l != s.value) {
+                n += 1;
+            }
+            last = Some(&s.value);
+        }
+        o.calculated(Variant::Int32(n), self.count_status_or_good())
+    }
+
+    fn start_or_end(&self, agg: u32, o: &Out) -> Sample {
+        let mut good = self.w.values.iter().filter(|s| self.counts_as_good(s.status));
+        let s = if agg == id::START { good.next() } else { good.next_back() };
+        match s {
+            Some(s) => Sample {
+                value: s.value.clone(),
+                status: s.status | o.partial_bit,
+                source_ts: s.source_ts,
+                server_ts: s.source_ts,
+            },
+            None => o.no_data(),
+        }
+    }
+
+    fn delta(&self, o: &Out) -> Sample {
+        let mut good = self.good_values();
+        let first = good.next();
+        let last = good.last().or(first);
+        match (first, last) {
+            (Some(a), Some(b)) => o.calculated(o.same_type(b.1 - a.1), self.count_status()),
+            _ => o.no_data(),
+        }
+    }
+
+    fn delta_bounds(&self, o: &Out) -> Sample {
+        let (Some((a, sa, _)), Some((b, sb, _))) = (self.at(self.start), self.at(self.end)) else {
+            return o.no_data();
+        };
+        match (value::variant_as_f64(&a), value::variant_as_f64(&b)) {
+            (Some(a), Some(b)) => o.calculated(o.same_type(b - a), worse(sa, sb) & 0xFFFF_0000),
+            _ => o.no_data(),
+        }
+    }
+
+    fn quality_duration(&self, agg: u32, o: &Out) -> Sample {
+        let (good, bad) = self.quality_durations();
+        let total = self.span_ms();
+        let v = match agg {
+            id::DURATION_GOOD => good,
+            id::DURATION_BAD => bad,
+            id::PERCENT_GOOD => 100.0 * good / total,
+            _ => 100.0 * bad / total,
+        };
+        o.calculated(Variant::Double(v), status::GOOD)
+    }
+
+    fn worst_quality(&self, agg: u32, o: &Out) -> Sample {
+        let mut worst = status::GOOD;
+        let mut seen = 0;
+        let bounds = if agg == id::WORST_QUALITY2 { self.w.before } else { None };
+        for s in bounds.into_iter().chain(self.w.values.iter()) {
+            worst = worse(worst, s.status);
+            seen += 1;
+        }
+        if seen == 0 {
+            return o.no_data();
+        }
+        o.calculated(Variant::StatusCode(worst & 0xFFFF_0000), status::GOOD)
+    }
+
+    fn statistics(&self, agg: u32, o: &Out) -> Sample {
+        let good = self.good_values();
+        let sample = matches!(agg, id::STANDARD_DEVIATION_SAMPLE | id::VARIANCE_SAMPLE);
+        let (sum, n) = good.clone().fold((0.0, 0usize), |(s, n), v| (s + v.1, n + 1));
+        if n == 0 || (sample && n < 2) {
+            return o.no_data();
+        }
+        let mean = sum / n as f64;
+        let ss: f64 = good.map(|s| (s.1 - mean).powi(2)).sum();
+        let var = ss / if sample { (n - 1) as f64 } else { n as f64 };
+        let v = if matches!(agg, id::STANDARD_DEVIATION_SAMPLE | id::STANDARD_DEVIATION_POPULATION) {
+            var.sqrt()
+        } else {
+            var
+        };
+        o.calculated(Variant::Double(v), self.count_status())
+    }
 
     fn extreme(&self, agg: u32) -> Option<Extreme> {
         let range = matches!(agg, id::RANGE | id::RANGE2);
@@ -608,7 +600,7 @@ How it works:
 
 ## Solution 12.7
 
-**Aggregate items** · [`Subscription::aggregate_state`](../../crates/fastua/src/subscription.rs#L1081)
+**Aggregate items** · [`Subscription::aggregate_state`](../../crates/fastua/src/subscription.rs#L1088)
 
 **Approach, step by step:**
 

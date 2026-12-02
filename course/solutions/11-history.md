@@ -46,7 +46,7 @@ How it works:
 
 ## Solution 11.2
 
-**Staging and draining** · [`History::stage`](../../crates/fastua/src/history.rs#L251), [`History::drain`](../../crates/fastua/src/history.rs#L203)
+**Staging and draining** · [`History::stage`](../../crates/fastua/src/history.rs#L440), [`History::drain`](../../crates/fastua/src/history.rs#L392)
 
 **Approach, step by step:**
 
@@ -125,134 +125,179 @@ How it works:
 
 ## Solution 11.3
 
-**Raw reads with bounds and paging** · [`History::read_raw_with`](../../crates/fastua/src/history.rs#L365)
-
-The full function is long; here are its parts.
-
-Arguments, direction and the index view:
+**Raw reads with bounds and paging** · [`History::read_raw_with`](../../crates/fastua/src/history.rs#L554), [`Direction::of`](../../crates/fastua/src/history.rs#L185), [`Rows::new`](../../crates/fastua/src/history.rs#L209), [`Rows::sample`](../../crates/fastua/src/history.rs#L230), [`Rows::modification`](../../crates/fastua/src/history.rs#L245), [`Rows::partition_point`](../../crates/fastua/src/history.rs#L254), [`Rows::index_range`](../../crates/fastua/src/history.rs#L270), [`Rows::start_bound`](../../crates/fastua/src/history.rs#L290), [`Page::emit`](../../crates/fastua/src/history.rs#L327)
 
 **Approach, step by step:**
 
-1. Validate the times and choose the direction.
-2. Lock, and prepare the list (raw, or modified through a sorted index vector) behind one `sample(i)` closure.
-3. Compute `[lo, hi)` with `partition_point`, from the resume point when there is one.
-4. Emit the start bound, the values (skipping `resume.skip` duplicates), then the end bound, each through `emit`, which stops at `max` and records the resume point.
+1. `Direction::of`: validate the times and choose the direction.
+2. Lock, and build the `Rows` view (raw, or modified through a sorted index vector): `sample(i)` and `modification(i)` hide the difference.
+3. `Rows::index_range`: compute `[lo, hi)` with `partition_point`, from the resume point when there is one.
+4. Emit the start bound (`Rows::start_bound`), the values (skipping `resume.skip` duplicates), then the end bound, each through `Page::emit`, which stops at `max` and records the resume point.
 
 ```rust
-let (s_set, e_set) = (q.start != 0, q.end != 0);
-if !s_set && !e_set {
-    return Err(status::BAD_INVALID_TIMESTAMP_ARGUMENT);
-}
-if (!s_set || !e_set) && q.max == 0 {
-    return Err(status::BAD_INVALID_TIMESTAMP_ARGUMENT);
-}
-let forward = if s_set && e_set { q.start <= q.end } else { s_set };
-let st = self.lock();
-let order: Vec<usize> = if q.modified {
-    let mut o: Vec<usize> = (0..st.modified.len()).collect();
-    o.sort_by_key(|&i| st.modified[i].sample.source_ts);
-    o
-} else {
-    Vec::new()
-};
-let len = if q.modified { order.len() } else { st.raw.len() };
-let sample = |i: usize| if q.modified { &st.modified[order[i]].sample } else { &st.raw[i] };
-let ts_at = |i: usize| sample(i).source_ts;
-```
+    pub fn read_raw_with(
+        &self,
+        q: &RawQuery,
+        resume: Option<Resume>,
+        f: impl FnMut(&Sample, Option<(i64, u32, &Arc<str>)>),
+    ) -> Result<Option<Resume>, u32> {
+        let dir = Direction::of(q)?;
+        let st = self.lock();
+        let rows = Rows::new(&st, q.modified);
+        // The first timestamp in reading order (inclusive).
+        let first = resume.map_or(if dir.start_set { q.start } else { q.end }, |r| r.ts);
+        let (lo, hi) = rows.index_range(q, dir, first);
+        let bounds = q.bounds && !q.modified;
+        let max = if q.max == 0 { MAX_RETURN_VALUES } else { q.max.min(MAX_RETURN_VALUES) };
+        let mut page = Page { rows: &rows, end: q.end, resume, max, n: 0, run_ts: i64::MIN, run: 0, more: None, f };
 
-The range to walk (`pp` is a binary search over `ts_at`, like `partition_point`):
-
-```rust
-let resumed = resume.is_some();
-let skip = resume.map_or(0, |r| r.skip as usize);
-let first = resume.map_or(if s_set { q.start } else { q.end }, |r| r.ts);
-let (lo, hi) = if forward {
-    let lo = pp(&|t| t < first);
-    let hi = match (e_set, q.start == q.end) {
-        (false, _) => len,
-        (true, true) => pp(&|t| t <= q.end),
-        (true, false) => pp(&|t| t < q.end),
-    };
-    (lo, hi.max(lo))
-} else {
-    let hi = pp(&|t| t <= first);
-    let lo = if s_set && e_set { pp(&|t| t <= q.end) } else { 0 };
-    (lo.min(hi), hi)
-};
-let max = if q.max == 0 { MAX_RETURN_VALUES } else { q.max.min(MAX_RETURN_VALUES) };
-let bounds = q.bounds && !q.modified;
-```
-
-Emitting, and where to resume:
-
-```rust
-let mut emit = |e: Option<usize>, ts: i64, is_value: bool| -> bool {
-    if n == max {
-        more = Some(if is_value {
-            let here = if run_ts == ts { run } else { 0 };
-            let before = if resume.is_some_and(|r| r.ts == ts) { skip } else { 0 };
-            Resume { ts, skip: (here + before) as u32 }
-        } else {
-            Resume { ts: q.end, skip: 0 }
-        });
-        return true;
-    }
-    n += 1;
-    if is_value {
-        if run_ts == ts { run += 1; } else { (run_ts, run) = (ts, 1); }
-    }
-    match e {
-        Some(i) => {
-            let m = q.modified.then(|| {
-                let m = &st.modified[order[i]];
-                (m.time, m.kind, &m.user)
-            });
-            f(sample(i), m);
+        if bounds && resume.is_none() && dir.start_set {
+            if let Some(i) = rows.start_bound(q.start, dir.forward, lo, hi) {
+                page.emit(i, i.map_or(q.start, |i| rows.ts(i)), false);
+            }
         }
-        None => f(&bound_missing(ts), None),
+        // On a resumed page, the values at `first` already returned.
+        let skip = resume.map_or(0, |r| r.skip as usize);
+        let mut skipped = 0;
+        let mut value = |i: usize| -> bool {
+            let ts = rows.ts(i);
+            if skipped < skip && ts == first {
+                skipped += 1;
+                return false;
+            }
+            page.emit(Some(i), ts, true)
+        };
+        let stopped = if dir.forward { (lo..hi).any(&mut value) } else { (lo..hi).rev().any(&mut value) };
+        if !stopped && bounds && dir.end_set && dir.start_set && q.start != q.end {
+            // End bound: the value just outside the range on the end side.
+            let i = if dir.forward { (hi < rows.len()).then_some(hi) } else { lo.checked_sub(1) };
+            page.emit(i, i.map_or(q.end, |i| rows.ts(i)), false);
+        }
+        Ok(page.more)
     }
-    false
-};
-```
 
-The start bound, the values, the end bound:
+    fn of(q: &RawQuery) -> Result<Self, u32> {
+        let (start_set, end_set) = (q.start != 0, q.end != 0);
+        if !start_set && !end_set {
+            return Err(status::BAD_INVALID_TIMESTAMP_ARGUMENT);
+        }
+        if (!start_set || !end_set) && q.max == 0 {
+            return Err(status::BAD_INVALID_TIMESTAMP_ARGUMENT);
+        }
+        let forward = if start_set && end_set { q.start <= q.end } else { start_set };
+        Ok(Direction { start_set, end_set, forward })
+    }
 
-```rust
-if bounds && !resumed && s_set {
-    let b = if forward {
-        if lo < len && ts_at(lo) == q.start { None } else { Some(lo.checked_sub(1)) }
-    } else if hi > 0 && ts_at(hi - 1) == q.start {
-        None
-    } else {
-        Some((hi < len).then_some(hi))
-    };
-    if let Some(i) = b {
-        emit(i, i.map_or(q.start, ts_at), false);
+    fn new(st: &'a Store, modified: bool) -> Self {
+        let order = if modified {
+            let mut o: Vec<usize> = (0..st.modified.len()).collect();
+            o.sort_by_key(|&i| st.modified[i].sample.source_ts);
+            o
+        } else {
+            Vec::new()
+        };
+        Rows { st, modified, order }
     }
-}
-let mut skipped = 0;
-let mut value = |i: usize| -> bool {
-    let ts = ts_at(i);
-    if skipped < skip && ts == first {
-        skipped += 1;
-        return false;
+
+    fn sample(&self, i: usize) -> &'a Sample {
+        if self.modified {
+            &self.st.modified[self.order[i]].sample
+        } else {
+            &self.st.raw[i]
+        }
     }
-    emit(Some(i), ts, true)
-};
-let stopped = if forward { (lo..hi).any(&mut value) } else { (lo..hi).rev().any(&mut value) };
-if !stopped && bounds && e_set && s_set && q.start != q.end {
-    let i = if forward { (hi < len).then_some(hi) } else { lo.checked_sub(1) };
-    emit(i, i.map_or(q.end, ts_at), false);
-}
-Ok(more)
+
+    fn modification(&self, i: usize) -> Option<(i64, u32, &'a Arc<str>)> {
+        self.modified.then(|| {
+            let m = &self.st.modified[self.order[i]];
+            (m.time, m.kind, &m.user)
+        })
+    }
+
+    fn partition_point(&self, pred: impl Fn(i64) -> bool) -> usize {
+        let (mut a, mut b) = (0, self.len());
+        while a < b {
+            let m = (a + b) / 2;
+            if pred(self.ts(m)) {
+                a = m + 1;
+            } else {
+                b = m;
+            }
+        }
+        a
+    }
+
+    fn index_range(&self, q: &RawQuery, dir: Direction, first: i64) -> (usize, usize) {
+        if dir.forward {
+            let lo = self.partition_point(|t| t < first);
+            let hi = match (dir.end_set, q.start == q.end) {
+                (false, _) => self.len(),
+                (true, true) => self.partition_point(|t| t <= q.end),
+                (true, false) => self.partition_point(|t| t < q.end),
+            };
+            (lo, hi.max(lo))
+        } else {
+            let hi = self.partition_point(|t| t <= first);
+            let lo = if dir.start_set && dir.end_set { self.partition_point(|t| t <= q.end) } else { 0 };
+            (lo.min(hi), hi)
+        }
+    }
+
+    fn start_bound(&self, start: i64, forward: bool, lo: usize, hi: usize) -> Option<Option<usize>> {
+        if forward {
+            if lo < self.len() && self.ts(lo) == start {
+                None
+            } else {
+                Some(lo.checked_sub(1))
+            }
+        } else if hi > 0 && self.ts(hi - 1) == start {
+            None
+        } else {
+            Some((hi < self.len()).then_some(hi))
+        }
+    }
+
+    fn emit(&mut self, e: Option<usize>, ts: i64, is_value: bool) -> bool {
+        if self.n == self.max {
+            self.more = Some(if is_value {
+                // Values with this timestamp already returned, on this
+                // page and (when it started on that timestamp) before.
+                let here = if self.run_ts == ts { self.run } else { 0 };
+                let before = match self.resume {
+                    Some(r) if r.ts == ts => r.skip as usize,
+                    _ => 0,
+                };
+                Resume { ts, skip: (here + before) as u32 }
+            } else {
+                // Only the end bound is left: an empty range at the end.
+                Resume { ts: self.end, skip: 0 }
+            });
+            return true;
+        }
+        self.n += 1;
+        if is_value {
+            if self.run_ts == ts {
+                self.run += 1;
+            } else {
+                (self.run_ts, self.run) = (ts, 1);
+            }
+        }
+        match e {
+            Some(i) => (self.f)(self.rows.sample(i), self.rows.modification(i)),
+            None => (self.f)(&bound_missing(ts), None),
+        }
+        false
+    }
+
+Explanation: course/solutions/11-history.md
 ```
 
 How it works:
 
 - **Validation.** Both times unspecified is an error; only one of them is allowed only with a `max`, otherwise "everything after start" would be unbounded.
-- **Direction and range.** Forward reads `[start, end)` (or `[start, start]` when equal, or everything from start); reverse reads from `start` down to `end` exclusive (`(end, start]`), or everything up to `end` when only the end is set. The index range `[lo, hi)` is computed once with binary searches, and the walk is `lo..hi` or its reverse. `raw_ranges_bounds_and_paging` covers each shape.
+- **Direction and range.** Forward reads `[start, end)` (or `[start, start]` when equal, or everything from start); reverse reads from `start` down to `end` exclusive (`(end, start]`), or everything up to `end` when only the end is set. The index range `[lo, hi)` is computed once with binary searches, and the walk is `lo..hi` or its reverse. `Rows::partition_point` takes its predicate as a generic `impl Fn`, not `&dyn Fn`, and the helpers of the read are `#[inline(always)]`: with a dynamic call at each step of the binary search, an empty read took 60 % longer. `raw_ranges_bounds_and_paging` covers each shape.
 - **Resuming** replaces the first timestamp with the resume timestamp. The values at that timestamp that were already returned (`skip`) are skipped. `paging_over_equal_timestamps` stores three values at the same time and reads one per page: with a timestamp alone the second page would return the first value again, forever.
-- **Counting the run.** `run_ts`/`run` count the values with the timestamp of the last one returned. When the page is full, the resume position is the timestamp of the next value and the number already returned with it: on this page (`here`) and, if this page itself started on that timestamp, on the previous pages too (`before`).
+- **Counting the run.** `Page`'s `run_ts`/`run` count the values with the timestamp of the last one returned. When the page is full, the resume position is the timestamp of the next value and the number already returned with it: on this page (`here`) and, if this page itself started on that timestamp, on the previous pages too (`before`).
 - **Bounds.** The start bound is the value just outside the range on the start side (before it when forward, after it when reverse), unless a value is exactly at the start time; it is emitted only on the first page. The end bound is the value just outside the other end. A missing bound is a placeholder with `BadBoundNotFound` at the bound's time. Bounds count towards `max`; a page that fills up just before the end bound resumes with an empty range at the end time, which emits only that bound.
 - **Modified reads** use the same machinery over an index vector sorted by source timestamp (the log is in modification order), and pass the modification info to `f`. Bounds do not apply.
 - **No copy.** `f` is called under the lock with references into the ring; `history_read` encodes each value directly into the response (about 10 ns per value for a raw read of 1 000 values, [History](../../docs/history.md)).
@@ -264,7 +309,7 @@ How it works:
 
 ## Solution 11.4
 
-**Values at given times** · [`History::read_at_time`](../../crates/fastua/src/history.rs#L499)
+**Values at given times** · [`History::read_at_time`](../../crates/fastua/src/history.rs#L597)
 
 **Approach, step by step:**
 
@@ -325,7 +370,7 @@ How it works:
 
 ## Solution 11.5
 
-**Updates, deletes and the modification log** · [`Store::log`](../../crates/fastua/src/history.rs#L136), [`History::update`](../../crates/fastua/src/history.rs#L567), [`History::delete_raw`](../../crates/fastua/src/history.rs#L590), [`History::delete_at`](../../crates/fastua/src/history.rs#L610)
+**Updates, deletes and the modification log** · [`Store::log`](../../crates/fastua/src/history.rs#L136), [`History::update`](../../crates/fastua/src/history.rs#L665), [`History::delete_raw`](../../crates/fastua/src/history.rs#L688), [`History::delete_at`](../../crates/fastua/src/history.rs#L708)
 
 **Approach, step by step:**
 
@@ -412,7 +457,7 @@ How it works:
 
 ## Solution 11.6
 
-**Stateless continuation points** · [`cp_encode`](../../crates/fastua/src/history.rs#L628), [`cp_decode`](../../crates/fastua/src/history.rs#L638)
+**Stateless continuation points** · [`cp_encode`](../../crates/fastua/src/history.rs#L726), [`cp_decode`](../../crates/fastua/src/history.rs#L736)
 
 **Approach, step by step:**
 
