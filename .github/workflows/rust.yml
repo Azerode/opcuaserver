@@ -173,18 +173,22 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: bench-ab-${{ matrix.arch }}
-      - name: Build head and base benchmarks
+      - name: Build head and base
         run: |
-          cargo build --release --locked --example bench
-          cp target/release/examples/bench "$RUNNER_TEMP/bench-head"
+          cargo build --release --locked --bin fastua --example bench
+          mkdir "$RUNNER_TEMP/head" "$RUNNER_TEMP/base-bin"
+          cp target/release/fastua target/release/examples/bench "$RUNNER_TEMP/head/"
           git worktree add "$RUNNER_TEMP/base" "${{ github.event.pull_request.base.sha }}"
-          CARGO_TARGET_DIR="$PWD/target" cargo build --release --locked --example bench \
+          CARGO_TARGET_DIR="$PWD/target" cargo build --release --locked --bin fastua --example bench \
             --manifest-path "$RUNNER_TEMP/base/Cargo.toml"
-          cp target/release/examples/bench "$RUNNER_TEMP/bench-base"
-      - name: Interleaved A/B
+          cp target/release/fastua target/release/examples/bench "$RUNNER_TEMP/base-bin/"
+      - name: Machine code and interleaved A/B
         run: |
           { echo "### Benchmark A/B, Linux ${{ matrix.arch }}: base ${GITHUB_BASE_REF} vs this PR"
-            python3 crates/fastua/tools/bench_ab.py "$RUNNER_TEMP/bench-base" "$RUNNER_TEMP/bench-head" --rounds 5
+            printf 'Server binary: '
+            crates/fastua/tools/asm_diff.sh "$RUNNER_TEMP/base-bin/fastua" "$RUNNER_TEMP/head/fastua"
+            echo
+            python3 crates/fastua/tools/bench_ab.py "$RUNNER_TEMP/base-bin/bench" "$RUNNER_TEMP/head/bench" --rounds 5
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
   windows:
