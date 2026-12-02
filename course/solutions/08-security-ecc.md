@@ -236,7 +236,7 @@ How it works:
 
 ## Solution 8.6
 
-**Channel-bound signature data** · [`ecc_signature_data`](../../crates/fastua/src/services/session.rs#L306)
+**Channel-bound signature data** · [`ecc_signature_data`](../../crates/fastua/src/services/session.rs#L315)
 
 **Approach, step by step:**
 
@@ -275,70 +275,80 @@ How it works:
 
 **Approach, step by step:**
 
-1. Check the ExtensionObject type and encoding, then parse the header fields (policy URI, signing certificate, timestamp, sender public key, receiver public key, lengths).
+1. Parse the header (`read_ecc_secret_header`), then check the ExtensionObject type, encoding and policy URI.
 2. Verify the signature with the client's certificate and check the receiver key is the one the server issued.
 3. Derive the keys with `secret_keys`, open (AEAD) or decrypt (CBC) the payload.
-4. Check the nonce, then the padding, and return the secret.
+4. `unpack_ecc_secret`: check the nonce, then the padding, and return the secret.
 
 ```rust
-let bad = status::BAD_IDENTITY_TOKEN_INVALID;
-let suite = ctx.security.policy.ecc().ok_or(bad)?;
-let client = ctx.security.client_cert.as_ref().ok_or(status::BAD_SECURITY_CHECKS_FAILED)?;
-let eph = s.ecdh.lock().unwrap_or_else(|e| e.into_inner()).take().ok_or(bad)?;
-let mut r = Reader::new(data);
-let mut header = || -> DResult<(NodeId, u8, usize, Option<String>, u16)> {
+fn decrypt_ecc_secret(ctx: &Ctx, s: &Session, data: &[u8], nonce: &[u8]) -> Result<Vec<u8>, u32> {
+    let bad = status::BAD_IDENTITY_TOKEN_INVALID;
+    let suite = ctx.security.policy.ecc().ok_or(bad)?;
+    let client = ctx.security.client_cert.as_ref().ok_or(status::BAD_SECURITY_CHECKS_FAILED)?;
+    // The ephemeral key is good for one secret.
+    let eph = s.ecdh.lock().unwrap_or_else(|e| e.into_inner()).take().ok_or(bad)?;
+    let mut r = Reader::new(data);
+    let (ty, enc, end, uri, key_len) = read_ecc_secret_header(&mut r).map_err(|_| bad)?;
+    if ty.as_ns0() != Some(ids::ECC_ENCRYPTED_SECRET) || enc != 1 || uri.as_deref() != Some(suite.uri()) {
+        return Err(bad);
+    }
+    let sig_len = suite.signature_len();
+    let tag_len = if suite.is_aead() { crate::ecc::TAG_LEN } else { 0 };
+    if end != data.len() || end < r.position() + sig_len + tag_len {
+        return Err(bad);
+    }
+    let signed = end - sig_len;
+    suite.verify(&client.rsa_public_key, &data[..signed], &data[signed..]).map_err(|_| bad)?;
+    let keys_at = r.position();
+    let sender = r.bytes().map_err(|_| bad)?.unwrap_or(&[]);
+    let receiver = r.bytes().map_err(|_| bad)?.unwrap_or(&[]);
+    let payload_at = r.position();
+    if payload_at - keys_at != key_len as usize || payload_at + tag_len > signed {
+        return Err(bad);
+    }
+    if receiver != eph.public.as_slice() {
+        return Err(bad);
+    }
+    let tag_at = signed - tag_len;
+    let mut plain = data[payload_at..tag_at].to_vec();
+    if suite.is_aead() {
+        let keys = eph.secret_keys(suite, sender, sender, receiver).map_err(|_| bad)?;
+        keys.open(0, 0, &data[..payload_at], &mut plain, &data[tag_at..signed]).map_err(|_| bad)?;
+    } else {
+        let cbc = eph.secret_cbc(suite, sender, sender, receiver).map_err(|_| bad)?;
+        cbc.decrypt(&mut plain).map_err(|_| bad)?;
+    }
+    unpack_ecc_secret(&plain, nonce)
+}
+
+fn read_ecc_secret_header(r: &mut Reader) -> DResult<(NodeId, u8, usize, Option<String>, u16)> {
     let ty = r.node_id()?;
     let enc = r.u8()?;
+    // Length counts the bytes after itself.
     let end = r.u32()? as usize + r.position();
     let uri = r.str()?.map(str::to_string);
     r.bytes()?; // certificate: the channel's, checked by the signature
     r.i64()?; // signingTime
     let key_len = r.u16()?;
     Ok((ty, enc, end, uri, key_len))
-};
-let (ty, enc, end, uri, key_len) = header().map_err(|_| bad)?;
-if ty.as_ns0() != Some(ids::ECC_ENCRYPTED_SECRET) || enc != 1 || uri.as_deref() != Some(suite.uri()) {
-    return Err(bad);
 }
-let sig_len = suite.signature_len();
-let tag_len = if suite.is_aead() { crate::ecc::TAG_LEN } else { 0 };
-if end != data.len() || end < r.position() + sig_len + tag_len {
-    return Err(bad);
+
+fn unpack_ecc_secret(plain: &[u8], nonce: &[u8]) -> Result<Vec<u8>, u32> {
+    let bad = status::BAD_IDENTITY_TOKEN_INVALID;
+    let mut p = Reader::new(plain);
+    let got_nonce = p.bytes().map_err(|_| bad)?.unwrap_or(&[]);
+    if aws_lc_rs::constant_time::verify_slices_are_equal(got_nonce, nonce).is_err() {
+        return Err(status::BAD_SECURITY_CHECKS_FAILED);
+    }
+    let secret = p.bytes().map_err(|_| bad)?.unwrap_or(&[]).to_vec();
+    let pad_at = p.position();
+    let n = plain.len().checked_sub(2).filter(|&n| n >= pad_at).ok_or(bad)?;
+    let size = u16::from_le_bytes([plain[n], plain[n + 1]]) as usize;
+    if n - pad_at != size || plain[pad_at..n].iter().any(|&b| b != size as u8) {
+        return Err(bad);
+    }
+    Ok(secret)
 }
-let signed = end - sig_len;
-suite.verify(&client.rsa_public_key, &data[..signed], &data[signed..]).map_err(|_| bad)?;
-let keys_at = r.position();
-let sender = r.bytes().map_err(|_| bad)?.unwrap_or(&[]);
-let receiver = r.bytes().map_err(|_| bad)?.unwrap_or(&[]);
-let payload_at = r.position();
-if payload_at - keys_at != key_len as usize || payload_at + tag_len > signed {
-    return Err(bad);
-}
-if receiver != eph.public.as_slice() {
-    return Err(bad);
-}
-let tag_at = signed - tag_len;
-let mut plain = data[payload_at..tag_at].to_vec();
-if suite.is_aead() {
-    let keys = eph.secret_keys(suite, sender, sender, receiver).map_err(|_| bad)?;
-    keys.open(0, 0, &data[..payload_at], &mut plain, &data[tag_at..signed]).map_err(|_| bad)?;
-} else {
-    let cbc = eph.secret_cbc(suite, sender, sender, receiver).map_err(|_| bad)?;
-    cbc.decrypt(&mut plain).map_err(|_| bad)?;
-}
-let mut p = Reader::new(&plain);
-let got_nonce = p.bytes().map_err(|_| bad)?.unwrap_or(&[]);
-if aws_lc_rs::constant_time::verify_slices_are_equal(got_nonce, nonce).is_err() {
-    return Err(status::BAD_SECURITY_CHECKS_FAILED);
-}
-let secret = p.bytes().map_err(|_| bad)?.unwrap_or(&[]).to_vec();
-let pad_at = p.position();
-let n = plain.len().checked_sub(2).filter(|&n| n >= pad_at).ok_or(bad)?;
-let size = u16::from_le_bytes([plain[n], plain[n + 1]]) as usize;
-if n - pad_at != size || plain[pad_at..n].iter().any(|&b| b != size as u8) {
-    return Err(bad);
-}
-Ok(secret)
 ```
 
 How it works:
@@ -848,7 +858,7 @@ How it works:
 
 ## Solution 8.10
 
-**CreateSession** · [`create_session`](../../crates/fastua/src/services/session.rs#L157), [`CreateSessionRequest`](../../crates/fastua/src/services/session.rs#L130), [`check_channel`](../../crates/fastua/src/services/session.rs#L212), [`revised_timeout`](../../crates/fastua/src/services/session.rs#L248), [`sign_client_nonce`](../../crates/fastua/src/services/session.rs#L258), [`audit_create_session`](../../crates/fastua/src/services/session.rs#L286)
+**CreateSession** · [`create_session`](../../crates/fastua/src/services/session.rs#L166), [`CreateSessionRequest`](../../crates/fastua/src/services/session.rs#L139), [`check_channel`](../../crates/fastua/src/services/session.rs#L221), [`revised_timeout`](../../crates/fastua/src/services/session.rs#L257), [`sign_client_nonce`](../../crates/fastua/src/services/session.rs#L267), [`audit_create_session`](../../crates/fastua/src/services/session.rs#L295)
 
 **Approach, step by step:**
 
@@ -1056,7 +1066,7 @@ How it works:
 
 ## Solution 8.11
 
-**ActivateSession and user tokens** · [`activate_session_inner`](../../crates/fastua/src/services/session.rs#L408), [`ActivateSessionRequest`](../../crates/fastua/src/services/session.rs#L381), [`verify_client_signature`](../../crates/fastua/src/services/session.rs#L438), [`authenticate`](../../crates/fastua/src/services/session.rs#L468), [`user_name_login`](../../crates/fastua/src/services/session.rs#L487), [`x509_login`](../../crates/fastua/src/services/session.rs#L513), [`bind`](../../crates/fastua/src/services/session.rs#L558)
+**ActivateSession and user tokens** · [`activate_session_inner`](../../crates/fastua/src/services/session.rs#L417), [`ActivateSessionRequest`](../../crates/fastua/src/services/session.rs#L390), [`verify_client_signature`](../../crates/fastua/src/services/session.rs#L447), [`authenticate`](../../crates/fastua/src/services/session.rs#L477), [`user_name_login`](../../crates/fastua/src/services/session.rs#L496), [`x509_login`](../../crates/fastua/src/services/session.rs#L522), [`bind`](../../crates/fastua/src/services/session.rs#L567)
 
 **Approach, step by step:**
 

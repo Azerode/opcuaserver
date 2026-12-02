@@ -42,6 +42,81 @@ pub struct Types {
     by_encoding: HashMap<u32, u32>,
 }
 
+/// Little-endian cursor over `data/types.bin`.
+struct TableReader<'a> {
+    d: &'a [u8],
+    at: usize,
+}
+
+impl<'a> TableReader<'a> {
+    fn take(&mut self, n: usize) -> Option<&'a [u8]> {
+        let s = self.d.get(self.at..self.at + n)?;
+        self.at += n;
+        Some(s)
+    }
+
+    fn array<const N: usize>(&mut self) -> Option<[u8; N]> {
+        self.take(N)?.try_into().ok()
+    }
+
+    fn u8(&mut self) -> Option<u8> {
+        Some(self.take(1)?[0])
+    }
+
+    fn u16(&mut self) -> Option<u16> {
+        self.array().map(u16::from_le_bytes)
+    }
+
+    fn u32(&mut self) -> Option<u32> {
+        self.array().map(u32::from_le_bytes)
+    }
+
+    fn i32(&mut self) -> Option<i32> {
+        self.array().map(i32::from_le_bytes)
+    }
+
+    fn i64(&mut self) -> Option<i64> {
+        self.array().map(i64::from_le_bytes)
+    }
+
+    /// UTF-8 string with a u16 length.
+    fn name(&mut self) -> Option<Box<str>> {
+        let n = self.u16()? as usize;
+        Some(std::str::from_utf8(self.take(n)?).ok()?.into())
+    }
+
+    /// One data type: ids, kind, name, then its fields or enumeration values.
+    fn data_type(&mut self) -> Option<DataType> {
+        let id = self.u32()?;
+        let supertype = self.u32()?;
+        let binary_encoding = self.u32()?;
+        let json_encoding = self.u32()?;
+        let kind = match self.u8()? {
+            0 => Kind::Structure,
+            1 => Kind::StructureWithOptionalFields,
+            2 => Kind::Union,
+            3 => Kind::Enumeration,
+            _ => Kind::Other,
+        };
+        let name = self.name()?;
+        let count = self.u16()?;
+        let (mut fields, mut values) = (Vec::new(), Vec::new());
+        for _ in 0..count {
+            let fname = self.name()?;
+            if kind == Kind::Enumeration {
+                values.push((fname, self.i64()?));
+            } else {
+                let data_type = self.u32()?;
+                let value_rank = self.i32()?;
+                let optional = self.u8()? != 0;
+                fields.push(Field { name: fname, data_type, value_rank, optional });
+            }
+        }
+        let (fields, values) = (fields.into(), values.into());
+        Some(DataType { id, supertype, binary_encoding, json_encoding, kind, name, fields, values })
+    }
+}
+
 static DATA: &[u8] = include_bytes!("../data/types.bin");
 
 impl Types {
@@ -52,66 +127,22 @@ impl Types {
     }
 
     fn parse(d: &[u8]) -> Option<Types> {
-        let mut at = 0usize;
-        let mut take = |n: usize| -> Option<&[u8]> {
-            let s = d.get(at..at + n)?;
-            at += n;
-            Some(s)
-        };
-        if take(4)? != b"FUAT" {
+        let mut r = TableReader { d, at: 0 };
+        if r.take(4)? != b"FUAT" {
             return None;
         }
-        let u32_ = |b: &[u8]| u32::from_le_bytes(b.try_into().unwrap());
-        let count = u32_(take(4)?);
+        let count = r.u32()?;
         let mut by_id = HashMap::with_capacity(count as usize);
         let mut by_encoding = HashMap::new();
         for _ in 0..count {
-            let id = u32_(take(4)?);
-            let supertype = u32_(take(4)?);
-            let binary_encoding = u32_(take(4)?);
-            let json_encoding = u32_(take(4)?);
-            let kind = match take(1)?[0] {
-                0 => Kind::Structure,
-                1 => Kind::StructureWithOptionalFields,
-                2 => Kind::Union,
-                3 => Kind::Enumeration,
-                _ => Kind::Other,
-            };
-            let n = u16::from_le_bytes(take(2)?.try_into().unwrap()) as usize;
-            let name: Box<str> = std::str::from_utf8(take(n)?).ok()?.into();
-            let count = u16::from_le_bytes(take(2)?.try_into().unwrap());
-            let (mut fields, mut values) = (Vec::new(), Vec::new());
-            for _ in 0..count {
-                let n = u16::from_le_bytes(take(2)?.try_into().unwrap()) as usize;
-                let fname: Box<str> = std::str::from_utf8(take(n)?).ok()?.into();
-                if kind == Kind::Enumeration {
-                    values.push((fname, i64::from_le_bytes(take(8)?.try_into().unwrap())));
-                } else {
-                    let data_type = u32_(take(4)?);
-                    let value_rank = i32::from_le_bytes(take(4)?.try_into().unwrap());
-                    let optional = take(1)?[0] != 0;
-                    fields.push(Field { name: fname, data_type, value_rank, optional });
-                }
+            let t = r.data_type()?;
+            if t.binary_encoding != 0 {
+                by_encoding.insert(t.binary_encoding, t.id);
             }
-            if binary_encoding != 0 {
-                by_encoding.insert(binary_encoding, id);
+            if t.json_encoding != 0 {
+                by_encoding.insert(t.json_encoding, t.id);
             }
-            if json_encoding != 0 {
-                by_encoding.insert(json_encoding, id);
-            }
-            by_id.insert(
-                id,
-                DataType {
-                    id,
-                    supertype,
-                    binary_encoding,
-                    json_encoding,
-                    kind,
-                    name,
-                    fields: fields.into(),
-                    values: values.into(),
-                },
-            );
+            by_id.insert(t.id, t);
         }
         Some(Types { by_id, by_encoding })
     }

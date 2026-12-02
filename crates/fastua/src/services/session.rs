@@ -57,18 +57,7 @@ fn decrypt_ecc_secret(ctx: &Ctx, s: &Session, data: &[u8], nonce: &[u8]) -> Resu
     // The ephemeral key is good for one secret.
     let eph = s.ecdh.lock().unwrap_or_else(|e| e.into_inner()).take().ok_or(bad)?;
     let mut r = Reader::new(data);
-    let mut header = || -> DResult<(NodeId, u8, usize, Option<String>, u16)> {
-        let ty = r.node_id()?;
-        let enc = r.u8()?;
-        // Length counts the bytes after itself.
-        let end = r.u32()? as usize + r.position();
-        let uri = r.str()?.map(str::to_string);
-        r.bytes()?; // certificate: the channel's, checked by the signature
-        r.i64()?; // signingTime
-        let key_len = r.u16()?;
-        Ok((ty, enc, end, uri, key_len))
-    };
-    let (ty, enc, end, uri, key_len) = header().map_err(|_| bad)?;
+    let (ty, enc, end, uri, key_len) = read_ecc_secret_header(&mut r).map_err(|_| bad)?;
     if ty.as_ns0() != Some(ids::ECC_ENCRYPTED_SECRET) || enc != 1 || uri.as_deref() != Some(suite.uri()) {
         return Err(bad);
     }
@@ -98,8 +87,28 @@ fn decrypt_ecc_secret(ctx: &Ctx, s: &Session, data: &[u8], nonce: &[u8]) -> Resu
         let cbc = eph.secret_cbc(suite, sender, sender, receiver).map_err(|_| bad)?;
         cbc.decrypt(&mut plain).map_err(|_| bad)?;
     }
-    // nonce | secret | padding (n bytes of n) | n (UInt16)
-    let mut p = Reader::new(&plain);
+    unpack_ecc_secret(&plain, nonce)
+}
+
+/// The EccEncryptedSecret header: type id, encoding, end of the body,
+/// security policy URI and length of the key data.
+fn read_ecc_secret_header(r: &mut Reader) -> DResult<(NodeId, u8, usize, Option<String>, u16)> {
+    let ty = r.node_id()?;
+    let enc = r.u8()?;
+    // Length counts the bytes after itself.
+    let end = r.u32()? as usize + r.position();
+    let uri = r.str()?.map(str::to_string);
+    r.bytes()?; // certificate: the channel's, checked by the signature
+    r.i64()?; // signingTime
+    let key_len = r.u16()?;
+    Ok((ty, enc, end, uri, key_len))
+}
+
+/// Checks the decrypted payload and returns the secret:
+/// nonce | secret | padding (n bytes of n) | n (UInt16).
+fn unpack_ecc_secret(plain: &[u8], nonce: &[u8]) -> Result<Vec<u8>, u32> {
+    let bad = status::BAD_IDENTITY_TOKEN_INVALID;
+    let mut p = Reader::new(plain);
     let got_nonce = p.bytes().map_err(|_| bad)?.unwrap_or(&[]);
     if aws_lc_rs::constant_time::verify_slices_are_equal(got_nonce, nonce).is_err() {
         return Err(status::BAD_SECURITY_CHECKS_FAILED);

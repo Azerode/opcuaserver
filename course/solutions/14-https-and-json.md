@@ -4,7 +4,7 @@
 
 ## Solution 14.1
 
-**Reading an HTTP request head** · [`read_head`](../../crates/fastua/src/https.rs#L204)
+**Reading an HTTP request head** · [`read_head`](../../crates/fastua/src/https.rs#L205)
 
 **Approach, step by step:**
 
@@ -72,7 +72,7 @@ How it works:
 
 ## Solution 14.2
 
-**Virtual channels and request ids** · [`Shared::channel_for`](../../crates/fastua/src/https.rs#L139), [`Shared::next_request_id`](../../crates/fastua/src/https.rs#L154)
+**Virtual channels and request ids** · [`Shared::channel_for`](../../crates/fastua/src/https.rs#L140), [`Shared::next_request_id`](../../crates/fastua/src/https.rs#L155)
 
 **Approach, step by step:**
 
@@ -118,7 +118,7 @@ How it works:
 
 ## Solution 14.3
 
-**Answering Publish over HTTP** · [`wait_publish`](../../crates/fastua/src/https.rs#L424)
+**Answering Publish over HTTP** · [`wait_publish`](../../crates/fastua/src/https.rs#L446)
 
 **Approach, step by step:**
 
@@ -194,7 +194,7 @@ How it works:
 
 ## Solution 14.4
 
-**Built-in types and value ranks** · [`Types::builtin`](../../crates/fastua/src/json.rs#L130), [`Transcoder::write_value`](../../crates/fastua/src/json.rs#L204), [`Transcoder::write_scalar`](../../crates/fastua/src/json.rs#L224)
+**Built-in types and value ranks** · [`Types::builtin`](../../crates/fastua/src/json.rs#L161), [`Transcoder::write_value`](../../crates/fastua/src/json.rs#L235), [`Transcoder::write_scalar`](../../crates/fastua/src/json.rs#L255)
 
 **Approach, step by step:**
 
@@ -272,7 +272,7 @@ How it works:
 
 ## Solution 14.5
 
-**Structures, optional fields and unions** · [`Transcoder::write_structure`](../../crates/fastua/src/json.rs#L243), [`Transcoder::read_structure`](../../crates/fastua/src/json.rs#L643)
+**Structures, optional fields and unions** · [`Transcoder::write_structure`](../../crates/fastua/src/json.rs#L274), [`Transcoder::read_structure`](../../crates/fastua/src/json.rs#L674)
 
 **Approach, step by step:**
 
@@ -389,7 +389,7 @@ How it works:
 
 ## Solution 14.6
 
-**Variant and DataValue** · [`Transcoder::write_variant`](../../crates/fastua/src/json.rs#L396), [`Transcoder::read_variant`](../../crates/fastua/src/json.rs#L792), [`Transcoder::write_data_value`](../../crates/fastua/src/json.rs#L436), [`Transcoder::read_data_value`](../../crates/fastua/src/json.rs#L839)
+**Variant and DataValue** · [`Transcoder::write_variant`](../../crates/fastua/src/json.rs#L427), [`Transcoder::read_variant`](../../crates/fastua/src/json.rs#L823), [`Transcoder::write_data_value`](../../crates/fastua/src/json.rs#L467), [`Transcoder::read_data_value`](../../crates/fastua/src/json.rs#L870)
 
 **Approach, step by step:**
 
@@ -568,7 +568,7 @@ How it works:
 
 ## Solution 14.7
 
-**Numbers, enumerations and dates** · [`int`](../../crates/fastua/src/json.rs#L960), [`float`](../../crates/fastua/src/json.rs#L975), [`float_value`](../../crates/fastua/src/json.rs#L989), [`enum_value`](../../crates/fastua/src/json.rs#L1018), [`parse_date_time`](../../crates/fastua/src/json.rs#L1052), [`format_date_time`](../../crates/fastua/src/json.rs#L1059)
+**Numbers, enumerations and dates** · [`int`](../../crates/fastua/src/json.rs#L991), [`float`](../../crates/fastua/src/json.rs#L1006), [`float_value`](../../crates/fastua/src/json.rs#L1020), [`enum_value`](../../crates/fastua/src/json.rs#L1049), [`parse_date_time`](../../crates/fastua/src/json.rs#L1083), [`format_date_time`](../../crates/fastua/src/json.rs#L1090)
 
 **Approach, step by step:**
 
@@ -670,7 +670,7 @@ How it works:
 
 ## Solution 14.8
 
-**NodeIds with namespace URIs** · [`Transcoder::node_id`](../../crates/fastua/src/json.rs#L528), [`Transcoder::node_id_string`](../../crates/fastua/src/json.rs#L896), [`Transcoder::expanded_node_id`](../../crates/fastua/src/json.rs#L545), [`Transcoder::qualified_name`](../../crates/fastua/src/json.rs#L570)
+**NodeIds with namespace URIs** · [`Transcoder::node_id`](../../crates/fastua/src/json.rs#L559), [`Transcoder::node_id_string`](../../crates/fastua/src/json.rs#L927), [`Transcoder::expanded_node_id`](../../crates/fastua/src/json.rs#L576), [`Transcoder::qualified_name`](../../crates/fastua/src/json.rs#L601)
 
 **Approach, step by step:**
 

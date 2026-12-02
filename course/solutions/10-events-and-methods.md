@@ -509,7 +509,7 @@ How it works:
 
 ## Solution 10.7
 
-**Call** · [`call_method`](../../crates/fastua/src/services/subscription.rs#L683), [`call_condition_method`](../../crates/fastua/src/services/subscription.rs#L709), [`write_source`](../../crates/fastua/src/services/subscription.rs#L733), [`check_method_of`](../../crates/fastua/src/services/subscription.rs#L745), [`call_server_method`](../../crates/fastua/src/services/subscription.rs#L758), [`subscription_argument`](../../crates/fastua/src/services/subscription.rs#L785)
+**Call** · [`call_method`](../../crates/fastua/src/services/subscription.rs#L697), [`call_condition_method`](../../crates/fastua/src/services/subscription.rs#L723), [`write_source`](../../crates/fastua/src/services/subscription.rs#L747), [`check_method_of`](../../crates/fastua/src/services/subscription.rs#L759), [`call_server_method`](../../crates/fastua/src/services/subscription.rs#L772), [`subscription_argument`](../../crates/fastua/src/services/subscription.rs#L799)
 
 **Approach, step by step:**
 
