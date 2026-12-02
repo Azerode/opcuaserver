@@ -118,7 +118,7 @@ How it works:
 
 ## Solution 14.3
 
-**Answering Publish over HTTP** · [`wait_publish`](../../crates/fastua/src/https.rs#L393)
+**Answering Publish over HTTP** · [`wait_publish`](../../crates/fastua/src/https.rs#L424)
 
 **Approach, step by step:**
 
