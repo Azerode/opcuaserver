@@ -341,5 +341,5 @@ Validate: `cargo test -p fastua --lib pki::tests::self_signed_client_trust_flow`
 - The test `ca_issued_certificate_with_crl` sleeps 20 ms before writing a CRL. What would go wrong without it on a file system with a coarse modification time?
 - Why does `unprotect_asymmetric` check the receiver thumbprint **before** decrypting, when a wrong thumbprint would make decryption fail anyway?
 - Every chunk of a token is encrypted with the same AES-CBC IV. What would leak if the sequence header did not change from one chunk to the next?
-- The user name token is encrypted with the server's RSA key in a legacy format, `length | password | serverNonce` ([`decrypt_secret`](../../crates/fastua/src/services/session.rs#L293) in `services.rs`). Why does the server nonce have to be inside the encrypted secret?
+- The user name token is encrypted with the server's RSA key in a legacy format, `length | password | serverNonce` ([`decrypt_secret`](../../crates/fastua/src/services/session.rs#L332) in `services.rs`). Why does the server nonce have to be inside the encrypted secret?
 - Module 8 replaces RSA with ephemeral elliptic-curve keys: compare what each side must keep secret, and for how long.

@@ -95,7 +95,7 @@ A password cannot be RSA-encrypted any more. The client asks for an ephemeral se
 
 ### 2.7 Session signatures and secrets
 
-[`ecc_signature_data`](../../crates/fastua/src/services/session.rs#L270) concatenates the ChannelThumbprint, a nonce, the hashes of the given certificates (SHA-256, or SHA-384 for P-384) and another nonce; CreateSession and ActivateSession call it with the certificates and nonces each signature needs. [`write_ecdh_key`](../../crates/fastua/src/services/session.rs#L15) answers an `ECDHPolicyUri` request with a fresh signed ephemeral key and keeps it in the session. [`decrypt_ecc_secret`](../../crates/fastua/src/services/session.rs#L54) takes that key back (one secret per key), parses the header, verifies the signature, checks that the receiver key is the one it issued, opens the payload with [`Ephemeral::secret_keys`](../../crates/fastua/src/ecc.rs#L270) and checks the nonce and the padding.
+[`ecc_signature_data`](../../crates/fastua/src/services/session.rs#L309) concatenates the ChannelThumbprint, a nonce, the hashes of the given certificates (SHA-256, or SHA-384 for P-384) and another nonce; CreateSession and ActivateSession call it with the certificates and nonces each signature needs. [`write_ecdh_key`](../../crates/fastua/src/services/session.rs#L17) answers an `ECDHPolicyUri` request with a fresh signed ephemeral key and keeps it in the session. [`decrypt_ecc_secret`](../../crates/fastua/src/services/session.rs#L56) takes that key back (one secret per key), parses the header, verifies the signature, checks that the receiver key is the one it issued, opens the payload with [`Ephemeral::secret_keys`](../../crates/fastua/src/ecc.rs#L270) and checks the nonce and the padding.
 
 ## 3. Exercises
 
@@ -324,7 +324,7 @@ Validate: `cargo test -p fastua --test end_to_end secure_channels_end_to_end` an
 
 **CreateSession** · ★★★ · `services/session.rs`
 
-Write `create_session(ctx, h, r, w)`, following module 5 §1.3 and §2.4 and §1.5 of this module.
+Write `create_session(ctx, h, r, w)` and the functions of its steps (`CreateSessionRequest::decode`, `leaf_certificate`, `check_channel`, `revised_timeout`, `sign_client_nonce`, `audit_create_session`), following module 5 §1.3 and §2.4 and §1.5 of this module.
 
 **The request:** `clientDescription` (an ApplicationDescription: read it with `read_application_uri`, which returns its ApplicationUri; keep its raw bytes for the diagnostics by taking `r.rest()` and `r.position()` before the call and slicing to the position after it), `serverUri` String, `endpointUrl` String, `sessionName` String, `clientNonce` ByteString, `clientCertificate` ByteString (the client's certificate chain; empty means none), `requestedSessionTimeout` Double (ms), `maxResponseMessageSize` UInt32. `crate::server::SessionDiag::new(description, server_uri, endpoint_url, max_response)` builds the diagnostics. Any decoding error is `decode_err`.
 
@@ -339,7 +339,7 @@ Write `create_session(ctx, h, r, w)`, following module 5 §1.3 and §2.4 and §1
 5. **Register** the session with `ctx.server.create_session(…)` (exercise 5.5), and raise the audit event `AUDIT_CREATE_SESSION_EVENT_TYPE` with `ctx.server.session_event`, adding (constants of `crate::events::types`) `CREATE_SECURE_CHANNEL_ID` (the channel id as a String), `CLIENT_CERTIFICATE` (a ByteString, the certificate as received), `CLIENT_CERTIFICATE_THUMBPRINT` (a String, `pki::hex(&crypto::thumbprint(…))` of the certificate as received) and `REVISED_SESSION_TIMEOUT` (a Double).
 6. **Response:** `begin(w, ids::CREATE_SESSION_RESPONSE, h)`, `write_ecdh_key` (an ephemeral key when an ECC client asks for one, module 8 §1.6), the session id and authentication token (`session.id`, `session.token`), the revised timeout, the server nonce, the server certificate for the policy (`pki.certificate_for`), the endpoints (`ctx.server.endpoints_encoded()`, already encoded), an empty array of software certificates, the SignatureData (algorithm and signature: for RSA the policy's `asym_signature_uri()`, for ECC a null algorithm; both null without a signature) and the server's `limits.max_message_size`. Then store the session in `*ctx.session`.
 
-Hint: decode the whole request first into local variables (a closure returning a `DResult` tuple lets you use `?` once with `map_err(decode_err)`), then do the checks: a session must never be created half-checked.
+Hint: decode the whole request first (`CreateSessionRequest::decode` returns a `DResult`, so one `map_err(decode_err)` covers every field), then do the checks: a session must never be created half-checked.
 
 **Why it matters.** CreateSession binds an application to a secure channel and proves the server's identity to the client. The checks prevent a client from creating a session under another application's name, and the server signature lets the client detect a man in the middle.
 
@@ -349,7 +349,7 @@ Validate: `cargo test -p fastua --test end_to_end session_read_write_browse`, `s
 
 **ActivateSession and user tokens** · ★★★ · `services/session.rs`
 
-Write `activate_session_inner(ctx, h, r, w)`, following module 5 §2.4 (the table of tokens) and §1.5–§1.6 of this module. (`activate_session` around it raises the audit event.)
+Write `activate_session_inner(ctx, h, r, w)` and the functions of its steps (`ActivateSessionRequest::decode`, `verify_client_signature` for step 3, `authenticate`, `user_name_login` and `x509_login` for step 4, `bind` for step 5), following module 5 §2.4 (the table of tokens) and §1.5–§1.6 of this module. (`activate_session` around it raises the audit event.)
 
 **The request:** `clientSignature` (SignatureData: algorithm String, signature ByteString), `clientSoftwareCertificates` (an array of SignedSoftwareCertificate, two ByteStrings each: read the length with `r.length(1)` and skip them), `localeIds` (skip), `userIdentityToken` (an ExtensionObject: read it with `extension_object_raw`, which gives the type id and the body), `userTokenSignature` (SignatureData).
 

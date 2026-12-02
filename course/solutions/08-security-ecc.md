@@ -236,7 +236,7 @@ How it works:
 
 ## Solution 8.6
 
-**Channel-bound signature data** · [`ecc_signature_data`](../../crates/fastua/src/services/session.rs#L270)
+**Channel-bound signature data** · [`ecc_signature_data`](../../crates/fastua/src/services/session.rs#L309)
 
 **Approach, step by step:**
 
@@ -271,7 +271,7 @@ How it works:
 
 ## Solution 8.7
 
-**EccEncryptedSecret** · [`decrypt_ecc_secret`](../../crates/fastua/src/services/session.rs#L54)
+**EccEncryptedSecret** · [`decrypt_ecc_secret`](../../crates/fastua/src/services/session.rs#L56)
 
 **Approach, step by step:**
 
@@ -752,7 +752,7 @@ How it works:
 
 ## Solution 8.10
 
-**CreateSession** · [`create_session`](../../crates/fastua/src/services/session.rs#L130)
+**CreateSession** · [`create_session`](../../crates/fastua/src/services/session.rs#L160), [`CreateSessionRequest`](../../crates/fastua/src/services/session.rs#L133), [`check_channel`](../../crates/fastua/src/services/session.rs#L215), [`revised_timeout`](../../crates/fastua/src/services/session.rs#L251), [`sign_client_nonce`](../../crates/fastua/src/services/session.rs#L261), [`audit_create_session`](../../crates/fastua/src/services/session.rs#L289)
 
 **Approach, step by step:**
 
@@ -764,117 +764,55 @@ How it works:
 6. Write the response and remember the session on the connection.
 
 ```rust
-fn create_session(ctx: &mut Ctx, h: &RequestHeader, r: &mut Reader, w: &mut Writer) -> SResult {
-    #[allow(clippy::type_complexity)]
-    let mut parse =
-        || -> DResult<(Option<String>, String, Vec<u8>, Option<Vec<u8>>, f64, crate::server::SessionDiag)> {
-            let description = r.rest();
-            let at = r.position();
-            let app_uri = read_application_uri(r)?;
-            let description = &description[..r.position() - at];
-            let server_uri = r.str()?.map(str::to_string);
-            let endpoint_url = r.str()?.map(str::to_string);
-            let name = r.str()?.unwrap_or("").to_string();
-            let nonce = r.bytes()?.unwrap_or(&[]).to_vec();
-            let cert = r.bytes()?.filter(|c| !c.is_empty()).map(<[u8]>::to_vec);
-            let timeout = r.f64()?;
-            let max_response = r.u32()?;
-            let diag = crate::server::SessionDiag::new(description, server_uri, endpoint_url, max_response);
-            Ok((app_uri, name, nonce, cert, timeout, diag))
-        };
-    let (app_uri, name, client_nonce, client_cert, requested_timeout, diag) = parse().map_err(decode_err)?;
+/// The fields of a CreateSessionRequest the server uses (Part 4 §5.6.2.2).
+struct CreateSessionRequest {
+    app_uri: Option<String>,
+    name: String,
+    client_nonce: Vec<u8>,
+    client_cert: Option<Vec<u8>>,
+    requested_timeout: f64,
+    diag: crate::server::SessionDiag,
+}
+
+impl CreateSessionRequest {
+    fn decode(r: &mut Reader) -> DResult<CreateSessionRequest> {
+        let description = r.rest();
+        let at = r.position();
+        let app_uri = read_application_uri(r)?;
+        let description = &description[..r.position() - at];
+        let server_uri = r.str()?.map(str::to_string);
+        let endpoint_url = r.str()?.map(str::to_string);
+        let name = r.str()?.unwrap_or("").to_string();
+        let client_nonce = r.bytes()?.unwrap_or(&[]).to_vec();
+        let client_cert = r.bytes()?.filter(|c| !c.is_empty()).map(<[u8]>::to_vec);
+        let requested_timeout = r.f64()?;
+        let max_response = r.u32()?;
+        let diag = crate::server::SessionDiag::new(description, server_uri, endpoint_url, max_response);
+        Ok(CreateSessionRequest { app_uri, name, client_nonce, client_cert, requested_timeout, diag })
+    }
+}
+
+pub(super) fn create_session(ctx: &mut Ctx, h: &RequestHeader, r: &mut Reader, w: &mut Writer) -> SResult {
+    let req = CreateSessionRequest::decode(r).map_err(decode_err)?;
     let security = ctx.security.clone();
     let pki = ctx.server.pki();
-
-    // Part 4 §5.6.2: checks tied to the secure channel.
-    let server_signature = if security.policy == Policy::None {
-        if !security.https && !ctx.server.endpoint_enabled(Policy::None, Mode::None) {
-            return Err(status::BAD_SECURITY_POLICY_REJECTED);
-        }
-        // HTTPS with a TLS client certificate: the session's certificate
-        // is that one (Part 6 §7.4.3), with its ApplicationUri.
-        if let Some(tls_cert) = security.client_cert.as_ref().filter(|_| security.https) {
-            let leaf = client_cert.as_deref().and_then(|c| crate::pki::split_chain(c).ok()).map(|c| c[0].to_vec());
-            if leaf.as_deref() != Some(&tls_cert.der[..]) {
-                return Err(status::BAD_SECURITY_CHECKS_FAILED);
-            }
-            if app_uri.is_none() || tls_cert.application_uri != app_uri {
-                return Err(status::BAD_CERTIFICATE_URI_INVALID);
-            }
-        }
-        None
-    } else {
-        let channel_cert = security.client_cert.as_ref().ok_or(status::BAD_SECURITY_CHECKS_FAILED)?;
-        if client_cert.as_deref() != Some(&channel_cert.der[..]) {
-            // The session certificate must be the channel's leaf certificate.
-            let leaf = client_cert.as_deref().and_then(|c| crate::pki::split_chain(c).ok()).map(|c| c[0].to_vec());
-            if leaf.as_deref() != Some(&channel_cert.der[..]) {
-                return Err(status::BAD_SECURITY_CHECKS_FAILED);
-            }
-        }
-        if app_uri.is_none() || channel_cert.application_uri != app_uri {
-            return Err(status::BAD_CERTIFICATE_URI_INVALID);
-        }
-        if client_nonce.len() < crypto::NONCE_LEN {
-            return Err(BAD_NONCE_INVALID);
-        }
-        Some(channel_cert.clone())
-    };
-
+    let channel_cert = check_channel(ctx, &req)?;
     let limits = ctx.server.limits();
-    let timeout = if requested_timeout.is_finite() && requested_timeout > 0.0 {
-        requested_timeout.clamp(limits.min_session_timeout_ms, limits.max_session_timeout_ms)
-    } else {
-        60_000.0
-    };
+    let timeout = revised_timeout(req.requested_timeout, limits);
     let mut nonce = vec![0u8; crypto::NONCE_LEN];
     random_bytes(&mut nonce);
-    let server_signature = match server_signature {
-        None => None,
-        Some(channel_cert) => Some(match security.policy {
-            Policy::Ecc(suite) => {
-                // Channel-bound (SecureChannelEnhancements): ChannelThumbprint |
-                // clientNonce | H(server cert) | H(client cert) | serverNonce.
-                // Deprecated policies: client certificate | clientNonce.
-                let own = pki.ecc_own(suite.curve).ok_or(status::BAD_INTERNAL_ERROR)?;
-                let data = if suite.is_aead() {
-                    ecc_signature_data(&security, &client_nonce, &[&own.cert_der, &channel_cert.der], &nonce)?
-                } else {
-                    [&channel_cert.der[..], &client_nonce].concat()
-                };
-                own.key.sign(&data).map_err(|_| status::BAD_INTERNAL_ERROR)?
-            }
-            p => {
-                let mut data = channel_cert.der.clone();
-                data.extend_from_slice(&client_nonce);
-                p.asym_sign(&pki.key.sign, &data).map_err(|_| status::BAD_INTERNAL_ERROR)?
-            }
-        }),
-    };
+    let server_signature =
+        channel_cert.map(|cert| sign_client_nonce(&security, pki, &cert, &req.client_nonce, &nonce)).transpose()?;
     let session = ctx.server.create_session(
-        name,
+        req.name,
         ctx.channel_id,
         timeout,
         security.clone(),
         nonce.clone(),
-        client_nonce.clone(),
-        diag,
+        req.client_nonce.clone(),
+        req.diag,
     )?;
-    let thumbprint = client_cert.as_deref().map(|c| crate::pki::hex(&crypto::thumbprint(c)));
-    let channel = ctx.channel_id;
-    ctx.server.session_event(
-        crate::events::types::AUDIT_CREATE_SESSION_EVENT_TYPE,
-        &session,
-        "Session/CreateSession",
-        true,
-        |e| {
-            use crate::events::types::*;
-            e.with(CREATE_SECURE_CHANNEL_ID, Variant::string(&channel.to_string()))
-                .with(CLIENT_CERTIFICATE, Variant::ByteString(client_cert.as_deref().map(Into::into)))
-                .with(CLIENT_CERTIFICATE_THUMBPRINT, Variant::String(thumbprint.map(Into::into)))
-                .with(REVISED_SESSION_TIMEOUT, Variant::Double(timeout))
-        },
-    );
+    audit_create_session(ctx, &session, req.client_cert.as_deref(), timeout);
 
     begin(w, ids::CREATE_SESSION_RESPONSE, h);
     write_ecdh_key(ctx, h, &session, w)?;
@@ -901,11 +839,110 @@ fn create_session(ctx: &mut Ctx, h: &RequestHeader, r: &mut Reader, w: &mut Writ
     *ctx.session = Some(session);
     Ok(())
 }
+
+/// The leaf of a certificate that may carry its chain.
+fn leaf_certificate(cert: Option<&[u8]>) -> Option<Vec<u8>> {
+    cert.and_then(|c| crate::pki::split_chain(c).ok()).map(|c| c[0].to_vec())
+}
+
+/// Part 4 §5.6.2: checks tying the session to its secure channel. Returns
+/// the channel's client certificate when the server must sign for it.
+fn check_channel(ctx: &Ctx, req: &CreateSessionRequest) -> Result<Option<Arc<CertInfo>>, u32> {
+    let security = ctx.security;
+    if security.policy == Policy::None {
+        if !security.https && !ctx.server.endpoint_enabled(Policy::None, Mode::None) {
+            return Err(status::BAD_SECURITY_POLICY_REJECTED);
+        }
+        // HTTPS with a TLS client certificate: the session's certificate
+        // is that one (Part 6 §7.4.3), with its ApplicationUri.
+        if let Some(tls_cert) = security.client_cert.as_ref().filter(|_| security.https) {
+            if leaf_certificate(req.client_cert.as_deref()).as_deref() != Some(&tls_cert.der[..]) {
+                return Err(status::BAD_SECURITY_CHECKS_FAILED);
+            }
+            if req.app_uri.is_none() || tls_cert.application_uri != req.app_uri {
+                return Err(status::BAD_CERTIFICATE_URI_INVALID);
+            }
+        }
+        return Ok(None);
+    }
+    let channel_cert = security.client_cert.as_ref().ok_or(status::BAD_SECURITY_CHECKS_FAILED)?;
+    // The session certificate must be the channel's (leaf) certificate.
+    if req.client_cert.as_deref() != Some(&channel_cert.der[..])
+        && leaf_certificate(req.client_cert.as_deref()).as_deref() != Some(&channel_cert.der[..])
+    {
+        return Err(status::BAD_SECURITY_CHECKS_FAILED);
+    }
+    if req.app_uri.is_none() || channel_cert.application_uri != req.app_uri {
+        return Err(status::BAD_CERTIFICATE_URI_INVALID);
+    }
+    if req.client_nonce.len() < crypto::NONCE_LEN {
+        return Err(BAD_NONCE_INVALID);
+    }
+    Ok(Some(channel_cert.clone()))
+}
+
+/// The session timeout granted: the requested one within the limits, 60 s
+/// when the client asks for none.
+fn revised_timeout(requested_ms: f64, limits: &Limits) -> f64 {
+    if requested_ms.is_finite() && requested_ms > 0.0 {
+        requested_ms.clamp(limits.min_session_timeout_ms, limits.max_session_timeout_ms)
+    } else {
+        60_000.0
+    }
+}
+
+/// The server's proof of possession of its private key, signed over the
+/// client certificate and nonce (Part 4 §5.6.2).
+fn sign_client_nonce(
+    security: &Security,
+    pki: &Pki,
+    channel_cert: &CertInfo,
+    client_nonce: &[u8],
+    nonce: &[u8],
+) -> Result<Vec<u8>, u32> {
+    match security.policy {
+        Policy::Ecc(suite) => {
+            // Channel-bound (SecureChannelEnhancements): ChannelThumbprint |
+            // clientNonce | H(server cert) | H(client cert) | serverNonce.
+            // Deprecated policies: client certificate | clientNonce.
+            let own = pki.ecc_own(suite.curve).ok_or(status::BAD_INTERNAL_ERROR)?;
+            let data = if suite.is_aead() {
+                ecc_signature_data(security, client_nonce, &[&own.cert_der, &channel_cert.der], nonce)?
+            } else {
+                [&channel_cert.der[..], client_nonce].concat()
+            };
+            own.key.sign(&data).map_err(|_| status::BAD_INTERNAL_ERROR)
+        }
+        p => {
+            let mut data = channel_cert.der.clone();
+            data.extend_from_slice(client_nonce);
+            p.asym_sign(&pki.key.sign, &data).map_err(|_| status::BAD_INTERNAL_ERROR)
+        }
+    }
+}
+
+fn audit_create_session(ctx: &Ctx, session: &Arc<Session>, client_cert: Option<&[u8]>, timeout: f64) {
+    let thumbprint = client_cert.map(|c| crate::pki::hex(&crypto::thumbprint(c)));
+    let channel = ctx.channel_id;
+    ctx.server.session_event(
+        crate::events::types::AUDIT_CREATE_SESSION_EVENT_TYPE,
+        session,
+        "Session/CreateSession",
+        true,
+        |e| {
+            use crate::events::types::*;
+            e.with(CREATE_SECURE_CHANNEL_ID, Variant::string(&channel.to_string()))
+                .with(CLIENT_CERTIFICATE, Variant::ByteString(client_cert.map(Into::into)))
+                .with(CLIENT_CERTIFICATE_THUMBPRINT, Variant::String(thumbprint.map(Into::into)))
+                .with(REVISED_SESSION_TIMEOUT, Variant::Double(timeout))
+        },
+    );
+}
 ```
 
 How it works:
 
-- **Decode first, check after.** The closure `parse` reads the whole request and returns a tuple; one `map_err(decode_err)` turns any decoding error into `BAD_DECODING_ERROR`. The checks then run on complete data, and nothing is registered until every check has passed.
+- **Decode first, check after.** `CreateSessionRequest::decode` reads the whole request into a struct; one `map_err(decode_err)` turns any decoding error into `BAD_DECODING_ERROR`. `create_session` then reads like the steps above: each step is a function named after it. The checks then run on complete data, and nothing is registered until every check has passed.
 - **The raw ApplicationDescription.** `r.rest()` takes the remaining bytes before reading; after `read_application_uri` has walked the description, `description[..r.position() - at]` is exactly its encoding. The diagnostics keep those bytes and encode them back later as they are, without decoding the whole structure.
 - **Binding the session to the channel.** On a secure channel the certificate of the session must be the one that opened the channel (or a chain whose leaf is that certificate), and the ApplicationUri the client claims must be the one in that certificate. Without this, a client could open a channel with one identity and create a session as another.
 - **The None case.** No signature, but still a check: the None policy must be enabled, unless the request came over HTTPS, where TLS already secures the transport. With a TLS client certificate the same binding is checked against it.
@@ -923,7 +960,7 @@ How it works:
 
 ## Solution 8.11
 
-**ActivateSession and user tokens** · [`activate_session_inner`](../../crates/fastua/src/services/session.rs#L344)
+**ActivateSession and user tokens** · [`activate_session_inner`](../../crates/fastua/src/services/session.rs#L411), [`ActivateSessionRequest`](../../crates/fastua/src/services/session.rs#L384), [`verify_client_signature`](../../crates/fastua/src/services/session.rs#L441), [`authenticate`](../../crates/fastua/src/services/session.rs#L471), [`user_name_login`](../../crates/fastua/src/services/session.rs#L490), [`x509_login`](../../crates/fastua/src/services/session.rs#L516), [`bind`](../../crates/fastua/src/services/session.rs#L561)
 
 **Approach, step by step:**
 
@@ -935,25 +972,37 @@ How it works:
 6. Draw and store a new server nonce, write the response.
 
 ```rust
-fn activate_session_inner(ctx: &mut Ctx, h: &RequestHeader, r: &mut Reader, w: &mut Writer) -> SResult {
-    let s = session(ctx, h, false)?;
-    #[allow(clippy::type_complexity)]
-    let mut parse = || -> DResult<(Option<String>, Vec<u8>, NodeId, Vec<u8>, Option<String>, Vec<u8>)> {
-        let alg = r.str()?.map(str::to_string);
-        let sig = r.bytes()?.unwrap_or(&[]).to_vec();
-        let n = r.length(1)?.unwrap_or(0);
-        for _ in 0..n {
+/// The fields of an ActivateSessionRequest the server uses (Part 4 §5.6.3.2).
+struct ActivateSessionRequest {
+    client_alg: Option<String>,
+    client_sig: Vec<u8>,
+    token_type: NodeId,
+    token_body: Vec<u8>,
+    user_alg: Option<String>,
+    user_sig: Vec<u8>,
+}
+
+impl ActivateSessionRequest {
+    fn decode(r: &mut Reader) -> DResult<ActivateSessionRequest> {
+        let client_alg = r.str()?.map(str::to_string);
+        let client_sig = r.bytes()?.unwrap_or(&[]).to_vec();
+        let software_certificates = r.length(1)?.unwrap_or(0);
+        for _ in 0..software_certificates {
             r.bytes()?;
             r.bytes()?;
         }
         r.skip_string_array()?; // localeIds
-        let (type_id, _enc, body) = r.extension_object_raw()?;
-        let body = body.to_vec();
+        let (token_type, _enc, body) = r.extension_object_raw()?;
+        let token_body = body.to_vec();
         let user_alg = r.str()?.map(str::to_string);
         let user_sig = r.bytes()?.unwrap_or(&[]).to_vec();
-        Ok((alg, sig, type_id, body, user_alg, user_sig))
-    };
-    let (client_alg, client_sig, token_type, token_body, user_alg, user_sig) = parse().map_err(decode_err)?;
+        Ok(ActivateSessionRequest { client_alg, client_sig, token_type, token_body, user_alg, user_sig })
+    }
+}
+
+fn activate_session_inner(ctx: &mut Ctx, h: &RequestHeader, r: &mut Reader, w: &mut Writer) -> SResult {
+    let s = session(ctx, h, false)?;
+    let req = ActivateSessionRequest::decode(r).map_err(decode_err)?;
     let pki = ctx.server.pki();
     let nonce = s.server_nonce.lock().unwrap_or_else(|e| e.into_inner()).clone();
 
@@ -963,110 +1012,145 @@ fn activate_session_inner(ctx: &mut Ctx, h: &RequestHeader, r: &mut Reader, w: &
     if s.security.policy != ctx.security.policy || s.security.mode != ctx.security.mode || !same_cert {
         return Err(status::BAD_SECURITY_CHECKS_FAILED);
     }
+    verify_client_signature(ctx, pki, &s, &req, &nonce)?;
+    let (access, identity) = authenticate(ctx, pki, &s, &req, &nonce)?;
+    bind(ctx, &s, access, identity);
 
-    // Proof of possession of the client certificate's private key (over
-    // HTTPS, the TLS handshake proved it).
-    if let Some(cert) = ctx.security.client_cert.as_ref().filter(|_| !ctx.security.https) {
-        let ok = match ctx.security.policy {
-            // Channel-bound (deprecated policies: server certificate |
-            // serverNonce); the algorithm field is ignored.
-            Policy::Ecc(suite) => {
-                let own = &pki.ecc_own(suite.curve).ok_or(status::BAD_INTERNAL_ERROR)?.cert_der;
-                let data = if suite.is_aead() {
-                    ecc_signature_data(ctx.security, &nonce, &[own, own, &cert.der], &s.client_nonce)?
-                } else {
-                    [&own[..], &nonce].concat()
-                };
-                suite.verify(&cert.rsa_public_key, &data, &client_sig).is_ok()
-            }
-            policy => {
-                let mut data = pki.cert_der.clone();
-                data.extend_from_slice(&nonce);
-                client_alg.as_deref() == Some(policy.asym_signature_uri())
-                    && policy.asym_verify(&cert.rsa_public_key, &data, &client_sig).is_ok()
-            }
-        };
-        if !ok {
-            return Err(BAD_APPLICATION_SIGNATURE_INVALID);
+    let mut nonce = vec![0u8; crypto::NONCE_LEN];
+    random_bytes(&mut nonce);
+    *s.server_nonce.lock().unwrap_or_else(|e| e.into_inner()) = nonce.clone();
+    begin(w, ids::ACTIVATE_SESSION_RESPONSE, h);
+    write_ecdh_key(ctx, h, &s, w)?;
+    w.bytes(Some(&nonce));
+    w.empty_array(); // results
+    w.empty_array(); // diagnosticInfos
+    Ok(())
+}
+
+/// Proof of possession of the client certificate's private key, signed
+/// over the server certificate and nonce (over HTTPS, the TLS handshake
+/// proved it).
+fn verify_client_signature(ctx: &Ctx, pki: &Pki, s: &Session, req: &ActivateSessionRequest, nonce: &[u8]) -> SResult {
+    let Some(cert) = ctx.security.client_cert.as_ref().filter(|_| !ctx.security.https) else { return Ok(()) };
+    let ok = match ctx.security.policy {
+        // Channel-bound (deprecated policies: server certificate |
+        // serverNonce); the algorithm field is ignored.
+        Policy::Ecc(suite) => {
+            let own = &pki.ecc_own(suite.curve).ok_or(status::BAD_INTERNAL_ERROR)?.cert_der;
+            let data = if suite.is_aead() {
+                ecc_signature_data(ctx.security, nonce, &[own, own, &cert.der], &s.client_nonce)?
+            } else {
+                [&own[..], nonce].concat()
+            };
+            suite.verify(&cert.rsa_public_key, &data, &req.client_sig).is_ok()
+        }
+        policy => {
+            let mut data = pki.cert_der.clone();
+            data.extend_from_slice(nonce);
+            req.client_alg.as_deref() == Some(policy.asym_signature_uri())
+                && policy.asym_verify(&cert.rsa_public_key, &data, &req.client_sig).is_ok()
+        }
+    };
+    if ok {
+        Ok(())
+    } else {
+        Err(BAD_APPLICATION_SIGNATURE_INVALID)
+    }
+}
+
+/// Checks the user identity token: the user's rights and a name for the
+/// diagnostics (`anonymous`, `user:<name>`, `x509:<thumbprint>`).
+fn authenticate(
+    ctx: &Ctx,
+    pki: &Pki,
+    s: &Session,
+    req: &ActivateSessionRequest,
+    nonce: &[u8],
+) -> Result<(Access, Arc<str>), u32> {
+    let body = &mut Reader::new(&req.token_body);
+    match req.token_type.as_ns0() {
+        Some(0) | Some(ids::ANONYMOUS_IDENTITY_TOKEN_ENCODING) => {
+            Ok((ctx.server.config.anonymous.ok_or(status::BAD_IDENTITY_TOKEN_REJECTED)?, Arc::from("anonymous")))
+        }
+        Some(ids::USERNAME_IDENTITY_TOKEN_ENCODING) => user_name_login(ctx, s, body, nonce),
+        Some(ids::X509_IDENTITY_TOKEN_ENCODING) => x509_login(ctx, pki, s, req, body, nonce),
+        _ => Err(status::BAD_IDENTITY_TOKEN_INVALID),
+    }
+}
+
+/// UserNameIdentityToken: the password is encrypted for the server.
+fn user_name_login(ctx: &Ctx, s: &Session, body: &mut Reader, nonce: &[u8]) -> Result<(Access, Arc<str>), u32> {
+    let invalid = |_| status::BAD_IDENTITY_TOKEN_INVALID;
+    let policy_id = body.str().map_err(invalid)?;
+    let user = body.str().map_err(invalid)?.unwrap_or("").to_string();
+    let password = body.bytes().map_err(invalid)?.unwrap_or(&[]).to_vec();
+    let alg = body.str().map_err(invalid)?.map(str::to_string);
+    if policy_id != Some(USERNAME_POLICY_ID) || ctx.server.users.is_empty() {
+        return Err(status::BAD_IDENTITY_TOKEN_INVALID);
+    }
+    let password = if ctx.security.policy.is_ecc() {
+        // Always an EccEncryptedSecret (the algorithm field is empty).
+        decrypt_ecc_secret(ctx, s, &password, nonce)?
+    } else {
+        decrypt_secret(ctx, &password, alg.as_deref(), nonce)?
+    };
+    match ctx.server.users.authenticate(&user, &password) {
+        Some(a) => Ok((a, Arc::from(format!("user:{user}")))),
+        None => {
+            crate::log!("login failed for user '{user}'");
+            Err(status::BAD_USER_ACCESS_DENIED)
         }
     }
+}
 
-    let mut br = Reader::new(&token_body);
-    let config = &ctx.server.config;
-    let (access, identity): (_, Arc<str>) = match token_type.as_ns0() {
-        Some(0) | Some(ids::ANONYMOUS_IDENTITY_TOKEN_ENCODING) => {
-            (config.anonymous.ok_or(status::BAD_IDENTITY_TOKEN_REJECTED)?, Arc::from("anonymous"))
-        }
-        Some(ids::USERNAME_IDENTITY_TOKEN_ENCODING) => {
-            #[allow(clippy::type_complexity)]
-            let mut parse = || -> DResult<(Option<&str>, String, Vec<u8>, Option<String>)> {
-                let policy_id = br.str()?;
-                let user = br.str()?.unwrap_or("").to_string();
-                let password = br.bytes()?.unwrap_or(&[]).to_vec();
-                let alg = br.str()?.map(str::to_string);
-                Ok((policy_id, user, password, alg))
-            };
-            let (policy_id, user, password, alg) = parse().map_err(|_| status::BAD_IDENTITY_TOKEN_INVALID)?;
-            if policy_id != Some(USERNAME_POLICY_ID) || ctx.server.users.is_empty() {
-                return Err(status::BAD_IDENTITY_TOKEN_INVALID);
-            }
-            let password = if ctx.security.policy.is_ecc() {
-                // Always an EccEncryptedSecret (the algorithm field is empty).
-                decrypt_ecc_secret(ctx, &s, &password, &nonce)?
+/// X509IdentityToken: a trusted user certificate, and a signature with its
+/// private key over the server certificate and nonce.
+fn x509_login(
+    ctx: &Ctx,
+    pki: &Pki,
+    s: &Session,
+    req: &ActivateSessionRequest,
+    body: &mut Reader,
+    nonce: &[u8],
+) -> Result<(Access, Arc<str>), u32> {
+    let invalid = |_| status::BAD_IDENTITY_TOKEN_INVALID;
+    let policy_id = body.str().map_err(invalid)?;
+    let cert = body.bytes().map_err(invalid)?.unwrap_or(&[]).to_vec();
+    if policy_id != Some(CERTIFICATE_POLICY_ID) {
+        return Err(status::BAD_IDENTITY_TOKEN_INVALID);
+    }
+    let info = pki.validate_user(&cert).map_err(|code| {
+        crate::log!("user certificate rejected (0x{code:08X})");
+        status::BAD_IDENTITY_TOKEN_REJECTED
+    })?;
+    let ok = match token_policy(ctx) {
+        // Channel-bound, signed with a user key on the same curve.
+        Policy::Ecc(suite) => {
+            let own = &pki.ecc_own(suite.curve).ok_or(status::BAD_INTERNAL_ERROR)?.cert_der;
+            let client = &ctx.security.client_cert.as_ref().ok_or(status::BAD_SECURITY_CHECKS_FAILED)?.der;
+            let data = if suite.is_aead() {
+                ecc_signature_data(ctx.security, nonce, &[own, own, client, client], &s.client_nonce)?
             } else {
-                decrypt_secret(ctx, &password, alg.as_deref(), &nonce)?
+                [&own[..], nonce].concat()
             };
-            match ctx.server.users.authenticate(&user, &password) {
-                Some(a) => (a, Arc::from(format!("user:{user}"))),
-                None => {
-                    crate::log!("login failed for user '{user}'");
-                    return Err(status::BAD_USER_ACCESS_DENIED);
-                }
-            }
+            info.curve == Some(suite.curve) && suite.verify(&info.rsa_public_key, &data, &req.user_sig).is_ok()
         }
-        Some(ids::X509_IDENTITY_TOKEN_ENCODING) => {
-            let mut parse = || -> DResult<(Option<&str>, Vec<u8>)> {
-                let policy_id = br.str()?;
-                let cert = br.bytes()?.unwrap_or(&[]).to_vec();
-                Ok((policy_id, cert))
-            };
-            let (policy_id, cert) = parse().map_err(|_| status::BAD_IDENTITY_TOKEN_INVALID)?;
-            if policy_id != Some(CERTIFICATE_POLICY_ID) {
-                return Err(status::BAD_IDENTITY_TOKEN_INVALID);
-            }
-            let info = pki.validate_user(&cert).map_err(|code| {
-                crate::log!("user certificate rejected (0x{code:08X})");
-                status::BAD_IDENTITY_TOKEN_REJECTED
-            })?;
-            let ok = match token_policy(ctx) {
-                // Channel-bound, signed with a user key on the same curve.
-                Policy::Ecc(suite) => {
-                    let own = &pki.ecc_own(suite.curve).ok_or(status::BAD_INTERNAL_ERROR)?.cert_der;
-                    let client = &ctx.security.client_cert.as_ref().ok_or(status::BAD_SECURITY_CHECKS_FAILED)?.der;
-                    let data = if suite.is_aead() {
-                        ecc_signature_data(ctx.security, &nonce, &[own, own, client, client], &s.client_nonce)?
-                    } else {
-                        [&own[..], &nonce].concat()
-                    };
-                    info.curve == Some(suite.curve) && suite.verify(&info.rsa_public_key, &data, &user_sig).is_ok()
-                }
-                policy => {
-                    let mut data = pki.cert_der.clone();
-                    data.extend_from_slice(&nonce);
-                    user_alg.as_deref() == Some(policy.asym_signature_uri())
-                        && policy.asym_verify(&info.rsa_public_key, &data, &user_sig).is_ok()
-                }
-            };
-            if !ok {
-                return Err(BAD_USER_SIGNATURE_INVALID);
-            }
-            let thumb: String = info.thumbprint.iter().map(|b| format!("{b:02x}")).collect();
-            (config.x509_users, Arc::from(format!("x509:{thumb}")))
+        policy => {
+            let mut data = pki.cert_der.clone();
+            data.extend_from_slice(nonce);
+            req.user_alg.as_deref() == Some(policy.asym_signature_uri())
+                && policy.asym_verify(&info.rsa_public_key, &data, &req.user_sig).is_ok()
         }
-        _ => return Err(status::BAD_IDENTITY_TOKEN_INVALID),
     };
+    if !ok {
+        return Err(BAD_USER_SIGNATURE_INVALID);
+    }
+    let thumb: String = info.thumbprint.iter().map(|b| format!("{b:02x}")).collect();
+    Ok((ctx.server.config.x509_users, Arc::from(format!("x509:{thumb}"))))
+}
 
-    // Activation may move the session to the calling channel (Part 4 §5.6.3).
+/// Activates the session for `identity` on the calling channel (Part 4 §5.6.3).
+fn bind(ctx: &mut Ctx, s: &Arc<Session>, access: Access, identity: Arc<str>) {
     s.channel_id.store(ctx.channel_id, Ordering::Release);
     s.can_write.store(access.can_write(), Ordering::Release);
     {
@@ -1079,18 +1163,8 @@ fn activate_session_inner(ctx: &mut Ctx, h: &RequestHeader, r: &mut Reader, w: &
     s.activated.store(true, Ordering::Release);
     if !s.subs.lock().unwrap_or_else(|e| e.into_inner()).is_idle() {
         // The subscriptions follow the session to this channel.
-        ctx.conn.drive(&s);
+        ctx.conn.drive(s);
     }
-
-    let mut nonce = vec![0u8; crypto::NONCE_LEN];
-    random_bytes(&mut nonce);
-    *s.server_nonce.lock().unwrap_or_else(|e| e.into_inner()) = nonce.clone();
-    begin(w, ids::ACTIVATE_SESSION_RESPONSE, h);
-    write_ecdh_key(ctx, h, &s, w)?;
-    w.bytes(Some(&nonce));
-    w.empty_array(); // results
-    w.empty_array(); // diagnosticInfos
-    Ok(())
 }
 ```
 
