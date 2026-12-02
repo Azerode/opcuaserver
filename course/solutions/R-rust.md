@@ -312,7 +312,7 @@ How it works:
 
 ## Solution R.9
 
-**Collections and Arc: the table of conditions** · [`Alarms::upsert`](../../crates/fastua/src/alarms.rs#L890), [`Alarms::retain`](../../crates/fastua/src/alarms.rs#L911), [`Alarms::get`](../../crates/fastua/src/alarms.rs#L916)
+**Collections and Arc: the table of conditions** · [`Alarms::upsert`](../../crates/fastua/src/alarms.rs#L935), [`Alarms::retain`](../../crates/fastua/src/alarms.rs#L956), [`Alarms::get`](../../crates/fastua/src/alarms.rs#L961)
 
 **Approach, step by step:**
 

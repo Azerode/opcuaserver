@@ -64,11 +64,11 @@ An [`Event`](../../crates/fastua/src/events.rs#L503) is a type id and a list of 
 
 ### 2.5 Evaluating
 
-[`EventFilter::eval`](../../crates/fastua/src/events.rs#L975) returns `Option<Variant>`, with `None` as null. Comparisons go through [`compare`](../../crates/fastua/src/events.rs#L877), which widens numbers to `f64` (so `Severity >= 500` works with a `UInt16` field and an `Int32` literal), and compares booleans, dates, status codes and strings (including the text of LocalizedText and the name of QualifiedName). [`like`](../../crates/fastua/src/events.rs#L923) implements `%`, `_`, `[set]`, `[^set]` and ranges `[a-c]` recursively on `char` slices.
+[`EventFilter::eval`](../../crates/fastua/src/events.rs#L986) returns `Option<Variant>`, with `None` as null. Comparisons go through [`compare`](../../crates/fastua/src/events.rs#L888), which widens numbers to `f64` (so `Severity >= 500` works with a `UInt16` field and an `Int32` literal), and compares booleans, dates, status codes and strings (including the text of LocalizedText and the name of QualifiedName). [`like`](../../crates/fastua/src/events.rs#L934) implements `%`, `_`, `[set]`, `[^set]` and ranges `[a-c]` recursively on `char` slices.
 
 ### 2.6 Event items
 
-An [`EventItem`](../../crates/fastua/src/events.rs#L1054) has a queue of field lists (`Box<[Variant]>`, the selected fields already extracted) and a cursor. [`EventItem::poll`](../../crates/fastua/src/events.rs#L1125), called when its subscription samples (module 9), pulls new events from the bus, keeps those meant for it (a ConditionRefresh targets one subscription, module 13) that pass the where clause, and queues their fields with [`EventItem::push`](../../crates/fastua/src/events.rs#L1154). Events lost on the bus are reported with [`EventItem::overflow`](../../crates/fastua/src/events.rs#L1180). `overflowed` remembers that an overflow event is in the queue.
+An [`EventItem`](../../crates/fastua/src/events.rs#L1065) has a queue of field lists (`Box<[Variant]>`, the selected fields already extracted) and a cursor. [`EventItem::poll`](../../crates/fastua/src/events.rs#L1136), called when its subscription samples (module 9), pulls new events from the bus, keeps those meant for it (a ConditionRefresh targets one subscription, module 13) that pass the where clause, and queues their fields with [`EventItem::push`](../../crates/fastua/src/events.rs#L1165). Events lost on the bus are reported with [`EventItem::overflow`](../../crates/fastua/src/events.rs#L1191). `overflowed` remembers that an overflow event is in the queue.
 
 ### 2.7 Call
 
@@ -116,12 +116,12 @@ Validate: `cargo test -p fastua --lib events::tests::select_clauses`
 
 **Parsing an EventFilter** · ★★★ · `events.rs`
 
-Write `read_simple_operand(r)` and `parse_filter(body)`, following §1.2 and §2.4.
+Write `read_simple_operand(r)` and `parse_filter(body)` with its helpers `read_element`, `read_operand` and `element_status`, following §1.2 and §2.4.
 
 - `read_simple_operand`: type definition `i=0` means BaseEventType, an unknown type is `BadTypeDefinitionInvalid`, an empty name in the path is `BadBrowseNameInvalid`; the NodeId attribute with an empty path is the ConditionId (`CONDITION_ID`); the Value attribute with an empty path, or with names outside namespace 0, is an always-null field (`decl` 0); a path of several names is looked up joined with `/` (`ActiveState/Id`); other attributes are `BadAttributeIdInvalid`. Return `Ok(Err(code))` for those, `Err` only when decoding fails.
 - `parse_filter`: a select clause that fails is kept as a null field with its code; where operands are decoded from extension objects (`ELEMENT_OPERAND`, `LITERAL_OPERAND`, `SIMPLE_ATTRIBUTE_OPERAND`; `ATTRIBUTE_OPERAND` and others are `BadFilterOperandInvalid`), and a failed operand is kept as a null literal. Element status, in this order: unsupported operator, invalid operator (> 17), wrong operand count (`operand_count_ok`), a failed operand; `OfType` needs a NodeId literal. With no select clause, the select results are empty.
 
-**How to proceed:** write `read_simple_operand` first and run `events::tests::select_clauses`, which parses select clauses only. Then the where clause of `parse_filter`: `where_clauses` checks valid filters, `invalid_where_clauses` each error status in the order of the statement. `--test events invalid_event_items` sends the same errors through CreateMonitoredItems. A failed select clause or operand still takes its slot (a null field, a null literal), so the indexes of the results and of the `ElementOperand`s stay right.
+**How to proceed:** write `read_simple_operand` first and run `events::tests::select_clauses`, which parses select clauses only. Then the where clause of `parse_filter`, one element at a time (`read_element`, which reads each operand with `read_operand` and gets the element's code from `element_status`): `where_clauses` checks valid filters, `invalid_where_clauses` each error status in the order of the statement. `--test events invalid_event_items` sends the same errors through CreateMonitoredItems. A failed select clause or operand still takes its slot (a null field, a null literal), so the indexes of the results and of the `ElementOperand`s stay right.
 
 **Why it matters.** An EventFilter is a small program sent by the client: which fields to return, and a where clause to evaluate on each event. Parsing it once, at item creation, into indexes and a compact tree is what makes evaluating thousands of events cheap. The error codes per clause tell the client exactly which part is wrong.
 
