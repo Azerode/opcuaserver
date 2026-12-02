@@ -172,7 +172,7 @@ How it works:
 - **Field order is evaluation order.** The fields of a struct expression are evaluated in the order they are written, so the five reads happen in wire order. Writing the fields in another order would read the wrong bytes into them: the compiler cannot catch that, the round trip of the test can.
 - **`?` inside an expression.** Each `r.bool()?` either gives a `bool` or returns `Err(DecodeError)` from `decode` at once, leaving the struct unbuilt. There is no partially filled `Config` to clean up.
 - **`&mut Reader`.** Decoding advances the reader's position, so it needs exclusive access; the caller keeps the reader and continues with the next field of the message after this call.
-- **The test.** `aggregate_filter_on_monitored_items` creates monitored items with an AggregateFilter. The server decodes the filter's configuration here and writes it back with `encode` in the filter result of the response (`sub_services.rs`); the test client encodes its own with the same function.
+- **The test.** `aggregate_filter_on_monitored_items` creates monitored items with an AggregateFilter. The server decodes the filter's configuration here and writes it back with `encode` in the filter result of the response (`services/subscription.rs`); the test client encodes its own with the same function.
 
 **Common mistakes:**
 
@@ -364,7 +364,7 @@ How it works:
 
 ## Solution R.10
 
-**Atomics: ids and counters without a lock** · [`Server::next_channel_id`](../../crates/fastua/src/server.rs#L551), [`Server::next_subscription_id`](../../crates/fastua/src/server.rs#L690), [`count_request`](../../crates/fastua/src/services.rs#L334)
+**Atomics: ids and counters without a lock** · [`Server::next_channel_id`](../../crates/fastua/src/server.rs#L551), [`Server::next_subscription_id`](../../crates/fastua/src/server.rs#L690), [`count_request`](../../crates/fastua/src/services/mod.rs#L225)
 
 **Approach, step by step:**
 

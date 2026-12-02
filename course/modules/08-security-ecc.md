@@ -5,7 +5,7 @@ OPC UA 1.05 adds SecurityPolicies based on elliptic curves. Nothing is encrypted
 | | |
 |---|---|
 | **Specification** | [Part 6 §6.8](https://reference.opcfoundation.org/Core/Part6/v105/docs/6.8) (ECC: key agreement, key derivation, EccEncryptedSecret), [Part 7](https://reference.opcfoundation.org/Core/Part7/v105/docs/) (ECC_* SecurityPolicy profiles), [Part 4 §7.41](https://reference.opcfoundation.org/Core/Part4/v105/docs/7.41) (user identity tokens), [RFC 5869](https://www.rfc-editor.org/rfc/rfc5869) (HKDF), [RFC 7748](https://www.rfc-editor.org/rfc/rfc7748) (X25519) |
-| **Code** | [`ecc.rs`](../../crates/fastua/src/ecc.rs), [`channel.rs`](../../crates/fastua/src/channel.rs), [`services.rs`](../../crates/fastua/src/services.rs) |
+| **Code** | [`ecc.rs`](../../crates/fastua/src/ecc.rs), [`channel.rs`](../../crates/fastua/src/channel.rs), [`services/session.rs`](../../crates/fastua/src/services/session.rs) |
 | **Documentation** | [Security, ECC policies](../../docs/security.md#ecc-policies) |
 | **Exercises** | 8.1 to 8.11 · [solutions](../solutions/08-security-ecc.md) |
 | **Prerequisite** | Module 7 (and modules 2 and 5 for exercises 8.8 to 8.11) |
@@ -95,7 +95,7 @@ A password cannot be RSA-encrypted any more. The client asks for an ephemeral se
 
 ### 2.7 Session signatures and secrets
 
-[`ecc_signature_data`](../../crates/fastua/src/services.rs#L588) concatenates the ChannelThumbprint, a nonce, the hashes of the given certificates (SHA-256, or SHA-384 for P-384) and another nonce; CreateSession and ActivateSession call it with the certificates and nonces each signature needs. [`write_ecdh_key`](../../crates/fastua/src/services.rs#L143) answers an `ECDHPolicyUri` request with a fresh signed ephemeral key and keeps it in the session. [`decrypt_ecc_secret`](../../crates/fastua/src/services.rs#L182) takes that key back (one secret per key), parses the header, verifies the signature, checks that the receiver key is the one it issued, opens the payload with [`Ephemeral::secret_keys`](../../crates/fastua/src/ecc.rs#L270) and checks the nonce and the padding.
+[`ecc_signature_data`](../../crates/fastua/src/services/session.rs#L270) concatenates the ChannelThumbprint, a nonce, the hashes of the given certificates (SHA-256, or SHA-384 for P-384) and another nonce; CreateSession and ActivateSession call it with the certificates and nonces each signature needs. [`write_ecdh_key`](../../crates/fastua/src/services/session.rs#L15) answers an `ECDHPolicyUri` request with a fresh signed ephemeral key and keeps it in the session. [`decrypt_ecc_secret`](../../crates/fastua/src/services/session.rs#L54) takes that key back (one secret per key), parses the header, verifies the signature, checks that the receiver key is the one it issued, opens the payload with [`Ephemeral::secret_keys`](../../crates/fastua/src/ecc.rs#L270) and checks the nonce and the padding.
 
 ## 3. Exercises
 
@@ -224,7 +224,7 @@ Validate: `cargo test -p fastua --test end_to_end ecc_channels_end_to_end`
 
 ### Exercise 8.6
 
-**Channel-bound signature data** · ★☆☆ · `services.rs`
+**Channel-bound signature data** · ★☆☆ · `services/session.rs`
 
 Write `ecc_signature_data(security, first, certs, last)`, following §2.7. A channel without a ChannelThumbprint is `BadSecurityChecksFailed`.
 
@@ -244,7 +244,7 @@ Validate: `cargo test -p fastua --test end_to_end ecc_channels_end_to_end` and `
 
 ### Exercise 8.7
 
-**EccEncryptedSecret** · ★★★ · `services.rs`
+**EccEncryptedSecret** · ★★★ · `services/session.rs`
 
 Write `decrypt_ecc_secret(ctx, s, data, nonce)`, following §1.6 and §2.7. Every failure is `BadIdentityTokenInvalid`, except a wrong server nonce inside the payload (`BadSecurityChecksFailed`). Check that the type id is `ECC_ENCRYPTED_SECRET` with a binary body, that the policy URI is the channel's, that the length fields are consistent with the data, and that the padding is `n` bytes of value `n` followed by `n` as a UInt16. The AEAD tag check uses token 0 and sequence 0 (the IV is used unmasked) and the bytes before the payload as AAD; the deprecated policies decrypt with AES-CBC and have no tag.
 
@@ -322,7 +322,7 @@ Validate: `cargo test -p fastua --test end_to_end secure_channels_end_to_end` an
 
 ### Exercise 8.10
 
-**CreateSession** · ★★★ · `services.rs`
+**CreateSession** · ★★★ · `services/session.rs`
 
 Write `create_session(ctx, h, r, w)`, following module 5 §1.3 and §2.4 and §1.5 of this module.
 
@@ -347,7 +347,7 @@ Validate: `cargo test -p fastua --test end_to_end session_read_write_browse`, `s
 
 ### Exercise 8.11
 
-**ActivateSession and user tokens** · ★★★ · `services.rs`
+**ActivateSession and user tokens** · ★★★ · `services/session.rs`
 
 Write `activate_session_inner(ctx, h, r, w)`, following module 5 §2.4 (the table of tokens) and §1.5–§1.6 of this module. (`activate_session` around it raises the audit event.)
 

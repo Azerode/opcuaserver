@@ -4,7 +4,7 @@
 
 ## Solution 6.1
 
-**Attributes of every NodeClass** · [`attribute_value`](../../crates/fastua/src/services.rs#L1103)
+**Attributes of every NodeClass** · [`attribute_value`](../../crates/fastua/src/services/attribute.rs#L268)
 
 The function is one `match` on `(attribute, &node.kind)`:
 
@@ -51,7 +51,7 @@ How it works:
 
 ## Solution 6.2
 
-**Read** · [`read`](../../crates/fastua/src/services.rs#L1151), [`write_attribute`](../../crates/fastua/src/services.rs#L950), [`write_cell`](../../crates/fastua/src/services.rs#L892)
+**Read** · [`read`](../../crates/fastua/src/services/attribute.rs#L316), [`write_attribute`](../../crates/fastua/src/services/attribute.rs#L115), [`write_cell`](../../crates/fastua/src/services/attribute.rs#L57)
 
 The loop body:
 
@@ -93,7 +93,7 @@ How it works:
 
 ## Solution 6.3
 
-**Write** · [`write`](../../crates/fastua/src/services.rs#L1206)
+**Write** · [`write`](../../crates/fastua/src/services/attribute.rs#L371)
 
 The per-item closure:
 
@@ -140,7 +140,7 @@ How it works:
 
 ## Solution 6.4
 
-**Index ranges** · [`parse_range`](../../crates/fastua/src/services.rs#L965), [`apply_range`](../../crates/fastua/src/services.rs#L989), [`splice_range`](../../crates/fastua/src/services.rs#L1026)
+**Index ranges** · [`parse_range`](../../crates/fastua/src/services/attribute.rs#L130), [`apply_range`](../../crates/fastua/src/services/attribute.rs#L154), [`splice_range`](../../crates/fastua/src/services/attribute.rs#L191)
 
 **Approach, step by step:**
 
@@ -185,7 +185,7 @@ How it works:
 
 ## Solution 6.5
 
-**Browse and BrowseNext** · [`BrowseSpec::matches`](../../crates/fastua/src/services.rs#L1316), [`write_reference`](../../crates/fastua/src/services.rs#L1328), [`browse_refs`](../../crates/fastua/src/services.rs#L1359), [`browse_one`](../../crates/fastua/src/services.rs#L1385), [`browse_next`](../../crates/fastua/src/services.rs#L1488)
+**Browse and BrowseNext** · [`BrowseSpec::matches`](../../crates/fastua/src/services/view.rs#L18), [`write_reference`](../../crates/fastua/src/services/view.rs#L30), [`browse_refs`](../../crates/fastua/src/services/view.rs#L61), [`browse_one`](../../crates/fastua/src/services/view.rs#L87), [`browse_next`](../../crates/fastua/src/services/view.rs#L190)
 
 **Approach, step by step:**
 
@@ -227,7 +227,7 @@ How it works:
 
 ## Solution 6.6
 
-**TranslateBrowsePaths** · [`translate`](../../crates/fastua/src/services.rs#L1524)
+**TranslateBrowsePaths** · [`translate`](../../crates/fastua/src/services/view.rs#L226)
 
 The walk:
 
