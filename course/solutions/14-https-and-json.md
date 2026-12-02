@@ -4,7 +4,7 @@
 
 ## Solution 14.1
 
-**Reading an HTTP request head** · [`read_head`](../../crates/fastua/src/https.rs#L205)
+**Reading an HTTP request head** · [`read_head`](../../crates/fastua/src/https.rs#L204)
 
 **Approach, step by step:**
 
@@ -72,7 +72,7 @@ How it works:
 
 ## Solution 14.2
 
-**Virtual channels and request ids** · [`Shared::channel_for`](../../crates/fastua/src/https.rs#L140), [`Shared::next_request_id`](../../crates/fastua/src/https.rs#L155)
+**Virtual channels and request ids** · [`Shared::channel_for`](../../crates/fastua/src/https.rs#L139), [`Shared::next_request_id`](../../crates/fastua/src/https.rs#L154)
 
 **Approach, step by step:**
 
@@ -118,7 +118,7 @@ How it works:
 
 ## Solution 14.3
 
-**Answering Publish over HTTP** · [`wait_publish`](../../crates/fastua/src/https.rs#L446)
+**Answering Publish over HTTP** · [`wait_publish`](../../crates/fastua/src/https.rs#L424)
 
 **Approach, step by step:**
 

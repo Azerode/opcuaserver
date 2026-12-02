@@ -21,7 +21,6 @@
 //! the connection's client certificate, and CreateSession must then name
 //! the same certificate and its ApplicationUri.
 
-use crate::address_space::AddressSpace;
 use crate::channel::{Security, MSG_HEADER_LEN};
 use crate::codec::{Reader, Writer};
 use crate::json::{self, Transcoder};
@@ -310,17 +309,19 @@ fn connection(
         // The JSON encoding is transcoded to and from UA binary around the
         // service layer, which only knows the binary encoding.
         let ns = if head.json {
-            match json_to_binary(server, &mut space, &mut body, &mut json_in) {
-                Ok(ns) => Some(ns),
-                Err(e) => {
-                    crate::log!("https json request rejected: {e}");
-                    respond_as(tls.get_mut(), "400 Bad Request", "text/plain", e.as_bytes(), head.close)?;
-                    if head.close {
-                        return Ok(());
-                    }
-                    continue;
+            server.store.cached(&mut space);
+            let ns = space.clone().expect("cached");
+            json_in.clear();
+            if let Err(e) = Transcoder::new(&ns.namespaces).message_to_binary(&body, &mut json_in) {
+                crate::log!("https json request rejected: {e}");
+                respond_as(tls.get_mut(), "400 Bad Request", "text/plain", e.as_bytes(), head.close)?;
+                if head.close {
+                    return Ok(());
                 }
+                continue;
             }
+            std::mem::swap(&mut body, &mut json_in);
+            Some(ns)
         } else {
             None
         };
@@ -343,7 +344,10 @@ fn connection(
             // Publish: answer it once the session has something to send.
             wait_publish(server, channel_id, request_id, session.clone(), &mut conn, &mut space, &mut tx);
         }
-        cap_response(&mut tx, conn.max_response, handle);
+        if tx.len() - MSG_HEADER_LEN > conn.max_response {
+            tx.truncate(MSG_HEADER_LEN);
+            services::write_fault(&mut Writer::new(&mut tx), handle, crate::types::status::BAD_RESPONSE_TOO_LARGE);
+        }
         if !send_response(tls.get_mut(), ns.as_deref(), &tx[MSG_HEADER_LEN..], head.close)? || head.close {
             return Ok(());
         }
@@ -394,32 +398,6 @@ fn body_length(head: &Head, max: usize) -> Result<usize, &'static str> {
 
 /// Sends the UA binary response `msg`, transcoded to JSON when the
 /// request was JSON (`ns`). Returns false when the connection must close.
-/// Transcodes a JSON request `body` to UA binary, in place (`scratch` is the
-/// reusable buffer), and returns the address space whose namespace table
-/// the response will be transcoded back with.
-fn json_to_binary(
-    server: &Server,
-    space: &mut Option<Arc<AddressSpace>>,
-    body: &mut Vec<u8>,
-    scratch: &mut Vec<u8>,
-) -> Result<Arc<AddressSpace>, String> {
-    server.store.cached(space);
-    let ns = space.clone().expect("cached");
-    scratch.clear();
-    Transcoder::new(&ns.namespaces).message_to_binary(body, scratch)?;
-    std::mem::swap(body, scratch);
-    Ok(ns)
-}
-
-/// Replaces a response larger than the client accepts by a
-/// Bad_ResponseTooLarge fault.
-fn cap_response(tx: &mut Vec<u8>, max_response: usize, handle: u32) {
-    if tx.len() - MSG_HEADER_LEN > max_response {
-        tx.truncate(MSG_HEADER_LEN);
-        services::write_fault(&mut Writer::new(tx), handle, crate::types::status::BAD_RESPONSE_TOO_LARGE);
-    }
-}
-
 fn send_response(
     tls: &mut TlsStream,
     ns: Option<&crate::address_space::AddressSpace>,
