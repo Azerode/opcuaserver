@@ -185,7 +185,7 @@ How it works:
 
 ## Solution 3.5
 
-**Direct lookup tables** · [`AddressSpace::find`](../../crates/fastua/src/address_space.rs#L190), [`dense_tables`](../../crates/fastua/src/address_space.rs#L1249)
+**Direct lookup tables** · [`AddressSpace::find`](../../crates/fastua/src/address_space.rs#L190), [`dense_tables`](../../crates/fastua/src/address_space.rs#L1368)
 
 **Approach, step by step:**
 
@@ -327,7 +327,7 @@ How it works:
 
 ## Solution 3.8
 
-**Merging namespace 0** · [`merge_nodeset`](../../crates/fastua/src/address_space.rs#L786)
+**Merging namespace 0** · [`merge_nodeset`](../../crates/fastua/src/address_space.rs#L818)
 
 **Approach, step by step:**
 

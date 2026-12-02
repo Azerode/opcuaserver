@@ -480,22 +480,35 @@ const REF_TYPES: &[(u32, &str, Option<&str>, bool, bool)] = &[
 ];
 
 fn build_ns0(b: &mut Builder, namespaces: &[Arc<str>], info: &ServerInfo) {
+    type_hierarchy(b);
+    modelling_rules(b);
+    condition_types(b);
+    event_types(b);
+    condition_methods(b);
+    server_object(b, namespaces, info);
+    build_server_details(b, info);
+    merge_nodeset(b);
+    diagnostics_values(b);
+}
+
+fn variable_type(data_type: u32, value_rank: i32, is_abstract: bool) -> NodeKind {
+    NodeKind::VariableType { is_abstract, data_type: NodeId::ns0(data_type), value_rank }
+}
+
+/// Root, the standard folders, and the object, variable, data and
+/// reference types the server uses.
+fn type_hierarchy(b: &mut Builder) {
     // Root and the type folders come first: everything else links to them.
     b.ns0(ids::ROOT_FOLDER, "Root", NodeKind::Object { event_notifier: 0 });
     b.ns0(ids::BASE_OBJECT_TYPE, "BaseObjectType", NodeKind::ObjectType { is_abstract: false });
     b.ns0(ids::FOLDER_TYPE, "FolderType", NodeKind::ObjectType { is_abstract: false });
     b.ns0(ids::SERVER_TYPE, "ServerType", NodeKind::ObjectType { is_abstract: false });
-    let vt = |dt: u32, rank: i32, abs: bool| NodeKind::VariableType {
-        is_abstract: abs,
-        data_type: NodeId::ns0(dt),
-        value_rank: rank,
-    };
-    b.ns0(ids::BASE_VARIABLE_TYPE, "BaseVariableType", vt(ids::BASE_DATA_TYPE, -2, true));
-    b.ns0(ids::BASE_DATA_VARIABLE_TYPE, "BaseDataVariableType", vt(ids::BASE_DATA_TYPE, -2, false));
-    b.ns0(ids::PROPERTY_TYPE, "PropertyType", vt(ids::BASE_DATA_TYPE, -2, false));
-    b.ns0(ids::SERVER_STATUS_TYPE, "ServerStatusType", vt(ids::SERVER_STATUS_DATA_TYPE, -1, false));
-    b.ns0(ids::DATA_ITEM_TYPE, "DataItemType", vt(ids::BASE_DATA_TYPE, -2, false));
-    b.ns0(ids::BUILD_INFO_TYPE, "BuildInfoType", vt(ids::BUILD_INFO, -1, false));
+    b.ns0(ids::BASE_VARIABLE_TYPE, "BaseVariableType", variable_type(ids::BASE_DATA_TYPE, -2, true));
+    b.ns0(ids::BASE_DATA_VARIABLE_TYPE, "BaseDataVariableType", variable_type(ids::BASE_DATA_TYPE, -2, false));
+    b.ns0(ids::PROPERTY_TYPE, "PropertyType", variable_type(ids::BASE_DATA_TYPE, -2, false));
+    b.ns0(ids::SERVER_STATUS_TYPE, "ServerStatusType", variable_type(ids::SERVER_STATUS_DATA_TYPE, -1, false));
+    b.ns0(ids::DATA_ITEM_TYPE, "DataItemType", variable_type(ids::BASE_DATA_TYPE, -2, false));
+    b.ns0(ids::BUILD_INFO_TYPE, "BuildInfoType", variable_type(ids::BUILD_INFO, -1, false));
     for (id, name) in [
         (ids::SERVER_CAPABILITIES_TYPE, "ServerCapabilitiesType"),
         (ids::SERVER_DIAGNOSTICS_TYPE, "ServerDiagnosticsType"),
@@ -507,7 +520,7 @@ fn build_ns0(b: &mut Builder, namespaces: &[Arc<str>], info: &ServerInfo) {
     ] {
         b.ns0(id, name, NodeKind::ObjectType { is_abstract: false });
     }
-    b.ns0(ids::ANALOG_ITEM_TYPE, "AnalogItemType", vt(ids::NUMBER, -2, false));
+    b.ns0(ids::ANALOG_ITEM_TYPE, "AnalogItemType", variable_type(ids::NUMBER, -2, false));
 
     let root = b.idx(ids::ROOT_FOLDER);
     let ft = b.idx(ids::FOLDER_TYPE);
@@ -568,8 +581,10 @@ fn build_ns0(b: &mut Builder, namespaces: &[Arc<str>], info: &ServerInfo) {
     // Their HasSubtype hierarchy comes from the nodeset (merge_nodeset).
     let (rtf, refs) = (b.idx(ids::REFERENCE_TYPES_FOLDER), b.idx(ids::REFERENCES));
     b.link(rtf, ids::ORGANIZES, refs);
+}
 
-    // Modelling rules (instance declarations of the event types use them).
+/// Mandatory and Optional (instance declarations of the event types use them).
+fn modelling_rules(b: &mut Builder) {
     b.ns0(ids::MODELLING_RULE_TYPE, "ModellingRuleType", NodeKind::ObjectType { is_abstract: false });
     b.subtype(ids::BASE_OBJECT_TYPE, ids::MODELLING_RULE_TYPE);
     let mrt = b.idx(ids::MODELLING_RULE_TYPE);
@@ -577,9 +592,10 @@ fn build_ns0(b: &mut Builder, namespaces: &[Arc<str>], info: &ServerInfo) {
         let n = b.ns0(id, name, NodeKind::Object { event_notifier: 0 });
         b.link(n, ids::HAS_TYPE_DEFINITION, mrt);
     }
-    let mandatory = b.idx(ids::MODELLING_RULE_MANDATORY);
+}
 
-    // Types the condition fields are instances of (Part 5 §B, Part 9).
+/// Types the condition fields are instances of (Part 5 §B, Part 9).
+fn condition_types(b: &mut Builder) {
     use crate::alarms::types as at;
     for (id, name, parent, abs) in [
         (at::STATE_VARIABLE_TYPE, "StateVariableType", ids::BASE_DATA_VARIABLE_TYPE, false),
@@ -589,7 +605,7 @@ fn build_ns0(b: &mut Builder, namespaces: &[Arc<str>], info: &ServerInfo) {
         (at::TRANSITION_VARIABLE_TYPE, "TransitionVariableType", ids::BASE_DATA_VARIABLE_TYPE, false),
         (at::FINITE_TRANSITION_VARIABLE_TYPE, "FiniteTransitionVariableType", at::TRANSITION_VARIABLE_TYPE, false),
     ] {
-        b.ns0(id, name, vt(21, -1, abs));
+        b.ns0(id, name, variable_type(21, -1, abs));
         b.subtype(parent, id);
     }
     for (id, name, parent, abs) in [
@@ -608,65 +624,81 @@ fn build_ns0(b: &mut Builder, namespaces: &[Arc<str>], info: &ServerInfo) {
         b.ns0(id, name, NodeKind::ObjectType { is_abstract: abs });
         b.subtype(parent, id);
     }
+}
 
-    // Event types and their fields. A field named `A/B` is a child of
-    // field `A`; a field with children is a component variable (or, with
-    // data type 0, an object).
+/// Event types and their fields (instance declarations).
+fn event_types(b: &mut Builder) {
+    let mandatory = b.idx(ids::MODELLING_RULE_MANDATORY);
     for t in crate::events::EVENT_TYPES {
         b.ns0(t.id, t.name, NodeKind::ObjectType { is_abstract: t.is_abstract });
         b.subtype(t.parent, t.id);
-        for &(decl, name, data_type, rank) in t.fields {
-            let (parent, leaf) = match name.rsplit_once('/') {
-                Some((p, leaf)) => (t.fields.iter().find(|f| f.1 == p).map_or(t.id, |f| f.0), leaf),
-                None => (t.id, name),
-            };
-            let has_children = t
-                .fields
-                .iter()
-                .any(|f| f.1.len() > name.len() && f.1.starts_with(name) && f.1.as_bytes()[name.len()] == b'/');
-            if data_type == 0 {
-                let type_def = if leaf == "ShelvingState" {
-                    at::SHELVED_STATE_MACHINE_TYPE
-                } else {
-                    at::EXCLUSIVE_LIMIT_STATE_MACHINE_TYPE
-                };
-                b.object(decl, leaf, parent, type_def);
-            } else if has_children {
-                let type_def = if leaf == "CurrentState" {
-                    at::FINITE_STATE_VARIABLE_TYPE
-                } else if leaf == "LastTransition" {
-                    at::FINITE_TRANSITION_VARIABLE_TYPE
-                } else if leaf.ends_with("State") {
-                    at::TWO_STATE_VARIABLE_TYPE
-                } else {
-                    at::CONDITION_VARIABLE_TYPE
-                };
-                b.component_var(decl, leaf, parent, data_type, type_def, ValueSource::Static(Variant::Empty));
-            } else {
-                b.property(decl, leaf, parent, data_type, rank, ValueSource::Static(Variant::Empty));
-            }
-            let d = b.idx(decl);
-            // Optional parts of AlarmConditionType (Part 9 §5.8.2).
-            let optional = matches!(
-                name,
-                "ShelvingState"
-                    | "MaxTimeShelved"
-                    | "SuppressedState"
-                    | "OutOfServiceState"
-                    | "SilenceState"
-                    | "LatchedState"
-                    | "SuppressedState/TransitionTime"
-                    | "OutOfServiceState/TransitionTime"
-                    | "SilenceState/TransitionTime"
-                    | "LatchedState/TransitionTime"
-                    | "ShelvingState/LastTransition"
-                    | "ShelvingState/LastTransition/TransitionTime"
-            );
-            let rule = if optional { b.idx(ids::MODELLING_RULE_OPTIONAL) } else { mandatory };
-            b.link(d, ids::HAS_MODELLING_RULE, rule);
+        for &field in t.fields {
+            event_field(b, t, field, mandatory);
         }
     }
-    // Condition methods (Part 9 §5.5, §5.7).
+}
+
+/// One field of an event type. A field named `A/B` is a child of field
+/// `A`; a field with children is a component variable (or, with data type
+/// 0, an object).
+fn event_field(
+    b: &mut Builder,
+    t: &crate::events::EventTypeDef,
+    (decl, name, data_type, rank): (u32, &str, u32, i32),
+    mandatory: u32,
+) {
+    use crate::alarms::types as at;
+    let (parent, leaf) = match name.rsplit_once('/') {
+        Some((p, leaf)) => (t.fields.iter().find(|f| f.1 == p).map_or(t.id, |f| f.0), leaf),
+        None => (t.id, name),
+    };
+    let has_children =
+        t.fields.iter().any(|f| f.1.len() > name.len() && f.1.starts_with(name) && f.1.as_bytes()[name.len()] == b'/');
+    if data_type == 0 {
+        let type_def = if leaf == "ShelvingState" {
+            at::SHELVED_STATE_MACHINE_TYPE
+        } else {
+            at::EXCLUSIVE_LIMIT_STATE_MACHINE_TYPE
+        };
+        b.object(decl, leaf, parent, type_def);
+    } else if has_children {
+        let type_def = if leaf == "CurrentState" {
+            at::FINITE_STATE_VARIABLE_TYPE
+        } else if leaf == "LastTransition" {
+            at::FINITE_TRANSITION_VARIABLE_TYPE
+        } else if leaf.ends_with("State") {
+            at::TWO_STATE_VARIABLE_TYPE
+        } else {
+            at::CONDITION_VARIABLE_TYPE
+        };
+        b.component_var(decl, leaf, parent, data_type, type_def, ValueSource::Static(Variant::Empty));
+    } else {
+        b.property(decl, leaf, parent, data_type, rank, ValueSource::Static(Variant::Empty));
+    }
+    let d = b.idx(decl);
+    // Optional parts of AlarmConditionType (Part 9 §5.8.2).
+    let optional = matches!(
+        name,
+        "ShelvingState"
+            | "MaxTimeShelved"
+            | "SuppressedState"
+            | "OutOfServiceState"
+            | "SilenceState"
+            | "LatchedState"
+            | "SuppressedState/TransitionTime"
+            | "OutOfServiceState/TransitionTime"
+            | "SilenceState/TransitionTime"
+            | "LatchedState/TransitionTime"
+            | "ShelvingState/LastTransition"
+            | "ShelvingState/LastTransition/TransitionTime"
+    );
+    let rule = if optional { b.idx(ids::MODELLING_RULE_OPTIONAL) } else { mandatory };
+    b.link(d, ids::HAS_MODELLING_RULE, rule);
+}
+
+/// Condition methods (Part 9 §5.5, §5.7).
+fn condition_methods(b: &mut Builder) {
+    use crate::alarms::types as at;
     let event_id = || Argument { name: "EventId", data_type: 15, value_rank: -1 };
     let comment = || Argument { name: "Comment", data_type: 21, value_rank: -1 };
     let sub = || Argument { name: "SubscriptionId", data_type: 288, value_rank: -1 };
@@ -684,8 +716,11 @@ fn build_ns0(b: &mut Builder, namespaces: &[Arc<str>], info: &ServerInfo) {
     );
     b.method(at::ACKNOWLEDGE, "Acknowledge", ACK, &[event_id(), comment()], &[]);
     b.method(at::CONFIRM, "Confirm", ACK, &[event_id(), comment()], &[]);
+}
 
-    // Server object: the root notifier of every event.
+/// The Server object (the root notifier of every event), its namespace
+/// and server arrays and its ServerStatus.
+fn server_object(b: &mut Builder, namespaces: &[Arc<str>], info: &ServerInfo) {
     // SubscribeToEvents, plus HistoryRead when events are recorded.
     let notifier = if info.limits.event_history > 0 { 1 | 4 } else { 1 };
     let server = b.ns0(ids::SERVER, "Server", NodeKind::Object { event_notifier: notifier });
@@ -746,9 +781,6 @@ fn build_ns0(b: &mut Builder, namespaces: &[Arc<str>], info: &ServerInfo) {
         ids::BASE_DATA_VARIABLE_TYPE,
         ValueSource::Static(Variant::Int32(0)),
     );
-    build_server_details(b, info);
-    merge_nodeset(b);
-    diagnostics_values(b);
 }
 
 /// Live values of ServerDiagnosticsSummary, the per-session arrays and
@@ -835,6 +867,19 @@ fn merge_nodeset(b: &mut Builder) {
 /// ServerStatus/BuildInfo, ServerCapabilities, diagnostics, redundancy,
 /// auditing and the Server methods (Part 5 §6.3.1, §8.3.2).
 fn build_server_details(b: &mut Builder, info: &ServerInfo) {
+    build_info(b, info);
+    server_capabilities(b, &info.limits);
+    history_capabilities(b, &info.limits);
+    capability_folders(b);
+    diagnostics_redundancy_and_methods(b);
+}
+
+fn fixed(v: Variant) -> ValueSource {
+    ValueSource::Static(v)
+}
+
+/// ServerStatus/BuildInfo and the shutdown fields of ServerStatus.
+fn build_info(b: &mut Builder, info: &ServerInfo) {
     let bdv = ids::BASE_DATA_VARIABLE_TYPE;
     let status = ids::SERVER_SERVER_STATUS;
     b.component_var(
@@ -862,11 +907,12 @@ fn build_server_details(b: &mut Builder, info: &ServerInfo) {
         bdv,
         ValueSource::Static(Variant::LocalizedText(Box::default())),
     );
+}
 
-    let l = &info.limits;
+/// ServerCapabilities and OperationLimits, from the server limits.
+fn server_capabilities(b: &mut Builder, l: &crate::server::Limits) {
     let caps = ids::SERVER_SERVER_CAPABILITIES;
     b.object(caps, "ServerCapabilities", ids::SERVER, ids::SERVER_CAPABILITIES_TYPE);
-    let fixed = |v: Variant| ValueSource::Static(v);
     b.property(
         2269,
         "ServerProfileArray",
@@ -920,14 +966,16 @@ fn build_server_details(b: &mut Builder, info: &ServerInfo) {
     for (id, name) in [(12165, "MaxNodesPerHistoryReadData"), (12167, "MaxNodesPerHistoryUpdateData")] {
         b.property(id, name, ops, 7, -1, fixed(per_call.clone()));
     }
-    let event_history = l.event_history > 0;
-    let read_events = if event_history { per_call.clone() } else { Variant::UInt32(0) };
+    let read_events = if l.event_history > 0 { per_call.clone() } else { Variant::UInt32(0) };
     b.property(12166, "MaxNodesPerHistoryReadEvents", ops, 7, -1, fixed(read_events));
     b.property(12168, "MaxNodesPerHistoryUpdateEvents", ops, 7, -1, fixed(Variant::UInt32(0)));
+}
 
-    // Historical access (Part 11 §5.4.2).
+/// HistoryServerCapabilities (Part 11 §5.4.2).
+fn history_capabilities(b: &mut Builder, l: &crate::server::Limits) {
+    let event_history = l.event_history > 0;
     let hist = ids::HISTORY_SERVER_CAPABILITIES;
-    b.object(hist, "HistoryServerCapabilities", caps, ids::HISTORY_SERVER_CAPABILITIES_TYPE);
+    b.object(hist, "HistoryServerCapabilities", ids::SERVER_SERVER_CAPABILITIES, ids::HISTORY_SERVER_CAPABILITIES_TYPE);
     for (id, name, value) in [
         (11193, "AccessHistoryDataCapability", true),
         (11242, "AccessHistoryEventsCapability", event_history),
@@ -950,6 +998,12 @@ fn build_server_details(b: &mut Builder, info: &ServerInfo) {
     let max_events = if event_history { max_values } else { 0 };
     b.property(11274, "MaxReturnEventValues", hist, 7, -1, fixed(Variant::UInt32(max_events)));
     b.object(ids::HISTORY_AGGREGATE_FUNCTIONS, "AggregateFunctions", hist, ids::FOLDER_TYPE);
+}
+
+/// The ModellingRules and AggregateFunctions folders of ServerCapabilities,
+/// and the aggregates listed in both AggregateFunctions folders.
+fn capability_folders(b: &mut Builder) {
+    let caps = ids::SERVER_SERVER_CAPABILITIES;
     b.folder(2996, "ModellingRules", ids::SERVER_SERVER_CAPABILITIES);
     b.folder(2997, "AggregateFunctions", ids::SERVER_SERVER_CAPABILITIES);
     // `folder` links with Organizes; capabilities hold them as components.
@@ -974,7 +1028,11 @@ fn build_server_details(b: &mut Builder, info: &ServerInfo) {
             b.link(f, ids::ORGANIZES, n);
         }
     }
+}
 
+/// ServerDiagnostics, VendorServerInfo, ServerRedundancy, Auditing, and the
+/// GetMonitoredItems and ResendData methods.
+fn diagnostics_redundancy_and_methods(b: &mut Builder) {
     let diag = 2274;
     b.object(diag, "ServerDiagnostics", ids::SERVER, ids::SERVER_DIAGNOSTICS_TYPE);
     b.property(2294, "EnabledFlag", diag, 1, -1, fixed(Variant::Boolean(false)));
@@ -1058,175 +1116,238 @@ pub fn build(
     }
     let namespaces = registry.uris().to_vec();
 
-    let capacity = 6144
-        + configs
-            .iter()
-            .map(|c| {
-                1 + c
-                    .groups
-                    .iter()
-                    .map(|g| 1 + g.items.iter().map(|i| 1 + i.eu_range.is_some() as usize).sum::<usize>())
-                    .sum::<usize>()
-            })
-            .sum::<usize>();
+    let capacity = node_capacity(configs);
     let mut b = Builder {
         nodes: Vec::with_capacity(capacity),
         index: FxHashMap::with_capacity_and_hasher(capacity, Default::default()),
     };
     build_ns0(&mut b, &namespaces, &info);
 
-    let objects = b.idx(ids::OBJECTS_FOLDER);
-    let folder_type = b.idx(ids::FOLDER_TYPE);
-    let bdv_type = b.idx(ids::BASE_DATA_VARIABLE_TYPE);
-    let analog_type = b.idx(ids::ANALOG_ITEM_TYPE);
-    let property_type = b.idx(ids::PROPERTY_TYPE);
-    let created = now_ticks();
-    let mut fresh = 0usize;
-    let mut stamp = None;
-    let mut history: Vec<(Arc<ValueCell>, Option<usize>)> = Vec::new();
     let events: Arc<crate::events::EventBus> = previous.map(|p| p.events.clone()).unwrap_or_default();
     events.set_history_capacity(info.limits.event_history);
     let alarms = previous.map(|p| p.alarms.clone()).unwrap_or_default();
-    // Applied once the build succeeded, like history.
-    let mut conditions: Vec<PendingAlarm> = Vec::new();
-
+    let mut items = ItemBuilder::new(&b, previous);
     for (c, &ns) in configs.iter().zip(&assigned) {
-        let folder_id = |path: &str| NodeId::String(ns, format!("__folder/{path}").into());
-        let mk_folder = |id: NodeId, name: &str| Node {
-            id,
-            browse_name: QualifiedName { ns, name: name.into() },
-            display_name: LocalizedText::new(name),
-            description: None,
-            refs: Vec::new(),
-            kind: NodeKind::Object { event_notifier: 0 },
-        };
-        let root = b.add(mk_folder(folder_id(&c.name), &c.name)).map_err(|e| format!("{}: {e}", c.source.display()))?;
-        b.link(objects, ids::ORGANIZES, root);
-        b.link(root, ids::HAS_TYPE_DEFINITION, folder_type);
+        add_namespace(&mut b, &mut items, c, ns)?;
+    }
 
-        for g in &c.groups {
-            let gid = folder_id(&format!("{}/{}", c.name, g.name));
-            let group = b.add(mk_folder(gid, &g.name)).map_err(|e| format!("{}: {e}", c.source.display()))?;
-            b.link(root, ids::ORGANIZES, group);
-            b.link(group, ids::HAS_TYPE_DEFINITION, folder_type);
+    // The build succeeded: now change the live cells (a failed reload must
+    // leave them untouched).
+    for (cell, capacity) in items.history {
+        cell.set_history(capacity);
+    }
+    apply_alarms(items.conditions, &alarms, &events);
+    let dense = dense_tables(&b.nodes, namespaces.len());
+    Ok(AddressSpace { nodes: b.nodes, index: b.index, dense, namespaces, generation, info, events, alarms })
+}
 
-            for it in &g.items {
-                let id = it.node_id.clone().with_namespace(ns);
-                let cell =
-                    previous.and_then(|p| p.cell(&id)).filter(|c| c.kind() == it.data_type).cloned().unwrap_or_else(
-                        || {
-                            // New cells share change stamps in blocks of 64.
-                            let lane = (fresh % crate::value::BLOCK) as u32;
-                            if lane == 0 {
-                                stamp = Some(crate::value::new_stamp());
-                            }
-                            fresh += 1;
-                            Arc::new(ValueCell::with_stamp(it.data_type, created, stamp.unwrap(), lane))
-                        },
-                    );
-                let mut access = if it.writable { ACCESS_READ | ACCESS_WRITE } else { ACCESS_READ };
-                if it.history.is_some() {
-                    use crate::history::{ACCESS_HISTORY_READ, ACCESS_HISTORY_WRITE};
-                    access |= ACCESS_HISTORY_READ | if it.writable { ACCESS_HISTORY_WRITE } else { 0 };
-                }
-                // Applied once the whole build succeeded (a failed reload
-                // must leave the live cells untouched).
-                history.push((cell.clone(), it.history));
-                let alarm_id = NodeId::String(ns, format!("__alarm/{}", it.node_id).into());
-                conditions.push(PendingAlarm {
-                    cell: cell.clone(),
-                    cfg: it.alarm.clone(),
-                    id: alarm_id.clone(),
-                    source: id.clone(),
-                    name: it.name.clone(),
-                });
-                let var = b
-                    .add(Node {
-                        id,
-                        browse_name: QualifiedName { ns, name: it.name.as_str().into() },
-                        display_name: LocalizedText::new(&it.name),
-                        description: None,
-                        refs: Vec::with_capacity(2),
-                        kind: NodeKind::Variable {
-                            data_type: NodeId::ns0(it.data_type as u32),
-                            value_rank: -1,
-                            access,
-                            value: ValueSource::Cell(cell),
-                        },
-                    })
-                    .map_err(|e| format!("{}: item '{}': {e}", c.source.display(), it.name))?;
-                b.link(group, ids::HAS_COMPONENT, var);
-                if let Some(a) = &it.alarm {
-                    let name = format!("{}{}", it.name, a.suffix());
-                    let cond = b
-                        .add(Node {
-                            id: alarm_id,
-                            browse_name: QualifiedName { ns, name: name.as_str().into() },
-                            display_name: LocalizedText::new(&name),
-                            description: None,
-                            refs: Vec::with_capacity(2),
-                            kind: NodeKind::Object { event_notifier: 0 },
-                        })
-                        .map_err(|e| format!("{}: item '{}': {e}", c.source.display(), it.name))?;
-                    let td = b.idx(a.type_id());
-                    b.link(cond, ids::HAS_TYPE_DEFINITION, td);
-                    b.link(var, ids::HAS_CONDITION, cond);
-                    // Target of the shelving methods (Part 9 §5.8.10).
-                    if !a.is_dialog() {
-                        let shelving = b
-                            .add(Node {
-                                id: NodeId::String(
-                                    ns,
-                                    format!("__alarm/{}{}", it.node_id, crate::alarms::SHELVING_STATE_SUFFIX).into(),
-                                ),
-                                browse_name: QualifiedName { ns: 0, name: "ShelvingState".into() },
-                                display_name: LocalizedText::new("ShelvingState"),
-                                description: None,
-                                refs: Vec::with_capacity(2),
-                                kind: NodeKind::Object { event_notifier: 0 },
-                            })
-                            .map_err(|e| format!("{}: item '{}': {e}", c.source.display(), it.name))?;
-                        let sst = b.idx(crate::alarms::types::SHELVED_STATE_MACHINE_TYPE);
-                        b.link(cond, ids::HAS_COMPONENT, shelving);
-                        b.link(shelving, ids::HAS_TYPE_DEFINITION, sst);
-                    }
-                }
-                let Some((low, high)) = it.eu_range else {
-                    b.link(var, ids::HAS_TYPE_DEFINITION, bdv_type);
-                    continue;
-                };
-                b.link(var, ids::HAS_TYPE_DEFINITION, analog_type);
-                let prop = b
-                    .add(Node {
-                        id: NodeId::String(ns, format!("__prop/{}/EURange", it.node_id).into()),
-                        browse_name: QualifiedName { ns: 0, name: "EURange".into() },
-                        display_name: LocalizedText::new("EURange"),
-                        description: None,
-                        refs: Vec::with_capacity(2),
-                        kind: NodeKind::Variable {
-                            data_type: NodeId::ns0(ids::RANGE),
-                            value_rank: -1,
-                            access: ACCESS_READ,
-                            value: ValueSource::Static(range_value(low, high)),
-                        },
-                    })
-                    .map_err(|e| format!("{}: item '{}': {e}", c.source.display(), it.name))?;
-                b.link(var, ids::HAS_PROPERTY, prop);
-                b.link(prop, ids::HAS_TYPE_DEFINITION, property_type);
-            }
+/// Room for namespace 0 and, per file, its folder, its groups and their
+/// items (with an EURange property).
+fn node_capacity(configs: &[NamespaceConfig]) -> usize {
+    let item_nodes = |it: &crate::config::ItemConfig| 1 + it.eu_range.is_some() as usize;
+    6144 + configs
+        .iter()
+        .map(|c| 1 + c.groups.iter().map(|g| 1 + g.items.iter().map(item_nodes).sum::<usize>()).sum::<usize>())
+        .sum::<usize>()
+}
+
+/// A folder with its browse name in namespace `ns`.
+fn folder_node(id: NodeId, ns: u16, name: &str) -> Node {
+    Node {
+        id,
+        browse_name: QualifiedName { ns, name: name.into() },
+        display_name: LocalizedText::new(name),
+        description: None,
+        refs: Vec::new(),
+        kind: NodeKind::Object { event_notifier: 0 },
+    }
+}
+
+/// One namespace file: a folder for the file under Objects, a folder per
+/// group, and the items.
+fn add_namespace(b: &mut Builder, items: &mut ItemBuilder, c: &NamespaceConfig, ns: u16) -> Result<(), String> {
+    let folder_id = |path: &str| NodeId::String(ns, format!("__folder/{path}").into());
+    let (objects, folder_type) = (items.types.objects, items.types.folder);
+    let root =
+        b.add(folder_node(folder_id(&c.name), ns, &c.name)).map_err(|e| format!("{}: {e}", c.source.display()))?;
+    b.link(objects, ids::ORGANIZES, root);
+    b.link(root, ids::HAS_TYPE_DEFINITION, folder_type);
+
+    for g in &c.groups {
+        let gid = folder_id(&format!("{}/{}", c.name, g.name));
+        let group = b.add(folder_node(gid, ns, &g.name)).map_err(|e| format!("{}: {e}", c.source.display()))?;
+        b.link(root, ids::ORGANIZES, group);
+        b.link(group, ids::HAS_TYPE_DEFINITION, folder_type);
+        for it in &g.items {
+            items.add(b, ns, group, it).map_err(|e| format!("{}: item '{}': {e}", c.source.display(), it.name))?;
+        }
+    }
+    Ok(())
+}
+
+/// Namespace 0 nodes the configured nodes link to.
+struct TypeNodes {
+    objects: u32,
+    folder: u32,
+    base_data_variable: u32,
+    analog_item: u32,
+    property: u32,
+}
+
+/// Adds the configured variables, reusing the cells of the previous address
+/// space, and collects what to apply to the cells once the build succeeded.
+struct ItemBuilder<'p> {
+    previous: Option<&'p AddressSpace>,
+    types: TypeNodes,
+    created: i64,
+    /// New cells so far, and the change stamp of the current block.
+    fresh: usize,
+    stamp: Option<&'static std::sync::atomic::AtomicU32>,
+    history: Vec<(Arc<ValueCell>, Option<usize>)>,
+    conditions: Vec<PendingAlarm>,
+}
+
+impl<'p> ItemBuilder<'p> {
+    fn new(b: &Builder, previous: Option<&'p AddressSpace>) -> Self {
+        ItemBuilder {
+            previous,
+            types: TypeNodes {
+                objects: b.idx(ids::OBJECTS_FOLDER),
+                folder: b.idx(ids::FOLDER_TYPE),
+                base_data_variable: b.idx(ids::BASE_DATA_VARIABLE_TYPE),
+                analog_item: b.idx(ids::ANALOG_ITEM_TYPE),
+                property: b.idx(ids::PROPERTY_TYPE),
+            },
+            created: now_ticks(),
+            fresh: 0,
+            stamp: None,
+            history: Vec::new(),
+            conditions: Vec::new(),
         }
     }
 
-    for (cell, capacity) in history {
-        cell.set_history(capacity);
+    /// The previous cell of the variable if it has the same type (its value
+    /// survives the reload), else a new one.
+    fn cell(&mut self, id: &NodeId, data_type: u8) -> Arc<ValueCell> {
+        match self.previous.and_then(|p| p.cell(id)).filter(|c| c.kind() == data_type) {
+            Some(cell) => cell.clone(),
+            None => self.new_cell(data_type),
+        }
     }
+
+    /// New cells share change stamps in blocks of 64.
+    fn new_cell(&mut self, data_type: u8) -> Arc<ValueCell> {
+        let lane = (self.fresh % crate::value::BLOCK) as u32;
+        if lane == 0 {
+            self.stamp = Some(crate::value::new_stamp());
+        }
+        self.fresh += 1;
+        Arc::new(ValueCell::with_stamp(data_type, self.created, self.stamp.unwrap(), lane))
+    }
+
+    /// One configured variable in `group`, with its alarm and EURange nodes.
+    fn add(&mut self, b: &mut Builder, ns: u16, group: u32, it: &crate::config::ItemConfig) -> Result<(), String> {
+        let id = it.node_id.clone().with_namespace(ns);
+        let cell = self.cell(&id, it.data_type);
+        let mut access = if it.writable { ACCESS_READ | ACCESS_WRITE } else { ACCESS_READ };
+        if it.history.is_some() {
+            use crate::history::{ACCESS_HISTORY_READ, ACCESS_HISTORY_WRITE};
+            access |= ACCESS_HISTORY_READ | if it.writable { ACCESS_HISTORY_WRITE } else { 0 };
+        }
+        self.history.push((cell.clone(), it.history));
+        let alarm_id = NodeId::String(ns, format!("__alarm/{}", it.node_id).into());
+        self.conditions.push(PendingAlarm {
+            cell: cell.clone(),
+            cfg: it.alarm.clone(),
+            id: alarm_id.clone(),
+            source: id.clone(),
+            name: it.name.clone(),
+        });
+        let var = b.add(Node {
+            id,
+            browse_name: QualifiedName { ns, name: it.name.as_str().into() },
+            display_name: LocalizedText::new(&it.name),
+            description: None,
+            refs: Vec::with_capacity(2),
+            kind: NodeKind::Variable {
+                data_type: NodeId::ns0(it.data_type as u32),
+                value_rank: -1,
+                access,
+                value: ValueSource::Cell(cell),
+            },
+        })?;
+        b.link(group, ids::HAS_COMPONENT, var);
+        if let Some(a) = &it.alarm {
+            add_condition(b, ns, it, a, var, alarm_id)?;
+        }
+        match it.eu_range {
+            None => b.link(var, ids::HAS_TYPE_DEFINITION, self.types.base_data_variable),
+            Some((low, high)) => {
+                b.link(var, ids::HAS_TYPE_DEFINITION, self.types.analog_item);
+                let prop = b.add(Node {
+                    id: NodeId::String(ns, format!("__prop/{}/EURange", it.node_id).into()),
+                    browse_name: QualifiedName { ns: 0, name: "EURange".into() },
+                    display_name: LocalizedText::new("EURange"),
+                    description: None,
+                    refs: Vec::with_capacity(2),
+                    kind: NodeKind::Variable {
+                        data_type: NodeId::ns0(ids::RANGE),
+                        value_rank: -1,
+                        access: ACCESS_READ,
+                        value: ValueSource::Static(range_value(low, high)),
+                    },
+                })?;
+                b.link(var, ids::HAS_PROPERTY, prop);
+                b.link(prop, ids::HAS_TYPE_DEFINITION, self.types.property);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The condition node of an alarmed variable and, unless it is a dialog,
+/// its ShelvingState (the target of the shelving methods, Part 9 §5.8.10).
+fn add_condition(
+    b: &mut Builder,
+    ns: u16,
+    it: &crate::config::ItemConfig,
+    a: &crate::alarms::AlarmConfig,
+    var: u32,
+    id: NodeId,
+) -> Result<(), String> {
+    let object = |id: NodeId, browse_ns: u16, name: &str| Node {
+        id,
+        browse_name: QualifiedName { ns: browse_ns, name: name.into() },
+        display_name: LocalizedText::new(name),
+        description: None,
+        refs: Vec::with_capacity(2),
+        kind: NodeKind::Object { event_notifier: 0 },
+    };
+    let name = format!("{}{}", it.name, a.suffix());
+    let cond = b.add(object(id, ns, &name))?;
+    let td = b.idx(a.type_id());
+    b.link(cond, ids::HAS_TYPE_DEFINITION, td);
+    b.link(var, ids::HAS_CONDITION, cond);
+    if !a.is_dialog() {
+        let id = NodeId::String(ns, format!("__alarm/{}{}", it.node_id, crate::alarms::SHELVING_STATE_SUFFIX).into());
+        let shelving = b.add(object(id, 0, "ShelvingState"))?;
+        let sst = b.idx(crate::alarms::types::SHELVED_STATE_MACHINE_TYPE);
+        b.link(cond, ids::HAS_COMPONENT, shelving);
+        b.link(shelving, ids::HAS_TYPE_DEFINITION, sst);
+    }
+    Ok(())
+}
+
+/// Installs, updates or removes the alarm of every configured variable, and
+/// drops the conditions no longer configured.
+fn apply_alarms(conditions: Vec<PendingAlarm>, alarms: &crate::alarms::Alarms, events: &Arc<crate::events::EventBus>) {
     let mut keep = Vec::new();
     for PendingAlarm { cell, cfg, id, source, name } in conditions {
         let Some(cfg) = cfg else {
             cell.set_alarm(None);
             continue;
         };
-        let (cond, new) = alarms.upsert(id.clone(), source, &name, cfg, &events);
+        let (cond, new) = alarms.upsert(id.clone(), source, &name, cfg, events);
         if new {
             // Evaluate the current value, unless nothing was written yet.
             let s = cell.read();
@@ -1238,8 +1359,6 @@ pub fn build(
         keep.push(id);
     }
     alarms.retain(&keep);
-    let dense = dense_tables(&b.nodes, namespaces.len());
-    Ok(AddressSpace { nodes: b.nodes, index: b.index, dense, namespaces, generation, info, events, alarms })
 }
 
 /// Builds the direct lookup tables of [`AddressSpace::dense`]. A namespace
