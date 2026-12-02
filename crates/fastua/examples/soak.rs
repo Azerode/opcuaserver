@@ -601,6 +601,40 @@ fn run(o: Opts) {
         read_lat: Hist::new(),
         first_errors: Mutex::new(Vec::new()),
     });
+    print_banner(&o);
+    let threads = start_load(&sh, &o);
+
+    let mut csv = std::fs::File::create(&o.out).unwrap_or_else(|e| fail(format!("{}: {e}", o.out)));
+    writeln!(csv, "{}", COLUMNS.join(",")).unwrap();
+    print_header();
+
+    let start = Instant::now();
+    let mut sampler = Sampler::new(&sh, &o);
+    let mut rows: Vec<Vec<f64>> = Vec::new();
+    let mut server_gone = false;
+    while start.elapsed() < o.duration {
+        let next = start + o.interval * (rows.len() as u32 + 1);
+        let wait = next.saturating_duration_since(Instant::now());
+        std::thread::sleep(wait.min(o.duration.saturating_sub(start.elapsed())));
+        let row;
+        (row, server_gone) = sampler.row(&sh, &o, start);
+        print_row(&row);
+        writeln!(csv, "{}", csv_row(&row)).unwrap();
+        csv.flush().unwrap();
+        rows.push(row);
+        if server_gone {
+            eprintln!("server process {} is gone", o.server_pid.unwrap());
+            break;
+        }
+    }
+    sh.stop.store(true, Relaxed);
+    for t in threads {
+        let _ = t.join();
+    }
+    verdict(&sh, &o, &rows, server_gone);
+}
+
+fn print_banner(o: &Opts) {
     println!(
         "soak: client {} ({} {}) -> server {} ({}), {} s, {} readers (rate {}), writer every {} ms, \
          {} subscribers at {} ms, churn every {} ms",
@@ -617,7 +651,11 @@ fn run(o: Opts) {
         o.publish_ms,
         o.churn_ms
     );
+}
 
+/// One thread per reader and subscriber, plus the writer and the churn
+/// thread when they are enabled.
+fn start_load(sh: &Arc<Shared>, o: &Opts) -> Vec<std::thread::JoinHandle<()>> {
     let mut threads = Vec::new();
     for _ in 0..o.readers {
         let (sh, rate) = (sh.clone(), o.rate);
@@ -635,9 +673,10 @@ fn run(o: Opts) {
         let (sh, d) = (sh.clone(), Duration::from_secs_f64(o.churn_ms / 1000.0));
         threads.push(std::thread::spawn(move || churn(&sh, d)));
     }
+    threads
+}
 
-    let mut csv = std::fs::File::create(&o.out).unwrap_or_else(|e| fail(format!("{}: {e}", o.out)));
-    writeln!(csv, "{}", COLUMNS.join(",")).unwrap();
+fn print_header() {
     println!(
         "{:>7} {:>9} {:>8} {:>8} {:>9} {:>8} {:>9} {:>6} {:>6} {:>5} {:>8} {:>8} {:>7} {:>6}",
         "time_s",
@@ -655,26 +694,55 @@ fn run(o: Opts) {
         "handles",
         "cpu%"
     );
+}
 
-    let start = Instant::now();
-    let mut diag_client = None;
-    let mut rows: Vec<Vec<f64>> = Vec::new();
-    let take = |c: &AtomicU64| c.swap(0, Relaxed) as f64;
-    let mut prev_cpu = o.server_pid.and_then(proc_sample).map_or(f64::NAN, |p| p.cpu_s);
-    let mut last = Instant::now();
-    sh.read_lat.take();
-    for k in [&sh.c.reads, &sh.c.writes, &sh.c.notifications, &sh.c.churn] {
-        take(k);
+/// The columns of a row shown on the console (the CSV has them all).
+fn print_row(row: &[f64]) {
+    println!(
+        "{:>7.0} {:>9.0} {:>8.1} {:>8.1} {:>9.0} {:>8.0} {:>9.0} {:>6.1} {:>6} {:>5} {:>8} {:>8.1} {:>7} {:>6.0}",
+        row[0],
+        row[1],
+        row[2],
+        row[3],
+        row[5],
+        row[6],
+        row[7],
+        row[8],
+        row[9],
+        row[11],
+        row[12],
+        row[17],
+        row[18],
+        row[20]
+    );
+}
+
+/// Takes one row of measures per interval: rates since the last row,
+/// read latency quantiles, server diagnostics and process figures.
+struct Sampler {
+    diag_client: Option<Client>,
+    prev_cpu: f64,
+    last: Instant,
+}
+
+impl Sampler {
+    /// Starts the counters from zero.
+    fn new(sh: &Shared, o: &Opts) -> Sampler {
+        sh.read_lat.take();
+        for k in [&sh.c.reads, &sh.c.writes, &sh.c.notifications, &sh.c.churn] {
+            take(k);
+        }
+        let prev_cpu = o.server_pid.and_then(proc_sample).map_or(f64::NAN, |p| p.cpu_s);
+        Sampler { diag_client: None, prev_cpu, last: Instant::now() }
     }
-    let mut server_gone = false;
-    while start.elapsed() < o.duration {
-        let next = start + o.interval * (rows.len() as u32 + 1);
-        let wait = next.saturating_duration_since(Instant::now());
-        std::thread::sleep(wait.min(o.duration.saturating_sub(start.elapsed())));
-        let dt = last.elapsed().as_secs_f64();
-        last = Instant::now();
+
+    /// The row (see `COLUMNS`), and whether the server process is gone.
+    fn row(&mut self, sh: &Shared, o: &Opts, start: Instant) -> (Vec<f64>, bool) {
+        let dt = self.last.elapsed().as_secs_f64();
+        self.last = Instant::now();
         let (counts, max) = sh.read_lat.take();
-        let d = diag(&mut diag_client, &sh.target);
+        let d = diag(&mut self.diag_client, &sh.target);
+        let mut server_gone = false;
         let p = match o.server_pid {
             Some(pid) => proc_sample(pid).unwrap_or_else(|| {
                 server_gone = true;
@@ -682,8 +750,8 @@ fn run(o: Opts) {
             }),
             None => ProcSample::NONE,
         };
-        let cpu_pct = (p.cpu_s - prev_cpu) / dt * 100.0;
-        prev_cpu = p.cpu_s;
+        let cpu_pct = (p.cpu_s - self.prev_cpu) / dt * 100.0;
+        self.prev_cpu = p.cpu_s;
         let row = vec![
             start.elapsed().as_secs_f64(),
             take(&sh.c.reads) / dt,
@@ -707,40 +775,21 @@ fn run(o: Opts) {
             p.threads,
             cpu_pct,
         ];
-        println!(
-            "{:>7.0} {:>9.0} {:>8.1} {:>8.1} {:>9.0} {:>8.0} {:>9.0} {:>6.1} {:>6} {:>5} {:>8} {:>8.1} {:>7} {:>6.0}",
-            row[0],
-            row[1],
-            row[2],
-            row[3],
-            row[5],
-            row[6],
-            row[7],
-            row[8],
-            row[9],
-            row[11],
-            row[12],
-            row[17],
-            row[18],
-            row[20]
-        );
-        writeln!(csv, "{}", csv_row(&row)).unwrap();
-        csv.flush().unwrap();
-        rows.push(row);
-        if server_gone {
-            eprintln!("server process {} is gone", o.server_pid.unwrap());
-            break;
-        }
+        (row, server_gone)
     }
-    sh.stop.store(true, Relaxed);
-    for t in threads {
-        let _ = t.join();
-    }
+}
 
+/// Counter value since the last call.
+fn take(c: &AtomicU64) -> f64 {
+    c.swap(0, Relaxed) as f64
+}
+
+/// The summary against the thresholds, then the exit status.
+fn verdict(sh: &Shared, o: &Opts, rows: &[Vec<f64>], server_gone: bool) {
     let warmup = o.warmup.unwrap_or_else(|| (o.duration / 10).max(Duration::from_secs(60)));
     let errors = sh.c.errors.load(Relaxed);
     let lost = sh.c.lost.load(Relaxed);
-    let mut failures = summary(&rows, warmup, &o);
+    let mut failures = summary(rows, warmup, o);
     if errors > 0 {
         failures.push(format!("{errors} errors"));
         println!("first errors:");
@@ -755,7 +804,7 @@ fn run(o: Opts) {
         failures.push("the server process exited".into());
     }
     if let Some(path) = &o.report {
-        report_row(path, &o, &rows, warmup, errors, lost, &failures);
+        report_row(path, o, rows, warmup, errors, lost, &failures);
     }
     finish(failures, o.check, &o.out);
 }

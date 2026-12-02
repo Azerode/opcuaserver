@@ -100,12 +100,10 @@ impl RequestHeader {
         let _audit = r.str()?;
         let timeout_hint = r.u32()?;
         let (additional, _, body) = r.extension_object_raw()?;
-        let ecdh = additional.as_ns0() == Some(ADDITIONAL_PARAMETERS_ENCODING) && requests_ecdh(body);
+        let ecdh = additional.as_ns0() == Some(ids::ADDITIONAL_PARAMETERS_ENCODING) && requests_ecdh(body);
         Ok(RequestHeader { auth_token, handle, return_diagnostics, timeout_hint, ecdh, now: coarse_now_ticks() })
     }
 }
-
-const ADDITIONAL_PARAMETERS_ENCODING: u32 = 17537;
 
 /// AdditionalParametersType with a ("ECDHPolicyUri", ...) parameter.
 fn requests_ecdh(body: &[u8]) -> bool {

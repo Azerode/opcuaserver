@@ -8,9 +8,6 @@ use crate::server::{random_bytes, Limits, NewSession, CERTIFICATE_POLICY_ID, USE
 use crate::types::status::{BAD_APPLICATION_SIGNATURE_INVALID, BAD_NONCE_INVALID, BAD_USER_SIGNATURE_INVALID};
 use crate::users::Access;
 
-const EPHEMERAL_KEY_ENCODING: u32 = 17549;
-const ECC_ENCRYPTED_SECRET: u32 = 17546;
-
 /// On an ECC channel, when the client asked for it: a new ephemeral key for
 /// the session's next EccEncryptedSecret, signed with our key, in the
 /// ResponseHeader's AdditionalHeader (written by `begin` as null, replaced).
@@ -25,7 +22,7 @@ fn write_ecdh_key(ctx: &Ctx, h: &RequestHeader, s: &Session, w: &mut Writer) -> 
     let mut tail = Vec::new();
     {
         let mut t = Writer::new(&mut tail);
-        let at = t.begin_extension_object(ADDITIONAL_PARAMETERS_ENCODING);
+        let at = t.begin_extension_object(ids::ADDITIONAL_PARAMETERS_ENCODING);
         t.i32(2);
         t.u16(0);
         t.string("ECDHPolicyUri");
@@ -34,7 +31,7 @@ fn write_ecdh_key(ctx: &Ctx, h: &RequestHeader, s: &Session, w: &mut Writer) -> 
         t.u16(0);
         t.string("ECDHKey");
         t.u8(22); // Variant ExtensionObject
-        let k = t.begin_extension_object(EPHEMERAL_KEY_ENCODING);
+        let k = t.begin_extension_object(ids::EPHEMERAL_KEY_ENCODING);
         t.bytes(Some(&eph.public));
         t.bytes(Some(&sig));
         t.end_extension_object(k);
@@ -72,7 +69,7 @@ fn decrypt_ecc_secret(ctx: &Ctx, s: &Session, data: &[u8], nonce: &[u8]) -> Resu
         Ok((ty, enc, end, uri, key_len))
     };
     let (ty, enc, end, uri, key_len) = header().map_err(|_| bad)?;
-    if ty.as_ns0() != Some(ECC_ENCRYPTED_SECRET) || enc != 1 || uri.as_deref() != Some(suite.uri()) {
+    if ty.as_ns0() != Some(ids::ECC_ENCRYPTED_SECRET) || enc != 1 || uri.as_deref() != Some(suite.uri()) {
         return Err(bad);
     }
     let sig_len = suite.signature_len();

@@ -24,6 +24,7 @@ use fastua::users::Users;
 use std::hint::black_box;
 use std::net::TcpListener;
 use std::sync::atomic::Ordering;
+use std::sync::Arc;
 use std::time::Instant;
 
 fn percentile(sorted: &[u64], p: f64) -> u64 {
@@ -42,17 +43,7 @@ fn coarse_ticks() -> i64 {
 }
 
 fn main() {
-    let dir = std::env::temp_dir().join(format!("fastua-bench-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let items: Vec<String> =
-        (0..10_000).map(|i| format!(r#"{{"Name":"v{i}","NodeId":"i={i}","Type":"Double"}}"#)).collect();
-    std::fs::write(
-        dir.join("bench.json"),
-        format!(r#"{{"Namespace":"urn:bench","Subscriptions":[{{"Name":"G","Items":[{}]}}]}}"#, items.join(",")),
-    )
-    .unwrap();
-
+    let dir = bench_dir();
     let store = Store::open(&dir, ServerInfo::default()).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap().to_string();
@@ -67,7 +58,66 @@ fn main() {
     let config_many = config.clone();
     let server = Server::new(store.clone(), config, pki.clone(), Users::default());
 
-    // ---- 0. clock costs (one precise read per request is unavoidable)
+    clock_costs();
+    service_layer(&server);
+
+    // ---- 2. loopback round trip (client and server threads on the same host)
+    {
+        let server = server.clone();
+        std::thread::spawn(move || server.serve(listener));
+    }
+    let spin_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let spin_addr = spin_listener.local_addr().unwrap().to_string();
+    {
+        let server = Server::new(store.clone(), spin_config, pki.clone(), Users::default());
+        std::thread::spawn(move || server.serve(spin_listener));
+    }
+    loopback("server blocking, client blocking ", &addr, false);
+    loopback("server busy-poll, client blocking", &spin_addr, false);
+    loopback("server busy-poll, client busy-poll", &spin_addr, true);
+    many_clients_busy_poll(&store, &pki, config_many, &addr);
+
+    secure_channels(&dir, &pki, &addr, &spin_addr);
+
+    // ---- 4. subscriptions
+    subscription_engine(&store);
+    event_engine(&store);
+    history_engine();
+    let fast_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let fast_addr = fast_listener.local_addr().unwrap().to_string();
+    {
+        let mut c = ServerConfig::all_endpoints(fast_addr.clone(), format!("opc.tcp://{fast_addr}"));
+        c.anonymous = Some(fastua::users::Access::ReadWrite);
+        c.busy_poll = std::time::Duration::from_micros(200);
+        c.limits.min_publishing_interval_ms = 0.1;
+        c.limits.min_sampling_interval_ms = 0.1;
+        let server = Server::new(store.clone(), c, pki.clone(), Users::default());
+        std::thread::spawn(move || server.serve(fast_listener));
+    }
+    notify_latency("interval 1 ms,   blocking ", &addr, 1.0, false);
+    notify_latency("interval 1 ms,   busy-poll", &spin_addr, 1.0, true);
+    notify_latency("interval 0.1 ms, busy-poll", &fast_addr, 0.1, true);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A fresh directory with a namespace of 10 000 Double variables.
+fn bench_dir() -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("fastua-bench-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let items: Vec<String> =
+        (0..10_000).map(|i| format!(r#"{{"Name":"v{i}","NodeId":"i={i}","Type":"Double"}}"#)).collect();
+    std::fs::write(
+        dir.join("bench.json"),
+        format!(r#"{{"Namespace":"urn:bench","Subscriptions":[{{"Name":"G","Items":[{}]}}]}}"#, items.join(",")),
+    )
+    .unwrap();
+
+    dir
+}
+
+/// ---- 0. Clock costs (one precise read per request is unavoidable).
+fn clock_costs() {
     for (name, f) in [("now_ticks (CLOCK_REALTIME)", now_ticks as fn() -> i64), ("coarse clock", coarse_ticks)] {
         let n = 5_000_000;
         let mut best = f64::MAX;
@@ -80,8 +130,11 @@ fn main() {
         }
         println!("clock          {name:<27} {best:>5.1} ns");
     }
+}
 
-    // ---- 1. service layer
+/// ---- 1. Service layer: Read requests of 1, 10 and 100 values through
+/// `dispatch`, without the network.
+fn service_layer(server: &Arc<Server>) {
     let session = server
         .create_session(fastua::server::NewSession {
             name: "bench".into(),
@@ -125,7 +178,7 @@ fn main() {
         for _ in 0..iters / 10 {
             out.clear();
             let mut ctx = services::Ctx {
-                server: &server,
+                server,
                 channel_id: 1,
                 security: &Security::NONE,
                 session: &mut cache,
@@ -141,7 +194,7 @@ fn main() {
             for _ in 0..iters {
                 out.clear();
                 let mut ctx = services::Ctx {
-                    server: &server,
+                    server,
                     channel_id: 1,
                     security: &Security::NONE,
                     session: &mut cache,
@@ -154,45 +207,33 @@ fn main() {
         }
         println!("service layer  Read x{batch:<4} {ns:>9.0} ns/request  {:>6.1} ns/value", ns / batch as f64);
     }
+}
 
-    // ---- 2. loopback round trip (client and server threads on the same host)
-    {
-        let server = server.clone();
-        std::thread::spawn(move || server.serve(listener));
+/// Many blocking clients (more than cores): busy-polling must not steal
+/// the CPU from the connections doing work. 50 us is the Windows default.
+fn many_clients_busy_poll(store: &Arc<Store>, pki: &Arc<Pki>, config: ServerConfig, addr: &str) {
+    let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
+    let mut servers = vec![("blocking", addr.to_string())];
+    for (label, adaptive) in [("busy-poll 50 us, static limit", false), ("busy-poll 50 us, adaptive", true)] {
+        let mut c = config.clone();
+        c.busy_poll = std::time::Duration::from_micros(50);
+        c.adaptive_busy_poll = adaptive;
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        servers.push((label, l.local_addr().unwrap().to_string()));
+        let server = Server::new(store.clone(), c, pki.clone(), Users::default());
+        std::thread::spawn(move || server.serve(l));
     }
-    let spin_listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let spin_addr = spin_listener.local_addr().unwrap().to_string();
-    {
-        let server = Server::new(store.clone(), spin_config, pki.clone(), Users::default());
-        std::thread::spawn(move || server.serve(spin_listener));
-    }
-    loopback("server blocking, client blocking ", &addr, false);
-    loopback("server busy-poll, client blocking", &spin_addr, false);
-    loopback("server busy-poll, client busy-poll", &spin_addr, true);
-
-    // Many blocking clients (more than cores): busy-polling must not steal
-    // the CPU from the connections doing work. 50 us is the Windows default.
-    {
-        let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
-        let mut servers = vec![("blocking", addr.clone())];
-        for (label, adaptive) in [("busy-poll 50 us, static limit", false), ("busy-poll 50 us, adaptive", true)] {
-            let mut c = config_many.clone();
-            c.busy_poll = std::time::Duration::from_micros(50);
-            c.adaptive_busy_poll = adaptive;
-            let l = TcpListener::bind("127.0.0.1:0").unwrap();
-            servers.push((label, l.local_addr().unwrap().to_string()));
-            let server = Server::new(store.clone(), c, pki.clone(), Users::default());
-            std::thread::spawn(move || server.serve(l));
-        }
-        for clients in [cores, 4 * cores] {
-            for (label, a) in &servers {
-                let rate = many_clients(a, clients);
-                println!("{clients:>3} clients    Read x1  server {label:<30} {:>8.0} req/s", rate);
-            }
+    for clients in [cores, 4 * cores] {
+        for (label, a) in &servers {
+            let rate = many_clients(a, clients);
+            println!("{clients:>3} clients    Read x1  server {label:<30} {:>8.0} req/s", rate);
         }
     }
+}
 
-    // ---- 3. secure channels (mutual certificate authentication)
+/// ---- 3. Secure channels (mutual certificate authentication): the
+/// symmetric crypto cost and the loopback round trip of each policy.
+fn secure_channels(dir: &std::path::Path, pki: &Arc<Pki>, addr: &str, spin_addr: &str) {
     let (client_cert, client_key) = fastua::pki::generate_self_signed("urn:fastua:test-client", "localhost").unwrap();
     let trusted = dir.join("pki/trusted/certs");
     std::fs::create_dir_all(&trusted).unwrap();
@@ -226,7 +267,7 @@ fn main() {
             "secure crypto  {name:<42} {:>6.0} ns/Read (server: verify+decrypt request, sign+encrypt response)",
             sym_cost(policy, mode)
         );
-        for (label, a, spin) in [("blocking ", &addr, false), ("busy-poll", &spin_addr, true)] {
+        for (label, a, spin) in [("blocking ", addr, false), ("busy-poll", spin_addr, true)] {
             let mut c = if policy == Policy::None {
                 Client::connect(a, &format!("opc.tcp://{a}")).unwrap()
             } else {
@@ -247,26 +288,6 @@ fn main() {
             println!("secure loopback {name:<41} {label}  p50 {p50:>6.1} us  p99 {p99:>6.1} us");
         }
     }
-
-    // ---- 4. subscriptions
-    subscription_engine(&store);
-    event_engine(&store);
-    history_engine();
-    let fast_listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let fast_addr = fast_listener.local_addr().unwrap().to_string();
-    {
-        let mut c = ServerConfig::all_endpoints(fast_addr.clone(), format!("opc.tcp://{fast_addr}"));
-        c.anonymous = Some(fastua::users::Access::ReadWrite);
-        c.busy_poll = std::time::Duration::from_micros(200);
-        c.limits.min_publishing_interval_ms = 0.1;
-        c.limits.min_sampling_interval_ms = 0.1;
-        let server = Server::new(store.clone(), c, pki.clone(), Users::default());
-        std::thread::spawn(move || server.serve(fast_listener));
-    }
-    notify_latency("interval 1 ms,   blocking ", &addr, 1.0, false);
-    notify_latency("interval 1 ms,   busy-poll", &spin_addr, 1.0, true);
-    notify_latency("interval 0.1 ms, busy-poll", &fast_addr, 0.1, true);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Cost of the subscription engine on 10 000 Double items: a sampling pass

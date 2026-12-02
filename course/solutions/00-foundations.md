@@ -4,7 +4,7 @@
 
 ## Solution 0.1
 
-**Good, Uncertain or Bad: the StatusCode severity** · [`is_good`](../../crates/fastua/src/types.rs#L649)
+**Good, Uncertain or Bad: the StatusCode severity** · [`is_good`](../../crates/fastua/src/types.rs#L655)
 
 **Approach, step by step:**
 

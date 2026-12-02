@@ -15,7 +15,7 @@ use crate::server::{random_bytes, Server, Session};
 use crate::services;
 use crate::subscription::mono_ns;
 use crate::types::status::BAD_NONCE_INVALID;
-use crate::types::*;
+use crate::types::{ids, now_ticks, status, NodeId};
 use std::io::{self, Read, Write};
 use std::net::TcpStream;
 use std::sync::Arc;
@@ -1293,7 +1293,7 @@ fn sign_and_encrypt_open_rsa(
 }
 
 #[inline(always)]
-fn write_msg_header(h: &mut [u8], kind: u8, size: u32, channel: u32, token: u32, seq: u32, request_id: u32) {
+pub(crate) fn write_msg_header(h: &mut [u8], kind: u8, size: u32, channel: u32, token: u32, seq: u32, request_id: u32) {
     h[0..3].copy_from_slice(b"MSG");
     h[3] = kind;
     h[4..8].copy_from_slice(&size.to_le_bytes());

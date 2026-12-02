@@ -113,82 +113,90 @@ fn run(args: &[String]) {
         println!("{k:<62} {v:>12.1}");
         rows.push((k, v));
     };
-    let one = t.items(1);
-    let hundred = t.items(100);
-
     for sec in [Sec::None, Sec::Rsa, Sec::Ecc] {
-        let s = sec.name();
-        // Connection + secure channel + session setup.
-        let (p50, _) = latency(20, |_| {
-            let c = t.connect(sec, false);
-            c.close().unwrap();
-        });
-        put(format!("{s} | connect + session, p50 (us)"), p50);
-        for spin in [false, true] {
-            let mode = if spin { "busy-poll client" } else { "blocking client" };
-            let mut c = t.connect(sec, spin);
-            let v = c.read(&one).unwrap();
-            assert!(v[0].value.is_some() && v[0].status.unwrap_or(0) < 0x8000_0000, "{s}: bad read {v:?}");
-            let (p50, p99) = latency(20_000, |_| {
-                c.read(&one).unwrap();
-            });
-            put(format!("{s} | Read 1 value, {mode}, p50 (us)"), p50);
-            put(format!("{s} | Read 1 value, {mode}, p99 (us)"), p99);
-            if !spin {
-                continue;
-            }
-            let (p50, p99) = latency(5_000, |_| {
-                c.read(&hundred).unwrap();
-            });
-            put(format!("{s} | Read 100 values, p50 (us)"), p50);
-            put(format!("{s} | Read 100 values, p99 (us)"), p99);
-            let node = one[0].0.clone();
-            let (p50, p99) = latency(20_000, |i| {
-                let r = c.write(&[(node.clone(), Variant::Int32(i as i32))]).unwrap();
-                assert_eq!(r[0], 0, "{s}: write failed");
-            });
-            put(format!("{s} | Write 1 value, p50 (us)"), p50);
-            put(format!("{s} | Write 1 value, p99 (us)"), p99);
-            // Pipelined: 64 Read requests in flight.
-            let start = Instant::now();
-            let mut n = 0;
-            while start.elapsed() < Duration::from_secs(2) {
-                c.read_pipelined(&one, 64).unwrap();
-                n += 64;
-            }
-            put(format!("{s} | Read 1 value, 64 pipelined (req/s)"), n as f64 / start.elapsed().as_secs_f64());
-        }
+        measure_policy(&t, sec, &mut put);
     }
-
     // Several clients at once (one connection + session each, blocking).
     let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
     for clients in [1, cores, 4 * cores] {
-        let t = &t;
-        let one = &one;
-        let total: u64 = std::thread::scope(|sc| {
-            let hs: Vec<_> = (0..clients)
-                .map(|_| {
-                    sc.spawn(move || {
-                        let mut c = t.connect(Sec::None, false);
-                        let start = Instant::now();
-                        let mut n = 0u64;
-                        while start.elapsed() < Duration::from_secs(2) {
-                            c.read(one).unwrap();
-                            n += 1;
-                        }
-                        n
-                    })
-                })
-                .collect();
-            hs.into_iter().map(|h| h.join().unwrap()).sum()
-        });
-        put(format!("None | {clients} clients, Read 1 value (req/s)"), total as f64 / 2.0);
+        measure_clients(&t, clients, &mut put);
     }
 
     let mut f = std::fs::File::create(out).expect("output file");
     for (k, v) in rows {
         writeln!(f, "{k}\t{v}").unwrap();
     }
+}
+
+/// One security mode: connection cost, Read and Write latencies with a
+/// blocking and a busy-polling client, and pipelined Reads.
+fn measure_policy(t: &Target, sec: Sec, put: &mut impl FnMut(String, f64)) {
+    let one = t.items(1);
+    let hundred = t.items(100);
+    let s = sec.name();
+    // Connection + secure channel + session setup.
+    let (p50, _) = latency(20, |_| {
+        let c = t.connect(sec, false);
+        c.close().unwrap();
+    });
+    put(format!("{s} | connect + session, p50 (us)"), p50);
+    for spin in [false, true] {
+        let mode = if spin { "busy-poll client" } else { "blocking client" };
+        let mut c = t.connect(sec, spin);
+        let v = c.read(&one).unwrap();
+        assert!(v[0].value.is_some() && v[0].status.unwrap_or(0) < 0x8000_0000, "{s}: bad read {v:?}");
+        let (p50, p99) = latency(20_000, |_| {
+            c.read(&one).unwrap();
+        });
+        put(format!("{s} | Read 1 value, {mode}, p50 (us)"), p50);
+        put(format!("{s} | Read 1 value, {mode}, p99 (us)"), p99);
+        if !spin {
+            continue;
+        }
+        let (p50, p99) = latency(5_000, |_| {
+            c.read(&hundred).unwrap();
+        });
+        put(format!("{s} | Read 100 values, p50 (us)"), p50);
+        put(format!("{s} | Read 100 values, p99 (us)"), p99);
+        let node = one[0].0.clone();
+        let (p50, p99) = latency(20_000, |i| {
+            let r = c.write(&[(node.clone(), Variant::Int32(i as i32))]).unwrap();
+            assert_eq!(r[0], 0, "{s}: write failed");
+        });
+        put(format!("{s} | Write 1 value, p50 (us)"), p50);
+        put(format!("{s} | Write 1 value, p99 (us)"), p99);
+        // Pipelined: 64 Read requests in flight.
+        let start = Instant::now();
+        let mut n = 0;
+        while start.elapsed() < Duration::from_secs(2) {
+            c.read_pipelined(&one, 64).unwrap();
+            n += 64;
+        }
+        put(format!("{s} | Read 1 value, 64 pipelined (req/s)"), n as f64 / start.elapsed().as_secs_f64());
+    }
+}
+
+/// `clients` blocking clients reading one value each for 2 s.
+fn measure_clients(t: &Target, clients: usize, put: &mut impl FnMut(String, f64)) {
+    let one = &t.items(1);
+    let total: u64 = std::thread::scope(|sc| {
+        let hs: Vec<_> = (0..clients)
+            .map(|_| {
+                sc.spawn(move || {
+                    let mut c = t.connect(Sec::None, false);
+                    let start = Instant::now();
+                    let mut n = 0u64;
+                    while start.elapsed() < Duration::from_secs(2) {
+                        c.read(one).unwrap();
+                        n += 1;
+                    }
+                    n
+                })
+            })
+            .collect();
+        hs.into_iter().map(|h| h.join().unwrap()).sum()
+    });
+    put(format!("None | {clients} clients, Read 1 value (req/s)"), total as f64 / 2.0);
 }
 
 fn report(args: &[String]) {

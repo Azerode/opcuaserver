@@ -10,7 +10,7 @@
 
 1. Peek 46 bytes; if they match the three markers, read the fields from the array with `from_le_bytes`, advance by 46, set `now`, return.
 2. Otherwise decode field by field, in wire order, with the Reader.
-3. For the AdditionalHeader, compare its type with `ADDITIONAL_PARAMETERS_ENCODING` and ask `requests_ecdh(body)`.
+3. For the AdditionalHeader, compare its type with `ids::ADDITIONAL_PARAMETERS_ENCODING` and ask `requests_ecdh(body)`.
 
 ```rust
 if let Some(b) = r.peek::<46>() {
@@ -59,7 +59,7 @@ How it works:
 
 ## Solution 5.2
 
-**Responses and faults** · [`write_response_header`](../../crates/fastua/src/services/mod.rs#L128), [`begin_raw`](../../crates/fastua/src/services/mod.rs#L144), [`write_fault`](../../crates/fastua/src/services/mod.rs#L159)
+**Responses and faults** · [`write_response_header`](../../crates/fastua/src/services/mod.rs#L126), [`begin_raw`](../../crates/fastua/src/services/mod.rs#L142), [`write_fault`](../../crates/fastua/src/services/mod.rs#L157)
 
 **Approach, step by step:**
 
@@ -95,7 +95,7 @@ How it works:
 
 ## Solution 5.3
 
-**The dispatcher** · [`dispatch`](../../crates/fastua/src/services/mod.rs#L168)
+**The dispatcher** · [`dispatch`](../../crates/fastua/src/services/mod.rs#L166)
 
 **Approach, step by step:**
 
@@ -140,7 +140,7 @@ How it works:
 
 ## Solution 5.4
 
-**The session of a request** · [`session_ref`](../../crates/fastua/src/services/mod.rs#L256), [`check_count`](../../crates/fastua/src/services/mod.rs#L282)
+**The session of a request** · [`session_ref`](../../crates/fastua/src/services/mod.rs#L254), [`check_count`](../../crates/fastua/src/services/mod.rs#L280)
 
 **Approach, step by step:**
 
