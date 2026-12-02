@@ -181,6 +181,7 @@ impl Direction {
     /// Part 11 §6.4.3.2: at least one bound, and both when there is no
     /// maximum; reverse order when the end is before the start, or when
     /// only the end is given.
+    #[inline(always)]
     fn of(q: &RawQuery) -> Result<Self, u32> {
         let (start_set, end_set) = (q.start != 0, q.end != 0);
         if !start_set && !end_set {
@@ -204,6 +205,7 @@ struct Rows<'a> {
 }
 
 impl<'a> Rows<'a> {
+    #[inline(always)]
     fn new(st: &'a Store, modified: bool) -> Self {
         let order = if modified {
             let mut o: Vec<usize> = (0..st.modified.len()).collect();
@@ -215,6 +217,7 @@ impl<'a> Rows<'a> {
         Rows { st, modified, order }
     }
 
+    #[inline(always)]
     fn len(&self) -> usize {
         if self.modified {
             self.order.len()
@@ -223,6 +226,7 @@ impl<'a> Rows<'a> {
         }
     }
 
+    #[inline(always)]
     fn sample(&self, i: usize) -> &'a Sample {
         if self.modified {
             &self.st.modified[self.order[i]].sample
@@ -231,11 +235,13 @@ impl<'a> Rows<'a> {
         }
     }
 
+    #[inline(always)]
     fn ts(&self, i: usize) -> i64 {
         self.sample(i).source_ts
     }
 
     /// Modified reads: when, how and by whom row `i` was changed.
+    #[inline(always)]
     fn modification(&self, i: usize) -> Option<(i64, u32, &'a Arc<str>)> {
         self.modified.then(|| {
             let m = &self.st.modified[self.order[i]];
@@ -244,7 +250,8 @@ impl<'a> Rows<'a> {
     }
 
     /// The first row whose timestamp fails `pred` (rows are sorted).
-    fn partition_point(&self, pred: &dyn Fn(i64) -> bool) -> usize {
+    #[inline(always)]
+    fn partition_point(&self, pred: impl Fn(i64) -> bool) -> usize {
         let (mut a, mut b) = (0, self.len());
         while a < b {
             let m = (a + b) / 2;
@@ -259,18 +266,19 @@ impl<'a> Rows<'a> {
 
     /// The rows `lo..hi` inside the range, from `first` (inclusive) in
     /// reading order. Equal start and end select the values at that time.
+    #[inline(always)]
     fn index_range(&self, q: &RawQuery, dir: Direction, first: i64) -> (usize, usize) {
         if dir.forward {
-            let lo = self.partition_point(&|t| t < first);
+            let lo = self.partition_point(|t| t < first);
             let hi = match (dir.end_set, q.start == q.end) {
                 (false, _) => self.len(),
-                (true, true) => self.partition_point(&|t| t <= q.end),
-                (true, false) => self.partition_point(&|t| t < q.end),
+                (true, true) => self.partition_point(|t| t <= q.end),
+                (true, false) => self.partition_point(|t| t < q.end),
             };
             (lo, hi.max(lo))
         } else {
-            let hi = self.partition_point(&|t| t <= first);
-            let lo = if dir.start_set && dir.end_set { self.partition_point(&|t| t <= q.end) } else { 0 };
+            let hi = self.partition_point(|t| t <= first);
+            let lo = if dir.start_set && dir.end_set { self.partition_point(|t| t <= q.end) } else { 0 };
             (lo.min(hi), hi)
         }
     }
@@ -278,6 +286,7 @@ impl<'a> Rows<'a> {
     /// The start bound: the value just outside the range on the start
     /// side (`Some(None)` when there is none), or no bound at all (`None`)
     /// when a value sits exactly on the start time.
+    #[inline(always)]
     fn start_bound(&self, start: i64, forward: bool, lo: usize, hi: usize) -> Option<Option<usize>> {
         if forward {
             if lo < self.len() && self.ts(lo) == start {
@@ -314,6 +323,7 @@ struct Page<'r, 'a, F> {
 impl<F: FnMut(&Sample, Option<(i64, u32, &Arc<str>)>)> Page<'_, '_, F> {
     /// Returns row `e` (`None`: a missing bound) at `ts`; true when the
     /// page is full and this entry starts the next one.
+    #[inline(always)]
     fn emit(&mut self, e: Option<usize>, ts: i64, is_value: bool) -> bool {
         if self.n == self.max {
             self.more = Some(if is_value {

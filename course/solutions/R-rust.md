@@ -283,7 +283,7 @@ How it works:
 
 ## Solution R.8
 
-**Sharing between threads: a Mutex that survives a panic** · [`History::lock`](../../crates/fastua/src/history.rs#L375)
+**Sharing between threads: a Mutex that survives a panic** · [`History::lock`](../../crates/fastua/src/history.rs#L385)
 
 **Approach, step by step:**
 

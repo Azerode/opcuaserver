@@ -46,7 +46,7 @@ How it works:
 
 ## Solution 11.2
 
-**Staging and draining** · [`History::stage`](../../crates/fastua/src/history.rs#L430), [`History::drain`](../../crates/fastua/src/history.rs#L382)
+**Staging and draining** · [`History::stage`](../../crates/fastua/src/history.rs#L440), [`History::drain`](../../crates/fastua/src/history.rs#L392)
 
 **Approach, step by step:**
 
@@ -125,7 +125,7 @@ How it works:
 
 ## Solution 11.3
 
-**Raw reads with bounds and paging** · [`History::read_raw_with`](../../crates/fastua/src/history.rs#L544), [`Direction::of`](../../crates/fastua/src/history.rs#L184), [`Rows::new`](../../crates/fastua/src/history.rs#L207), [`Rows::sample`](../../crates/fastua/src/history.rs#L226), [`Rows::modification`](../../crates/fastua/src/history.rs#L239), [`Rows::partition_point`](../../crates/fastua/src/history.rs#L247), [`Rows::index_range`](../../crates/fastua/src/history.rs#L262), [`Rows::start_bound`](../../crates/fastua/src/history.rs#L281), [`Page::emit`](../../crates/fastua/src/history.rs#L317)
+**Raw reads with bounds and paging** · [`History::read_raw_with`](../../crates/fastua/src/history.rs#L554), [`Direction::of`](../../crates/fastua/src/history.rs#L185), [`Rows::new`](../../crates/fastua/src/history.rs#L209), [`Rows::sample`](../../crates/fastua/src/history.rs#L230), [`Rows::modification`](../../crates/fastua/src/history.rs#L245), [`Rows::partition_point`](../../crates/fastua/src/history.rs#L254), [`Rows::index_range`](../../crates/fastua/src/history.rs#L270), [`Rows::start_bound`](../../crates/fastua/src/history.rs#L290), [`Page::emit`](../../crates/fastua/src/history.rs#L327)
 
 **Approach, step by step:**
 
@@ -214,7 +214,7 @@ How it works:
         })
     }
 
-    fn partition_point(&self, pred: &dyn Fn(i64) -> bool) -> usize {
+    fn partition_point(&self, pred: impl Fn(i64) -> bool) -> usize {
         let (mut a, mut b) = (0, self.len());
         while a < b {
             let m = (a + b) / 2;
@@ -229,16 +229,16 @@ How it works:
 
     fn index_range(&self, q: &RawQuery, dir: Direction, first: i64) -> (usize, usize) {
         if dir.forward {
-            let lo = self.partition_point(&|t| t < first);
+            let lo = self.partition_point(|t| t < first);
             let hi = match (dir.end_set, q.start == q.end) {
                 (false, _) => self.len(),
-                (true, true) => self.partition_point(&|t| t <= q.end),
-                (true, false) => self.partition_point(&|t| t < q.end),
+                (true, true) => self.partition_point(|t| t <= q.end),
+                (true, false) => self.partition_point(|t| t < q.end),
             };
             (lo, hi.max(lo))
         } else {
-            let hi = self.partition_point(&|t| t <= first);
-            let lo = if dir.start_set && dir.end_set { self.partition_point(&|t| t <= q.end) } else { 0 };
+            let hi = self.partition_point(|t| t <= first);
+            let lo = if dir.start_set && dir.end_set { self.partition_point(|t| t <= q.end) } else { 0 };
             (lo.min(hi), hi)
         }
     }
@@ -295,7 +295,7 @@ Explanation: course/solutions/11-history.md
 How it works:
 
 - **Validation.** Both times unspecified is an error; only one of them is allowed only with a `max`, otherwise "everything after start" would be unbounded.
-- **Direction and range.** Forward reads `[start, end)` (or `[start, start]` when equal, or everything from start); reverse reads from `start` down to `end` exclusive (`(end, start]`), or everything up to `end` when only the end is set. The index range `[lo, hi)` is computed once with binary searches, and the walk is `lo..hi` or its reverse. `raw_ranges_bounds_and_paging` covers each shape.
+- **Direction and range.** Forward reads `[start, end)` (or `[start, start]` when equal, or everything from start); reverse reads from `start` down to `end` exclusive (`(end, start]`), or everything up to `end` when only the end is set. The index range `[lo, hi)` is computed once with binary searches, and the walk is `lo..hi` or its reverse. `Rows::partition_point` takes its predicate as a generic `impl Fn`, not `&dyn Fn`, and the helpers of the read are `#[inline(always)]`: with a dynamic call at each step of the binary search, an empty read took 60 % longer. `raw_ranges_bounds_and_paging` covers each shape.
 - **Resuming** replaces the first timestamp with the resume timestamp. The values at that timestamp that were already returned (`skip`) are skipped. `paging_over_equal_timestamps` stores three values at the same time and reads one per page: with a timestamp alone the second page would return the first value again, forever.
 - **Counting the run.** `Page`'s `run_ts`/`run` count the values with the timestamp of the last one returned. When the page is full, the resume position is the timestamp of the next value and the number already returned with it: on this page (`here`) and, if this page itself started on that timestamp, on the previous pages too (`before`).
 - **Bounds.** The start bound is the value just outside the range on the start side (before it when forward, after it when reverse), unless a value is exactly at the start time; it is emitted only on the first page. The end bound is the value just outside the other end. A missing bound is a placeholder with `BadBoundNotFound` at the bound's time. Bounds count towards `max`; a page that fills up just before the end bound resumes with an empty range at the end time, which emits only that bound.
@@ -309,7 +309,7 @@ How it works:
 
 ## Solution 11.4
 
-**Values at given times** · [`History::read_at_time`](../../crates/fastua/src/history.rs#L587)
+**Values at given times** · [`History::read_at_time`](../../crates/fastua/src/history.rs#L597)
 
 **Approach, step by step:**
 
@@ -370,7 +370,7 @@ How it works:
 
 ## Solution 11.5
 
-**Updates, deletes and the modification log** · [`Store::log`](../../crates/fastua/src/history.rs#L136), [`History::update`](../../crates/fastua/src/history.rs#L655), [`History::delete_raw`](../../crates/fastua/src/history.rs#L678), [`History::delete_at`](../../crates/fastua/src/history.rs#L698)
+**Updates, deletes and the modification log** · [`Store::log`](../../crates/fastua/src/history.rs#L136), [`History::update`](../../crates/fastua/src/history.rs#L665), [`History::delete_raw`](../../crates/fastua/src/history.rs#L688), [`History::delete_at`](../../crates/fastua/src/history.rs#L708)
 
 **Approach, step by step:**
 
@@ -457,7 +457,7 @@ How it works:
 
 ## Solution 11.6
 
-**Stateless continuation points** · [`cp_encode`](../../crates/fastua/src/history.rs#L716), [`cp_decode`](../../crates/fastua/src/history.rs#L726)
+**Stateless continuation points** · [`cp_encode`](../../crates/fastua/src/history.rs#L726), [`cp_decode`](../../crates/fastua/src/history.rs#L736)
 
 **Approach, step by step:**
 
