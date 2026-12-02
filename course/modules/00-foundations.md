@@ -159,7 +159,7 @@ The whole server is one crate, [`crates/fastua`](../../crates/fastua). The table
 | 14 HTTPS and JSON | `https.rs`, `json.rs` |
 | 15 Performance and operations | `net.rs`, `diagnostics.rs`, `logging.rs` |
 
-`client.rs` is a minimal client used by the tests and benchmarks; `cli.rs` reads the command line and `main.rs` starts the server. The end-to-end tests in [`crates/fastua/tests`](../../crates/fastua/tests) start a real server and talk to it.
+`client/` is a minimal client used by the tests and benchmarks; `cli.rs` reads the command line and `main.rs` starts the server. The end-to-end tests in [`crates/fastua/tests`](../../crates/fastua/tests) start a real server and talk to it.
 
 To get started: build with `cargo build --release`, run `cargo test -p fastua` once to see everything pass, then try `cargo course list` and read the [course README](../README.md#how-an-exercise-works).
 
