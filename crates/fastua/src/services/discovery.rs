@@ -1,7 +1,9 @@
 //! Discovery service set (Part 4 §5.4): GetEndpoints, FindServers.
 
-use super::*;
+use super::{begin, decode_err, Ctx, RequestHeader, SResult};
+use crate::codec::{Reader, Writer};
 use crate::server::TRANSPORT_PROFILE_BINARY;
+use crate::types::ids;
 
 pub(super) fn get_endpoints(ctx: &mut Ctx, h: &RequestHeader, r: &mut Reader, w: &mut Writer) -> SResult {
     let _url = r.str().map_err(decode_err)?;

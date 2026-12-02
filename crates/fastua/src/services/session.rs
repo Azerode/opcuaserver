@@ -1,12 +1,17 @@
 //! Session service set (Part 4 §5.6): CreateSession, ActivateSession,
 //! CloseSession, with the user token secrets (RSA and ECC).
 
-use super::*;
+use super::{begin, decode_err, session, Ctx, RequestHeader, SResult};
+use crate::channel::Security;
+use crate::codec::{DResult, Reader, Writer};
 use crate::crypto::{self, Mode, Policy};
 use crate::pki::{CertInfo, Pki};
-use crate::server::{random_bytes, Limits, NewSession, CERTIFICATE_POLICY_ID, USERNAME_POLICY_ID};
+use crate::server::{random_bytes, Limits, NewSession, Session, CERTIFICATE_POLICY_ID, USERNAME_POLICY_ID};
 use crate::types::status::{BAD_APPLICATION_SIGNATURE_INVALID, BAD_NONCE_INVALID, BAD_USER_SIGNATURE_INVALID};
+use crate::types::{ids, status, NodeId, Variant};
 use crate::users::Access;
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
 
 /// On an ECC channel, when the client asked for it: a new ephemeral key for
 /// the session's next EccEncryptedSecret, signed with our key, in the

@@ -274,7 +274,7 @@ How it works:
 
 ## Solution 5.7
 
-**Discovery: GetEndpoints and FindServers** · [`get_endpoints`](../../crates/fastua/src/services/discovery.rs#L6), [`find_servers`](../../crates/fastua/src/services/discovery.rs#L23)
+**Discovery: GetEndpoints and FindServers** · [`get_endpoints`](../../crates/fastua/src/services/discovery.rs#L8), [`find_servers`](../../crates/fastua/src/services/discovery.rs#L25)
 
 **Approach, step by step:**
 
