@@ -145,7 +145,8 @@ The whole server lives in the [`crates/fastua`](../crates/fastua) crate.
 
 | Module | Content | Specification |
 |---|---|---|
-| [`main.rs`](../crates/fastua/src/main.rs) | Command line, startup | — |
+| [`main.rs`](../crates/fastua/src/main.rs) | Startup | — |
+| [`cli.rs`](../crates/fastua/src/cli.rs) | Command line options, their defaults and parsing | — |
 | [`server.rs`](../crates/fastua/src/server.rs) | Shared state, endpoints, sessions, limits, service threads | Part 4 §5.7 |
 | [`channel.rs`](../crates/fastua/src/channel.rs) | UA TCP (HEL/ACK/ERR), chunks, SecureChannel | Part 6 §6.7, §7.1 |
 | [`net.rs`](../crates/fastua/src/net.rs) | Non-blocking receive, `SO_BUSY_POLL` (Winsock version for Windows) | — |
