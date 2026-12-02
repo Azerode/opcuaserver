@@ -86,7 +86,7 @@ Key points:
 1. **Receive**: the receive buffer is allocated once per connection. One `recv` brings a whole request, and often the next ones when the client sends them in a burst ([`net.rs`](../crates/fastua/src/net.rs)).
 2. **Security**: verification and decryption happen in the buffer, without copies. HMAC states are precomputed per channel key ([`crypto.rs`](../crates/fastua/src/crypto.rs), [`ecc.rs`](../crates/fastua/src/ecc.rs)).
 3. **Decoding**: strings and ByteStrings are slices borrowed from the buffer (zero copy). Every length is bounded before allocation, so a hostile client cannot make the server allocate more than it sent ([`codec.rs`](../crates/fastua/src/codec.rs)).
-4. **Dispatch**: `services::dispatch` reads the request type NodeId and calls its handler ([`services.rs`](../crates/fastua/src/services.rs), [`sub_services.rs`](../crates/fastua/src/sub_services.rs), [`history.rs`](../crates/fastua/src/history.rs)).
+4. **Dispatch**: `services::dispatch` reads the request type NodeId and calls its handler ([`services/`](../crates/fastua/src/services/mod.rs), [`history.rs`](../crates/fastua/src/history.rs)).
 5. **Encoding**: there is no intermediate response struct; the handler writes the response bytes directly behind a reserved header.
 6. **Send**: a single-chunk response (the common case) leaves in one system call. A large response is split into chunks assembled in a reused output buffer, and also sent with one `write`. If it exceeds the limits announced by the client (message size, chunk count), the client gets `BadResponseTooLarge`.
 
@@ -164,8 +164,9 @@ The whole server lives in the [`crates/fastua`](../crates/fastua) crate.
 | [`address_space.rs`](../crates/fastua/src/address_space.rs) | Address space snapshot, Server object | Part 3, Part 5 |
 | [`ns0.rs`](../crates/fastua/src/ns0.rs), [`ns0_ref_types.rs`](../crates/fastua/src/ns0_ref_types.rs) | Compiled namespace 0 | Part 5 |
 | [`value.rs`](../crates/fastua/src/value.rs) | ValueCell, seqlock, hooks | — |
-| [`services.rs`](../crates/fastua/src/services.rs) | Discovery, Session, View, Attribute services | Part 4 §5.5 to §5.11 |
-| [`sub_services.rs`](../crates/fastua/src/sub_services.rs), [`subscription.rs`](../crates/fastua/src/subscription.rs) | Subscription services and engine, Call | Part 4 §5.12 to §5.14 |
+| [`services/mod.rs`](../crates/fastua/src/services/mod.rs) | Request header, dispatch, faults | Part 4 §7.32 |
+| [`services/discovery.rs`](../crates/fastua/src/services/discovery.rs), [`session.rs`](../crates/fastua/src/services/session.rs), [`attribute.rs`](../crates/fastua/src/services/attribute.rs), [`view.rs`](../crates/fastua/src/services/view.rs) | Discovery, Session, Attribute, View services | Part 4 §5.4 to §5.10 |
+| [`services/subscription.rs`](../crates/fastua/src/services/subscription.rs), [`subscription.rs`](../crates/fastua/src/subscription.rs) | Subscription services and engine, Call | Part 4 §5.12 to §5.14 |
 | [`events.rs`](../crates/fastua/src/events.rs) | Event bus, EventFilter | Part 4 §7.7, §7.22.3 |
 | [`history.rs`](../crates/fastua/src/history.rs), [`persist.rs`](../crates/fastua/src/persist.rs) | History and persistence | Part 11 |
 | [`aggregates.rs`](../crates/fastua/src/aggregates.rs) | Aggregates | Part 13 |

@@ -5,7 +5,7 @@ Data changes say "this value is now X". Events say "this happened": a session wa
 | | |
 |---|---|
 | **Specification** | [Part 4 §7.22.3](https://reference.opcfoundation.org/Core/Part4/v105/docs/7.22.3) (EventFilter), [§7.7](https://reference.opcfoundation.org/Core/Part4/v105/docs/7.7) (ContentFilter: operators and operands), [Part 5 §6.4](https://reference.opcfoundation.org/Core/Part5/v105/docs/6.4) (standard event types), [Part 4 §5.12](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.12) (Method services: Call) |
-| **Code** | [`events.rs`](../../crates/fastua/src/events.rs), [`sub_services.rs`](../../crates/fastua/src/sub_services.rs) |
+| **Code** | [`events.rs`](../../crates/fastua/src/events.rs), [`services/subscription.rs`](../../crates/fastua/src/services/subscription.rs) |
 | **Documentation** | [Events](../../docs/events.md), [Services: Call](../../docs/services.md) |
 | **Exercises** | 10.1 to 10.7 · [solutions](../solutions/10-events-and-methods.md) |
 | **Prerequisite** | Module 9 (subscriptions, queues, overflow) |
@@ -60,7 +60,7 @@ An [`Event`](../../crates/fastua/src/events.rs#L503) is a type id and a list of 
 
 ### 2.4 Parsing the filter
 
-[`parse_filter`](../../crates/fastua/src/events.rs#L804) decodes the EventFilter body into an [`EventFilter`](../../crates/fastua/src/events.rs#L724) and a [`FilterResult`](../../crates/fastua/src/events.rs#L731). Fields are resolved **once**, here, into a [`Field`](../../crates/fastua/src/events.rs#L695) `{type_id, decl}` by [`read_simple_operand`](../../crates/fastua/src/events.rs#L764): at evaluation time, reading a field is a lookup by declaration id, not by name. Element operands may only point **forward** (`idx > i`): the expression is a tree, with no cycles and a recursion depth bounded by the number of elements. `Cast`, `InView` and `RelatedTo` are reported as unsupported. Only undecodable input is an `Err`; every semantic problem is a status in the result, and `sub_services` turns a result that is not all Good into `BadEventFilterInvalid` for the item.
+[`parse_filter`](../../crates/fastua/src/events.rs#L804) decodes the EventFilter body into an [`EventFilter`](../../crates/fastua/src/events.rs#L724) and a [`FilterResult`](../../crates/fastua/src/events.rs#L731). Fields are resolved **once**, here, into a [`Field`](../../crates/fastua/src/events.rs#L695) `{type_id, decl}` by [`read_simple_operand`](../../crates/fastua/src/events.rs#L764): at evaluation time, reading a field is a lookup by declaration id, not by name. Element operands may only point **forward** (`idx > i`): the expression is a tree, with no cycles and a recursion depth bounded by the number of elements. `Cast`, `InView` and `RelatedTo` are reported as unsupported. Only undecodable input is an `Err`; every semantic problem is a status in the result, and `services::subscription` turns a result that is not all Good into `BadEventFilterInvalid` for the item.
 
 ### 2.5 Evaluating
 
@@ -72,7 +72,7 @@ An [`EventItem`](../../crates/fastua/src/events.rs#L1054) has a queue of field l
 
 ### 2.7 Call
 
-[`call`](../../crates/fastua/src/sub_services.rs#L575) decodes each request and asks [`call_method`](../../crates/fastua/src/sub_services.rs#L611). Condition methods (Acknowledge, Enable, Shelve…) go to `alarms::call` first (module 13). Otherwise the object and the method must exist and be linked by HasComponent; the two server methods implemented are `GetMonitoredItems` (the server and client handles of a subscription's items) and `ResendData` (report every item's current value again). Both take one UInt32 argument, checked by [`subscription_argument`](../../crates/fastua/src/sub_services.rs#L684).
+[`call`](../../crates/fastua/src/services/subscription.rs#L575) decodes each request and asks [`call_method`](../../crates/fastua/src/services/subscription.rs#L611). Condition methods (Acknowledge, Enable, Shelve…) go to `alarms::call` first (module 13). Otherwise the object and the method must exist and be linked by HasComponent; the two server methods implemented are `GetMonitoredItems` (the server and client handles of a subscription's items) and `ResendData` (report every item's current value again). Both take one UInt32 argument, checked by [`subscription_argument`](../../crates/fastua/src/services/subscription.rs#L684).
 
 ## 3. Exercises
 
@@ -243,7 +243,7 @@ Validate: `cargo test -p fastua --lib events::tests::bus_and_overflow` and `carg
 
 ### Exercise 10.7
 
-**Call** · ★★☆ · `sub_services.rs`
+**Call** · ★★☆ · `services/subscription.rs`
 
 Write `call_method(s, space, object, method, args, resend)` and `subscription_argument(args)`, following §1.4 and §2.7. Start by building an `alarms::Caller` (the session's user and rights, a `refresh` closure that checks a subscription and an event item id of the session, and a `write` closure that writes a number to a variable's cell) and delegating to `alarms::call`: when it returns `Some`, that is the result, except that `BadNodeIdUnknown` becomes `BadMethodInvalid` if the object exists, and a success sets `*resend`. `GetMonitoredItems` returns two UInt32 arrays (`Subscription::handles`); `ResendData` calls `resend_initial_values` and sets `*resend` so the connection services the subscription at once.
 

@@ -174,7 +174,7 @@ How it works:
 - **Nested names.** `ActiveState/Id` is a path of two names; the table stores such fields under the joined name, so the lookup is the same.
 - **Forward references only.** `idx > i` rejects an element that refers to itself or to an earlier one; `idx < count` rejects one past the end. With that rule, `eval` recurses at most `count` deep and can never loop.
 - **Order of element checks.** The operator first (an unsupported or invalid operator makes the operand count meaningless), then the count, then the operands, then the `OfType` literal. `invalid_where_clauses` builds one element of each kind and checks the codes; the last one (`Not` of element 0, a backward reference) is `BadFilterOperandInvalid`.
-- **No select clause.** The results array stays empty; `sub_services` refuses a filter whose `select_len()` is 0 or whose result is not all Good (`invalid_event_items`).
+- **No select clause.** The results array stays empty; `services::subscription` refuses a filter whose `select_len()` is 0 or whose result is not all Good (`invalid_event_items`).
 
 **Common mistakes:**
 
@@ -493,7 +493,7 @@ How it works:
 
 ## Solution 10.7
 
-**Call** · [`call_method`](../../crates/fastua/src/sub_services.rs#L611), [`subscription_argument`](../../crates/fastua/src/sub_services.rs#L684)
+**Call** · [`call_method`](../../crates/fastua/src/services/subscription.rs#L611), [`subscription_argument`](../../crates/fastua/src/services/subscription.rs#L684)
 
 **Approach, step by step:**
 

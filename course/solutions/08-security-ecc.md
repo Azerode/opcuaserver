@@ -236,7 +236,7 @@ How it works:
 
 ## Solution 8.6
 
-**Channel-bound signature data** · [`ecc_signature_data`](../../crates/fastua/src/services.rs#L588)
+**Channel-bound signature data** · [`ecc_signature_data`](../../crates/fastua/src/services/session.rs#L270)
 
 **Approach, step by step:**
 
@@ -262,7 +262,7 @@ How it works:
 
 - The ChannelThumbprint is the server's signature of the first OpenSecureChannel response; it exists only on AEAD ECC channels. A session signature that includes it cannot be replayed on another channel, even by someone who captured it.
 - Certificates are included by hash (SHA-256, or SHA-384 for P-384, `certificate_hash`), not in full: shorter data to sign, same binding. The capacity reserves 48 bytes per hash, the largest case.
-- The callers decide what is signed. CreateSession's server signature: `clientNonce` first, the server and client certificates, `serverNonce` last. ActivateSession's client signature and user-token signature use the server nonce first and the client nonce last, with their own certificate lists (see the three calls in `services.rs`). Getting the order or a certificate wrong on either side gives `BadApplicationSignatureInvalid` or `BadUserSignatureInvalid`.
+- The callers decide what is signed. CreateSession's server signature: `clientNonce` first, the server and client certificates, `serverNonce` last. ActivateSession's client signature and user-token signature use the server nonce first and the client nonce last, with their own certificate lists (see the three calls in `services/session.rs`). Getting the order or a certificate wrong on either side gives `BadApplicationSignatureInvalid` or `BadUserSignatureInvalid`.
 - The deprecated policies do not call it: they sign `certificate | nonce` like the RSA policies.
 
 **Common mistakes:**
@@ -271,7 +271,7 @@ How it works:
 
 ## Solution 8.7
 
-**EccEncryptedSecret** · [`decrypt_ecc_secret`](../../crates/fastua/src/services.rs#L182)
+**EccEncryptedSecret** · [`decrypt_ecc_secret`](../../crates/fastua/src/services/session.rs#L54)
 
 **Approach, step by step:**
 
@@ -752,7 +752,7 @@ How it works:
 
 ## Solution 8.10
 
-**CreateSession** · [`create_session`](../../crates/fastua/src/services.rs#L448)
+**CreateSession** · [`create_session`](../../crates/fastua/src/services/session.rs#L130)
 
 **Approach, step by step:**
 
@@ -923,7 +923,7 @@ How it works:
 
 ## Solution 8.11
 
-**ActivateSession and user tokens** · [`activate_session_inner`](../../crates/fastua/src/services.rs#L662)
+**ActivateSession and user tokens** · [`activate_session_inner`](../../crates/fastua/src/services/session.rs#L344)
 
 **Approach, step by step:**
 

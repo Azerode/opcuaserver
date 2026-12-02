@@ -5,7 +5,7 @@ Polling with Read costs a round trip per value. A subscription turns it around: 
 | | |
 |---|---|
 | **Specification** | [Part 4 §5.13](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.13) (MonitoredItem services), [§5.14](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.14) (Subscription services), Part 4 §7 (DataChangeFilter, NotificationMessage), [Part 8 §5.3.2](https://reference.opcfoundation.org/Core/Part8/v105/docs/5.3.2) (EURange for percent deadbands) |
-| **Code** | [`subscription.rs`](../../crates/fastua/src/subscription.rs), [`sub_services.rs`](../../crates/fastua/src/sub_services.rs) |
+| **Code** | [`subscription.rs`](../../crates/fastua/src/subscription.rs), [`services/subscription.rs`](../../crates/fastua/src/services/subscription.rs) |
 | **Documentation** | [Subscriptions](../../docs/subscriptions.md) |
 | **Exercises** | 9.1 to 9.10 · [solutions](../solutions/09-subscriptions.md) |
 | **Prerequisite** | Modules 4 (value cells, change stamps) and 5 (sessions, dispatch) |
@@ -98,7 +98,7 @@ A new group's first deadline is phase-aligned with the publishing timer ([`Subsc
 
 ### 2.7 Publishing
 
-[`Subscription::publish_timer`](../../crates/fastua/src/subscription.rs#L1529) is the state machine of §1.1, condensed into counters and a `pending` flag (a message is due and waits for a Publish request). [`SessionSubs::write_next`](../../crates/fastua/src/subscription.rs#L1859) answers the request at the front of the queue: first an expired or cancelled request (`BadTimeout`, `BadRequestCancelledByClient`), then a pending StatusChangeNotification, then `BadNoSubscription` if the session has none, and otherwise the pending subscription with the highest priority. A data message gets a sequence number and is kept for Republish ([`Subscription::keep`](../../crates/fastua/src/subscription.rs#L1631)); to avoid copying it, the connection can keep the whole response buffer once sent (`keep_later`, [`SessionSubs::keep_sent`](../../crates/fastua/src/subscription.rs#L1967)). The [`publish`](../../crates/fastua/src/sub_services.rs#L194) service processes acknowledgements on arrival ([`Subscription::acknowledge`](../../crates/fastua/src/subscription.rs#L1644)), queues the request, and answers at once if a message is already pending.
+[`Subscription::publish_timer`](../../crates/fastua/src/subscription.rs#L1529) is the state machine of §1.1, condensed into counters and a `pending` flag (a message is due and waits for a Publish request). [`SessionSubs::write_next`](../../crates/fastua/src/subscription.rs#L1859) answers the request at the front of the queue: first an expired or cancelled request (`BadTimeout`, `BadRequestCancelledByClient`), then a pending StatusChangeNotification, then `BadNoSubscription` if the session has none, and otherwise the pending subscription with the highest priority. A data message gets a sequence number and is kept for Republish ([`Subscription::keep`](../../crates/fastua/src/subscription.rs#L1631)); to avoid copying it, the connection can keep the whole response buffer once sent (`keep_later`, [`SessionSubs::keep_sent`](../../crates/fastua/src/subscription.rs#L1967)). The [`publish`](../../crates/fastua/src/services/subscription.rs#L194) service processes acknowledgements on arrival ([`Subscription::acknowledge`](../../crates/fastua/src/subscription.rs#L1644)), queues the request, and answers at once if a message is already pending.
 
 ### 2.8 No allocation in the steady state
 
@@ -366,4 +366,4 @@ Validate: `cargo test -p fastua --test subscriptions data_changes_keep_alive_ack
 - `Hot::seen` starts at 1 and `resend_initial_values` sets it back to 1. Why 1, given what an odd seqlock sequence number means (module 4)?
 - A group that fell behind skips to `now + interval` instead of sampling once per missed interval. What would a burst of catch-up samples do to a queue of size 1, and to one of size 100?
 - `write_next` keeps the message only after the response is sent when `keep_later` is set. What goes wrong if the response is encrypted in place before the message is kept (see `keep_sent`)?
-- TransferSubscriptions moves a subscription to another session, possibly on another connection thread ([`transfer_subscriptions`](../../crates/fastua/src/sub_services.rs#L126)). What must happen to the timers, and why does `reset_timers` exist?
+- TransferSubscriptions moves a subscription to another session, possibly on another connection thread ([`transfer_subscriptions`](../../crates/fastua/src/services/subscription.rs#L126)). What must happen to the timers, and why does `reset_timers` exist?

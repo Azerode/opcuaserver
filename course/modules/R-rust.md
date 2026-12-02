@@ -416,7 +416,7 @@ Why must the parameter be `mut f`? (An `FnMut` closure may change its own captur
 
 - section 6 (generics) and section 7 (closures) of this page;
 - `Reader::length` in `codec.rs` (exercise 1.2): it returns `Ok(None)` for a null array and refuses a count larger than the remaining bytes allow;
-- two callers, to see how it is used: search for `.array(` in `services.rs`.
+- two callers, to see how it is used: search for `.array(` in the `services/` modules.
 
 **Pitfalls:**
 
@@ -522,13 +522,13 @@ Validate: `cargo test -p fastua --test alarms limit_alarm_acknowledge_and_refres
 
 ### Exercise R.10
 
-**Atomics: ids and counters without a lock** · ★★☆ · `server.rs`, `services.rs`
+**Atomics: ids and counters without a lock** · ★★☆ · `server.rs`, `services/mod.rs`
 
 Every new secure channel and every new subscription needs a unique id, and many threads create them at the same time. A `Mutex<u32>` would work; an atomic does the same job with one processor instruction. Write:
 
 - `Server::next_channel_id(&self) -> u32`: take the next value of `self.next_channel` (an `AtomicU32` that starts at 1) with `fetch_add(1, Ordering::Relaxed)`, which adds 1 and returns the value **before** the addition, atomically: two threads can never get the same number. When the counter wraps around past `u32::MAX` it returns 0, and 0 is not a valid id (Part 6 reserves it for "no channel"), so loop until the value is not 0.
 - `Server::next_subscription_id(&self) -> u32`: the same, with `self.next_subscription`.
-- `count_request(ctx: &Ctx, header: &RequestHeader, type_id: &NodeId, result: SResult)` in `services.rs`: the per-session service counters of SessionDiagnostics (Part 5 §6.3.4), kept only with `--session-diagnostics`. `result` is the `Result<(), StatusCode>` of the service.
+- `count_request(ctx: &Ctx, header: &RequestHeader, type_id: &NodeId, result: SResult)` in `services/mod.rs`: the per-session service counters of SessionDiagnostics (Part 5 §6.3.4), kept only with `--session-diagnostics`. `result` is the `Result<(), StatusCode>` of the service.
   1. Find the session: `ctx.session`, only if its `token` equals `header.auth_token` (a request with another token was not made by this session). Otherwise return. `let Some(s) = … else { return };` with `Option::filter` fits on one line.
   2. `let c = &s.diag.counters;` is an array of `AtomicU32` (`[AtomicU32; diagnostics::COUNTERS]`). Its layout: for the service in slot `i`, the total count is at `2 * i` and the error count at `2 * i + 1`; then `TOTAL_REQUESTS` (all requests), `TOTAL_REQUESTS + 1` (all errors), and `UNAUTHORIZED_REQUESTS`.
   3. Always increment `c[TOTAL_REQUESTS]`; if `result` is an error, also `c[TOTAL_REQUESTS + 1]`; if the error is exactly `Err(status::BAD_USER_ACCESS_DENIED)`, also `c[UNAUTHORIZED_REQUESTS]`.

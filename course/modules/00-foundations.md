@@ -152,9 +152,9 @@ The whole server is one crate, [`crates/fastua`](../../crates/fastua). The table
 | 1 Encoding | `codec.rs`, `types.rs` |
 | 2 Transport | `channel.rs`, `net.rs` |
 | 3–4 Address space, values | `config.rs`, `address_space.rs`, `ns0.rs`, `value.rs`, `reload.rs` |
-| 5–6 Services | `server.rs`, `services.rs` |
+| 5–6 Services | `server.rs`, `services/` |
 | 7–8 Security | `crypto.rs`, `ecc.rs`, `pki.rs`, `users.rs` |
-| 9–10 Subscriptions, events, methods | `subscription.rs`, `sub_services.rs`, `events.rs` |
+| 9–10 Subscriptions, events, methods | `subscription.rs`, `services/subscription.rs`, `events.rs` |
 | 11–13 History, aggregates, alarms | `history.rs`, `persist.rs`, `aggregates.rs`, `alarms.rs` |
 | 14 HTTPS and JSON | `https.rs`, `json.rs` |
 | 15 Performance and operations | `net.rs`, `diagnostics.rs`, `logging.rs` |

@@ -5,7 +5,7 @@ Every request that reaches the service layer has the same shape: a type NodeId, 
 | | |
 |---|---|
 | **Specification** | [Part 4 §5.5](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.5) (Discovery), [§5.7](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.7) (Session), [§7.41](https://reference.opcfoundation.org/Core/Part4/v105/docs/7.41) (user identity tokens), [Part 2](https://reference.opcfoundation.org/specs/OPC-10000-2/full) (security model) |
-| **Code** | [`services.rs`](../../crates/fastua/src/services.rs) (dispatch, discovery, sessions), [`server.rs`](../../crates/fastua/src/server.rs) (session table, sweeper), [`users.rs`](../../crates/fastua/src/users.rs) |
+| **Code** | [`services/`](../../crates/fastua/src/services/mod.rs) (dispatch in `mod.rs`, `discovery.rs`, `session.rs`), [`server.rs`](../../crates/fastua/src/server.rs) (session table, sweeper), [`users.rs`](../../crates/fastua/src/users.rs) |
 | **Documentation** | [Services](../../docs/services.md), [Security](../../docs/security.md#users) |
 | **Exercises** | 5.1 to 5.7 · [solutions](../solutions/05-sessions.md) |
 | **Prerequisite** | Modules 1 and 2 |
@@ -42,7 +42,7 @@ Requests that need a session and come without a valid token get `BadSessionIdInv
 
 ### 2.1 Dispatch
 
-`channel.rs` calls [`dispatch`](../../crates/fastua/src/services.rs#L277) with a `Ctx` (server, channel id and security, the connection's cached session and snapshot, the connection state) and the request body:
+`channel.rs` calls [`dispatch`](../../crates/fastua/src/services/mod.rs#L168) with a `Ctx` (server, channel id and security, the connection's cached session and snapshot, the connection state) and the request body:
 
 1. decode the type NodeId and the RequestHeader; if that fails, answer `ServiceFault(BadDecodingError)`;
 2. `match` the type id to a handler `fn(&mut Ctx, &RequestHeader, &mut Reader, &mut Writer) -> SResult` (`SResult = Result<(), u32>`);
@@ -52,11 +52,11 @@ Handlers write their response directly into the send buffer, starting with `begi
 
 ### 2.2 The RequestHeader fast path
 
-fastua issues authentication tokens as Guid NodeIds (16 random bytes): decoding one needs no heap allocation, unlike a ByteString token. Nearly every request therefore has a 46-byte header with a fixed layout: Guid token (19 bytes), timestamp, handle, return diagnostics, null AuditEntryId (`FF FF FF FF`), timeout hint, null AdditionalHeader (`00 00 00`). [`RequestHeader::decode`](../../crates/fastua/src/services.rs#L78) recognises it with one `peek::<46>()` and three comparisons, and falls back to the field-by-field decoder otherwise. It also takes the ResponseHeader timestamp from the **coarse** clock (`CLOCK_REALTIME_COARSE`, 1-4 ms resolution, a few nanoseconds to read): reading the precise clock cost 24 to 31 ns, a third of a Read at the time.
+fastua issues authentication tokens as Guid NodeIds (16 random bytes): decoding one needs no heap allocation, unlike a ByteString token. Nearly every request therefore has a 46-byte header with a fixed layout: Guid token (19 bytes), timestamp, handle, return diagnostics, null AuditEntryId (`FF FF FF FF`), timeout hint, null AdditionalHeader (`00 00 00`). [`RequestHeader::decode`](../../crates/fastua/src/services/mod.rs#L77) recognises it with one `peek::<46>()` and three comparisons, and falls back to the field-by-field decoder otherwise. It also takes the ResponseHeader timestamp from the **coarse** clock (`CLOCK_REALTIME_COARSE`, 1-4 ms resolution, a few nanoseconds to read): reading the precise clock cost 24 to 31 ns, a third of a Read at the time.
 
 ### 2.3 The session on every request
 
-[`session_ref`](../../crates/fastua/src/services.rs#L365) resolves the session of a request:
+[`session_ref`](../../crates/fastua/src/services/mod.rs#L256) resolves the session of a request:
 
 - the connection keeps the last session it used (`ctx.session`); if its token matches, no lookup at all. Otherwise one lookup in the server's table (a mutex-protected `FxHashMap<NodeId, Arc<Session>>`), and the result is cached;
 - a session marked `closed` (closed or expired by another thread) is refused and dropped from the cache;
@@ -101,7 +101,7 @@ Each concept of this module and the exercises where you write its code.
 
 ### Exercise 5.1
 
-**The RequestHeader** · ★★☆ · `services.rs`
+**The RequestHeader** · ★★☆ · `services/mod.rs`
 
 Write `RequestHeader::decode(r)`.
 
@@ -127,7 +127,7 @@ Validate: `cargo test -p fastua --lib services::tests::request_header_fast_path`
 
 ### Exercise 5.2
 
-**Responses and faults** · ★☆☆ · `services.rs`
+**Responses and faults** · ★☆☆ · `services/mod.rs`
 
 Write `write_response_header(w, now, handle, result)`, `begin_raw(w, response_type, now, handle)` and `write_fault(w, handle, code)`.
 
@@ -152,7 +152,7 @@ Validate: `cargo test -p fastua --test end_to_end requests_without_session_are_r
 
 ### Exercise 5.3
 
-**The dispatcher** · ★★☆ · `services.rs`
+**The dispatcher** · ★★☆ · `services/mod.rs`
 
 Write `dispatch(ctx, r, w) -> u32` (it returns the request handle). Decode the type id and header (fault `BadDecodingError` with handle 0 if either fails); route every request type of `types::ids` listed in the [Services](../../docs/services.md) page to its handler (the subscription ones live in `sub`, the history ones in `crate::history`); unknown types are `BadServiceUnsupported`. When `config.session_diagnostics` is on, count the request (`count_request`). On error: record it in the server diagnostics (`diagnostics.rejected(is_session_service, code)`, where the session services are CreateSession and ActivateSession), erase what the handler wrote and write the fault.
 
@@ -161,7 +161,7 @@ Write `dispatch(ctx, r, w) -> u32` (it returns the request handle). Decode the t
 **Before you start**, read:
 
 - §2.1 (dispatch) and the Services page of the documentation for the list;
-- the `ids` constants, the handlers in `services.rs`, `sub_services.rs` (`sub::`) and `history.rs`;
+- the `ids` constants, the handlers in the `services/` modules (`attribute::`, `view::`, `session::`, `discovery::`, `subscription::`) and `history.rs`;
 - `count_request` (R.10) and `diagnostics.rejected`.
 
 **Pitfalls:**
@@ -173,7 +173,7 @@ Validate: `cargo test -p fastua --test end_to_end requests_without_session_are_r
 
 ### Exercise 5.4
 
-**The session of a request** · ★★☆ · `services.rs`
+**The session of a request** · ★★☆ · `services/mod.rs`
 
 Write `session_ref(ctx, header, must_be_active)` and `check_count(ctx, n)`, following §2.3. `check_count` refuses an empty operation list (`BadNothingToDo`) and more than `max_operations_per_request` operations (`BadTooManyOperations`).
 
@@ -247,7 +247,7 @@ Validate: `cargo test -p fastua --lib users::tests::hash_and_verify` and `cargo 
 
 ### Exercise 5.7
 
-**Discovery: GetEndpoints and FindServers** · ★☆☆ · `services.rs`
+**Discovery: GetEndpoints and FindServers** · ★☆☆ · `services/discovery.rs`
 
 Write `get_endpoints` and `find_servers`, following §1.2. Both are called without a session: a client calls them first, to learn which endpoints exist and which certificate to trust.
 
