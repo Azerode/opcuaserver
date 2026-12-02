@@ -311,6 +311,19 @@ pub struct ItemParams {
     pub discard_oldest: bool,
 }
 
+/// What a new data item monitors, and how (CreateMonitoredItems).
+pub struct NewItem {
+    pub node: NodeId,
+    pub attribute: u32,
+    /// NumericRange: only those elements are compared and reported.
+    pub range: Option<(usize, usize)>,
+    pub mode: u32,
+    /// TimestampsToReturn: (source, server).
+    pub ts: (bool, bool),
+    /// The session may write the node (for items on writable variables).
+    pub can_write: bool,
+}
+
 /// Item data the sampling and publishing paths do not touch.
 struct Cold {
     node: NodeId,
@@ -1038,22 +1051,18 @@ impl Subscription {
 
     /// CreateMonitoredItems with an AggregateFilter. The values come from
     /// the variable's history, so the variable must be historized.
-    #[allow(clippy::too_many_arguments)]
     pub fn create_aggregate_item(
         &mut self,
         l: &Limits,
         space: &AddressSpace,
-        node: NodeId,
-        attribute: u32,
-        mode: u32,
-        ts: (bool, bool),
+        item: NewItem,
         p: &ItemParams,
         spec: &AggSpec,
-        can_write: bool,
         now: u64,
     ) -> Result<((u32, f64, u32), AggRevised), u32> {
-        let (state, p2, revised) = self.aggregate_state(l, space, &node, attribute, p, spec)?;
-        let r = self.create_item(l, space, node, attribute, MODE_DISABLED, ts, &p2, can_write, now)?;
+        let mode = item.mode;
+        let (state, p2, revised) = self.aggregate_state(l, space, &item.node, item.attribute, p, spec)?;
+        let r = self.create_item(l, space, NewItem { mode: MODE_DISABLED, ..item }, &p2, now)?;
         self.set_aggregate(r.0, state);
         if mode != MODE_DISABLED {
             self.set_mode(r.0, mode, space)?;
@@ -1146,40 +1155,17 @@ impl Subscription {
         g.stale = true;
     }
 
-    /// CreateMonitoredItems for one item. Returns (id, revised sampling,
-    /// revised queue size) or the item's status code.
-    #[allow(clippy::too_many_arguments)]
+    /// CreateMonitoredItems for one data item: (id, revised sampling,
+    /// revised queue size). The initial value is sampled right away.
     pub fn create_item(
         &mut self,
         l: &Limits,
         space: &AddressSpace,
-        node: NodeId,
-        attribute: u32,
-        mode: u32,
-        ts: (bool, bool),
+        item: NewItem,
         p: &ItemParams,
-        can_write: bool,
         now: u64,
     ) -> Result<(u32, f64, u32), u32> {
-        self.create_item_range(l, space, node, attribute, None, mode, ts, p, can_write, now)
-    }
-
-    /// [`Self::create_item`] with a NumericRange: only those elements of the
-    /// value are compared and reported.
-    #[allow(clippy::too_many_arguments)]
-    pub fn create_item_range(
-        &mut self,
-        l: &Limits,
-        space: &AddressSpace,
-        node: NodeId,
-        attribute: u32,
-        range: Option<(usize, usize)>,
-        mode: u32,
-        ts: (bool, bool),
-        p: &ItemParams,
-        can_write: bool,
-        now: u64,
-    ) -> Result<(u32, f64, u32), u32> {
+        let NewItem { node, attribute, range, mode, ts, can_write } = item;
         if mode > MODE_REPORTING {
             return Err(BAD_MONITORING_MODE_INVALID);
         }
@@ -1224,6 +1210,19 @@ impl Subscription {
             queue: Queue::new(),
             dirty: false,
         };
+        let slot = self.insert_item(item, group);
+        self.generation = space.generation;
+        // The initial value is sampled right away (Part 4 §5.12.1.2).
+        if mode != MODE_DISABLED {
+            self.sample_slot(slot, Some(space));
+        }
+        Ok((id, sampling_ms, queue_size as u32))
+    }
+
+    /// Stores a new item in a free slot (or a new one), indexes it by id
+    /// and adds it to its sampling group.
+    fn insert_item(&mut self, item: Item, group: usize) -> u32 {
+        let id = item.id;
         let slot = match self.free.pop() {
             Some(s) => {
                 self.items[s as usize] = Some(item);
@@ -1238,12 +1237,7 @@ impl Subscription {
         let hot = Hot::new(slot, &self.items[slot as usize].as_ref().unwrap().source);
         self.groups[group].items.push(hot);
         self.groups[group].stale = true;
-        self.generation = space.generation;
-        // The initial value is sampled right away (Part 4 §5.12.1.2).
-        if mode != MODE_DISABLED {
-            self.sample_slot(slot, Some(space));
-        }
-        Ok((id, sampling_ms, queue_size as u32))
+        slot
     }
 
     /// ModifyMonitoredItems for one item: (revised sampling, revised queue).

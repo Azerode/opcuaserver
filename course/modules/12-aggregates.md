@@ -109,7 +109,7 @@ TimeAverage is the area under the curve divided by the duration; Total is the ar
 
 ### 2.7 Aggregate items
 
-[`Subscription::aggregate_state`](../../crates/fastua/src/subscription.rs#L1088) checks the filter when an item is created or modified: Value attribute only (`BadFilterNotAllowed`), a variable with history (`BadMonitoredItemFilterUnsupported`, since the item reads the stored history of the interval), a supported aggregate that accepts the type, a valid configuration. It then revises the interval (at least the minimum sampling interval, the publishing interval when absent) and finds the end of the next interval: the first `start + k × interval` after now, so results stay aligned on the requested start.
+[`Subscription::aggregate_state`](../../crates/fastua/src/subscription.rs#L1097) checks the filter when an item is created or modified: Value attribute only (`BadFilterNotAllowed`), a variable with history (`BadMonitoredItemFilterUnsupported`, since the item reads the stored history of the interval), a supported aggregate that accepts the type, a valid configuration. It then revises the interval (at least the minimum sampling interval, the publishing interval when absent) and finds the end of the next interval: the first `start + k × interval` after now, so results stay aligned on the requested start.
 
 The item does not sample values itself: its source becomes `Source::Aggregate`. It is polled ten times per interval, so a result leaves at most a tenth of an interval after its end. Each poll computes every interval that has ended since ([`AggState::compute`](../../crates/fastua/src/subscription.rs#L137) over `[next_end - interval, next_end)`), skipping ahead if the thread fell more than a queue behind.
 

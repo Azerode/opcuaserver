@@ -5,7 +5,7 @@ use fastua::address_space::{NodeKind, ServerInfo, ValueSource};
 use fastua::codec::Writer;
 use fastua::reload::Store;
 use fastua::server::Limits;
-use fastua::subscription::{ItemParams, PublishRequest, SessionSubs, SubParams, Subscription};
+use fastua::subscription::{ItemParams, NewItem, PublishRequest, SessionSubs, SubParams, Subscription};
 use fastua::types::*;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -71,7 +71,21 @@ fn steady_state_publishing_does_not_allocate() {
             queue_size: 4,
             discard_oldest: true,
         };
-        sub.create_item(&l, &space, NodeId::Numeric(2, i + 1), 13, 2, (true, true), &p, true, 0).unwrap();
+        sub.create_item(
+            &l,
+            &space,
+            NewItem {
+                node: NodeId::Numeric(2, i + 1),
+                attribute: 13,
+                range: None,
+                mode: 2,
+                ts: (true, true),
+                can_write: true,
+            },
+            &p,
+            0,
+        )
+        .unwrap();
     }
     st.subs.push(sub);
 

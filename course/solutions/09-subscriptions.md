@@ -4,7 +4,7 @@
 
 ## Solution 9.1
 
-**Revising subscription parameters** · [`SubParams::revise`](../../crates/fastua/src/subscription.rs#L729)
+**Revising subscription parameters** · [`SubParams::revise`](../../crates/fastua/src/subscription.rs#L742)
 
 **Approach, step by step:**
 
@@ -109,7 +109,7 @@ How it works:
 
 ## Solution 9.3
 
-**Overflow policies** · [`Item::push`](../../crates/fastua/src/subscription.rs#L516), [`Item::push_slow`](../../crates/fastua/src/subscription.rs#L527)
+**Overflow policies** · [`Item::push`](../../crates/fastua/src/subscription.rs#L529), [`Item::push_slow`](../../crates/fastua/src/subscription.rs#L540)
 
 **Approach, step by step:**
 
@@ -164,7 +164,7 @@ How it works:
 
 ## Solution 9.4
 
-**Triggers and deadbands** · [`Item::changed_bits`](../../crates/fastua/src/subscription.rs#L458), [`percent_to_absolute`](../../crates/fastua/src/subscription.rs#L616), [`Subscription::check_filter`](../../crates/fastua/src/subscription.rs#L1000)
+**Triggers and deadbands** · [`Item::changed_bits`](../../crates/fastua/src/subscription.rs#L471), [`percent_to_absolute`](../../crates/fastua/src/subscription.rs#L629), [`Subscription::check_filter`](../../crates/fastua/src/subscription.rs#L1013)
 
 **Approach, step by step:**
 
@@ -246,7 +246,7 @@ How it works:
 
 ## Solution 9.5
 
-**Sampling with change stamps** · [`Group::reindex`](../../crates/fastua/src/subscription.rs#L675), [`Subscription::sample_due`](../../crates/fastua/src/subscription.rs#L1474)
+**Sampling with change stamps** · [`Group::reindex`](../../crates/fastua/src/subscription.rs#L688), [`Subscription::sample_due`](../../crates/fastua/src/subscription.rs#L1468)
 
 **Approach, step by step:**
 
@@ -339,7 +339,7 @@ How it works:
 
 ## Solution 9.6
 
-**The publishing timer** · [`Subscription::publish_timer`](../../crates/fastua/src/subscription.rs#L1536)
+**The publishing timer** · [`Subscription::publish_timer`](../../crates/fastua/src/subscription.rs#L1530)
 
 **Approach, step by step:**
 
@@ -392,7 +392,7 @@ How it works:
 
 ## Solution 9.7
 
-**Answering a Publish request** · [`SessionSubs::write_next`](../../crates/fastua/src/subscription.rs#L1866)
+**Answering a Publish request** · [`SessionSubs::write_next`](../../crates/fastua/src/subscription.rs#L1860)
 
 **Approach, step by step:**
 
@@ -506,7 +506,7 @@ How it works:
 
 ## Solution 9.8
 
-**Acknowledge and Republish** · [`Subscription::keep`](../../crates/fastua/src/subscription.rs#L1638), [`Subscription::acknowledge`](../../crates/fastua/src/subscription.rs#L1651), [`Subscription::republish`](../../crates/fastua/src/subscription.rs#L1662)
+**Acknowledge and Republish** · [`Subscription::keep`](../../crates/fastua/src/subscription.rs#L1632), [`Subscription::acknowledge`](../../crates/fastua/src/subscription.rs#L1645), [`Subscription::republish`](../../crates/fastua/src/subscription.rs#L1656)
 
 **Approach, step by step:**
 
@@ -557,7 +557,7 @@ How it works:
 
 ## Solution 9.9
 
-**Triggering links** · [`Subscription::link`](../../crates/fastua/src/subscription.rs#L1362), [`Subscription::fire_links`](../../crates/fastua/src/subscription.rs#L1410)
+**Triggering links** · [`Subscription::link`](../../crates/fastua/src/subscription.rs#L1356), [`Subscription::fire_links`](../../crates/fastua/src/subscription.rs#L1404)
 
 **Approach, step by step:**
 
@@ -619,7 +619,7 @@ How it works:
 
 ## Solution 9.10
 
-**Encoding a NotificationMessage** · [`Subscription::build_message`](../../crates/fastua/src/subscription.rs#L1566)
+**Encoding a NotificationMessage** · [`Subscription::build_message`](../../crates/fastua/src/subscription.rs#L1560)
 
 **Approach, step by step:**
 
