@@ -807,70 +807,81 @@ pub fn parse_filter(body: &[u8]) -> DResult<(EventFilter, FilterResult)> {
     let mut result = FilterResult::default();
     let n = r.length(13)?.unwrap_or(0);
     for _ in 0..n {
-        match read_simple_operand(&mut r)? {
-            Ok(f) => {
-                filter.select.push(f);
-                result.select.push(status::GOOD);
-            }
-            Err(code) => {
-                filter.select.push(Field { type_id: BASE_EVENT_TYPE, decl: 0 });
-                result.select.push(code);
-            }
-        }
+        let (field, code) = match read_simple_operand(&mut r)? {
+            Ok(f) => (f, status::GOOD),
+            Err(code) => (Field { type_id: BASE_EVENT_TYPE, decl: 0 }, code),
+        };
+        filter.select.push(field);
+        result.select.push(code);
     }
     let count = r.length(8)?.unwrap_or(0);
     for i in 0..count {
-        let op = r.u32()?;
-        let nops = r.length(3)?.unwrap_or(0);
-        let mut operands = Vec::with_capacity(nops);
-        let mut op_codes = Vec::with_capacity(nops);
-        for _ in 0..nops {
-            let (type_id, enc, ob) = r.extension_object_raw()?;
-            let mut b = Reader::new(ob);
-            let parsed = match (type_id.as_ns0(), enc) {
-                (Some(ELEMENT_OPERAND), 1) => {
-                    let idx = b.u32()? as usize;
-                    // Only forward references: no cycles, bounded recursion.
-                    if idx > i && idx < count {
-                        Ok(Operand::Element(idx))
-                    } else {
-                        Err(BAD_FILTER_OPERAND_INVALID)
-                    }
-                }
-                (Some(LITERAL_OPERAND), 1) => Ok(Operand::Literal(b.variant()?)),
-                (Some(SIMPLE_ATTRIBUTE_OPERAND), 1) => read_simple_operand(&mut b)?.map(Operand::Field),
-                (Some(ATTRIBUTE_OPERAND), 1) => Err(BAD_FILTER_OPERAND_INVALID),
-                _ => Err(BAD_FILTER_OPERAND_INVALID),
-            };
-            match parsed {
-                Ok(o) => {
-                    operands.push(o);
-                    op_codes.push(status::GOOD);
-                }
-                Err(c) => {
-                    operands.push(Operand::Literal(Variant::Empty));
-                    op_codes.push(c);
-                }
-            }
-        }
-        let mut code = match op {
-            op::CAST | op::IN_VIEW | op::RELATED_TO => BAD_FILTER_OPERATOR_UNSUPPORTED,
-            o if o > op::BITWISE_OR => BAD_FILTER_OPERATOR_INVALID,
-            o if !operand_count_ok(o, nops) => BAD_FILTER_OPERAND_COUNT_MISMATCH,
-            _ if op_codes.iter().any(|&c| c != status::GOOD) => BAD_FILTER_OPERAND_INVALID,
-            _ => status::GOOD,
-        };
-        if code == status::GOOD && op == op::OF_TYPE && !matches!(&operands[0], Operand::Literal(Variant::NodeId(_))) {
-            code = BAD_FILTER_OPERAND_INVALID;
-        }
-        filter.where_.push(Element { op, operands });
-        result.elements.push((code, op_codes));
+        let (element, codes) = read_element(&mut r, i, count)?;
+        filter.where_.push(element);
+        result.elements.push(codes);
     }
     if filter.select.is_empty() {
         // Nothing to report: the filter is useless (Part 4 §7.22.3).
         result.select.clear();
     }
     Ok((filter, result))
+}
+
+/// Element `i` of a where clause of `count` elements, with its status and
+/// the status of each operand.
+fn read_element(r: &mut Reader, i: usize, count: usize) -> DResult<(Element, (u32, Vec<u32>))> {
+    let op = r.u32()?;
+    let nops = r.length(3)?.unwrap_or(0);
+    let mut operands = Vec::with_capacity(nops);
+    let mut op_codes = Vec::with_capacity(nops);
+    for _ in 0..nops {
+        let (operand, code) = match read_operand(r, i, count)? {
+            Ok(o) => (o, status::GOOD),
+            Err(c) => (Operand::Literal(Variant::Empty), c),
+        };
+        operands.push(operand);
+        op_codes.push(code);
+    }
+    let code = element_status(op, &operands, &op_codes);
+    Ok((Element { op, operands }, (code, op_codes)))
+}
+
+/// One operand of element `i`: `Err` holds why it is invalid.
+fn read_operand(r: &mut Reader, i: usize, count: usize) -> DResult<Result<Operand, u32>> {
+    let (type_id, enc, ob) = r.extension_object_raw()?;
+    let mut b = Reader::new(ob);
+    Ok(match (type_id.as_ns0(), enc) {
+        (Some(ELEMENT_OPERAND), 1) => {
+            let idx = b.u32()? as usize;
+            // Only forward references: no cycles, bounded recursion.
+            if idx > i && idx < count {
+                Ok(Operand::Element(idx))
+            } else {
+                Err(BAD_FILTER_OPERAND_INVALID)
+            }
+        }
+        (Some(LITERAL_OPERAND), 1) => Ok(Operand::Literal(b.variant()?)),
+        (Some(SIMPLE_ATTRIBUTE_OPERAND), 1) => read_simple_operand(&mut b)?.map(Operand::Field),
+        // AttributeOperand (browse paths through views) is not supported.
+        (Some(ATTRIBUTE_OPERAND), 1) => Err(BAD_FILTER_OPERAND_INVALID),
+        _ => Err(BAD_FILTER_OPERAND_INVALID),
+    })
+}
+
+/// The status of an element: operator supported, operand count, operands
+/// valid, and OfType given a NodeId.
+fn element_status(op: u32, operands: &[Operand], op_codes: &[u32]) -> u32 {
+    let code = match op {
+        op::CAST | op::IN_VIEW | op::RELATED_TO => BAD_FILTER_OPERATOR_UNSUPPORTED,
+        o if o > op::BITWISE_OR => BAD_FILTER_OPERATOR_INVALID,
+        o if !operand_count_ok(o, operands.len()) => BAD_FILTER_OPERAND_COUNT_MISMATCH,
+        _ if op_codes.iter().any(|&c| c != status::GOOD) => BAD_FILTER_OPERAND_INVALID,
+        _ => status::GOOD,
+    };
+    if code == status::GOOD && op == op::OF_TYPE && !matches!(&operands[0], Operand::Literal(Variant::NodeId(_))) {
+        return BAD_FILTER_OPERAND_INVALID;
+    }
+    code
 }
 
 /// Comparison of two operand values with numeric widening.

@@ -4,7 +4,7 @@
 
 ## Solution 13.1
 
-**Limit levels with a deadband** · [`Condition::level_of`](../../crates/fastua/src/alarms.rs#L484)
+**Limit levels with a deadband** · [`Condition::level_of`](../../crates/fastua/src/alarms.rs#L537)
 
 **Approach, step by step:**
 
@@ -63,106 +63,122 @@ How it works:
 
 ## Solution 13.2
 
-**Evaluating a value** · [`Condition::evaluate`](../../crates/fastua/src/alarms.rs#L520)
+**Evaluating a value** · [`Condition::evaluate`](../../crates/fastua/src/alarms.rs#L573), [`Condition::alarm_transition`](../../crates/fastua/src/alarms.rs#L606), [`Condition::alarm_message`](../../crates/fastua/src/alarms.rs#L644), [`dialog_transition`](../../crates/fastua/src/alarms.rs#L291), [`is_new_occurrence`](../../crates/fastua/src/alarms.rs#L310)
 
 **Approach, step by step:**
 
 1. Read the configuration, then lock the state.
 2. Steps 1 to 3: value as f64, quality, new level; return if nothing changed.
-3. Step 4: the dialog case.
-4. Steps 5 to 7: new occurrence (with a branch if needed), silence, latch, acknowledgement, OneShot shelve.
-5. Step 8: message and event.
+3. Step 4: the dialog case, in `dialog_transition`.
+4. Steps 5 to 7, in `alarm_transition`: new occurrence (`is_new_occurrence`, with a branch if needed), silence, latch, acknowledgement, OneShot shelve.
+5. Step 8: message (`alarm_message`) and event.
 
 ```rust
-pub fn evaluate(&self, value: &Variant, code: u32, source_ts: i64) {
-    let f = match value {
-        Variant::Boolean(b) => *b as u8 as f64,
-        v => match crate::value::variant_as_f64(v) {
-            Some(f) => f,
-            None => return,
-        },
-    };
-    let cfg = self.config();
-    let mut st = self.lock();
-    let quality = code & 0xFFFF_0000;
-    let quality_changed = quality != st.quality;
-    st.quality = quality;
-    st.quality_ts = source_ts;
-    // A bad value says nothing about the process: keep the state.
-    let level = if status::is_good(code) || code & 0xC000_0000 == 0x4000_0000 {
-        Self::level_of(&cfg, f, st.level)
-    } else {
-        st.level
-    };
-    if level == st.level && !quality_changed {
-        return;
-    }
-    if let AlarmKind::Dialog { prompt, options, .. } = &cfg.kind {
-        let was = st.level;
-        st.level = level;
-        st.severity = cfg.severity;
-        if level != was {
-            st.active_ts = now_ticks();
-        }
-        st.message = if level == Level::Off {
-            prompt.clone()
-        } else {
-            // Answered (Respond, or the application wrote the answer).
-            st.last_response = f as i32;
-            let answer = options.get(f as usize).map_or("", String::as_str);
-            format!("{}: {answer}", cfg.message.as_deref().unwrap_or(prompt))
+    pub fn evaluate(&self, value: &Variant, code: u32, source_ts: i64) {
+        let f = match value {
+            Variant::Boolean(b) => *b as u8 as f64,
+            v => match crate::value::variant_as_f64(v) {
+                Some(f) => f,
+                None => return,
+            },
         };
+        let cfg = self.config();
+        let mut st = self.lock();
+        let quality = code & 0xFFFF_0000;
+        let quality_changed = quality != st.quality;
+        st.quality = quality;
+        st.quality_ts = source_ts;
+        // A bad value says nothing about the process: keep the state.
+        let level = if status::is_good(code) || code & 0xC000_0000 == 0x4000_0000 {
+            Self::level_of(&cfg, f, st.level)
+        } else {
+            st.level
+        };
+        if level == st.level && !quality_changed {
+            return;
+        }
+        if let AlarmKind::Dialog { .. } = &cfg.kind {
+            dialog_transition(&mut st, &cfg, level, f);
+        } else {
+            self.alarm_transition(&mut st, &cfg, level);
+        }
         self.emit(&mut st, &cfg);
-        return;
     }
+
+    fn alarm_transition(&self, st: &mut State, cfg: &AlarmConfig, level: Level) {
+        let was = st.level;
+        let now = now_ticks();
+        let new_occurrence = is_new_occurrence(was, level);
+        if was == Level::Normal && level != Level::Normal && st.enabled && (!st.acked || !st.confirmed) {
+            // Active again while the previous occurrence still waits for
+            // its operator: that occurrence becomes a branch. (A more
+            // severe limit is the same occurrence.)
+            self.branch(st, cfg);
+        }
+        st.level = level;
+        if new_occurrence {
+            // A new occurrence sounds again.
+            st.silenced = (false, now);
+            if cfg.latching && !st.latched.0 {
+                st.latched = (true, now);
+            }
+        }
+        if level == Level::Normal && was != Level::Normal && st.shelving == Shelving::OneShot {
+            // A one-shot shelve lasts until the alarm returns to normal.
+            st.set_shelving(Shelving::Unshelved, now);
+        }
+        if level != was {
+            st.active_ts = now;
+            if new_occurrence {
+                // Newly active or more severe: to be acknowledged again.
+                st.acked = false;
+                st.confirmed = false;
+                st.acked_ts = now;
+                st.confirmed_ts = now;
+            }
+        }
+        st.severity = cfg.severity;
+        st.message = self.alarm_message(cfg, level);
+    }
+
+    fn alarm_message(&self, cfg: &AlarmConfig, level: Level) -> String {
+        match (&cfg.message, level.state(), level) {
+            (Some(m), _, Level::Normal) => format!("{m}: back to normal"),
+            (Some(m), Some((_, name)), _) => format!("{m}: {name}"),
+            (Some(m), None, _) => m.clone(),
+            (None, _, Level::Normal) => format!("{} back to normal", self.source_name),
+            (None, Some((_, name)), _) => format!("{} {name} limit", self.source_name),
+            (None, None, _) => format!("{} off normal", self.source_name),
+        }
+    }
+
+fn dialog_transition(st: &mut State, cfg: &AlarmConfig, level: Level, f: f64) {
+    let AlarmKind::Dialog { prompt, options, .. } = &cfg.kind else { return };
     let was = st.level;
-    let now = now_ticks();
+    st.level = level;
+    st.severity = cfg.severity;
+    if level != was {
+        st.active_ts = now_ticks();
+    }
+    st.message = if level == Level::Off {
+        prompt.clone()
+    } else {
+        st.last_response = f as i32;
+        let answer = options.get(f as usize).map_or("", String::as_str);
+        format!("{}: {answer}", cfg.message.as_deref().unwrap_or(prompt))
+    };
+}
+
+fn is_new_occurrence(was: Level, level: Level) -> bool {
     let rank = |l: Level| match l {
         Level::Normal => 0,
         Level::High | Level::Low | Level::Off => 1,
         Level::HighHigh | Level::LowLow => 2,
     };
-    let new_occurrence =
-        level != was && (rank(level) > rank(was) || (rank(level) > 0 && rank(was) > 0 && rank(level) >= rank(was)));
-    if was == Level::Normal && level != Level::Normal && st.enabled && (!st.acked || !st.confirmed) {
-        // Active again while the previous occurrence still waits for
-        // its operator: that occurrence becomes a branch. (A more
-        // severe limit is the same occurrence.)
-        self.branch(&mut st, &cfg);
-    }
-    st.level = level;
-    if new_occurrence {
-        // A new occurrence sounds again.
-        st.silenced = (false, now);
-        if cfg.latching && !st.latched.0 {
-            st.latched = (true, now);
-        }
-    }
-    if level == Level::Normal && was != Level::Normal && st.shelving == Shelving::OneShot {
-        // A one-shot shelve lasts until the alarm returns to normal.
-        st.set_shelving(Shelving::Unshelved, now);
-    }
-    if level != was {
-        st.active_ts = now;
-        if new_occurrence {
-            // Newly active or more severe: to be acknowledged again.
-            st.acked = false;
-            st.confirmed = false;
-            st.acked_ts = now;
-            st.confirmed_ts = now;
-        }
-    }
-    st.severity = cfg.severity;
-    st.message = match (&cfg.message, level.state(), level) {
-        (Some(m), _, Level::Normal) => format!("{m}: back to normal"),
-        (Some(m), Some((_, name)), _) => format!("{m}: {name}"),
-        (Some(m), None, _) => m.clone(),
-        (None, _, Level::Normal) => format!("{} back to normal", self.source_name),
-        (None, Some((_, name)), _) => format!("{} {name} limit", self.source_name),
-        (None, None, _) => format!("{} off normal", self.source_name),
-    };
-    self.emit(&mut st, &cfg);
+    level != was && (rank(level) > rank(was) || (rank(level) > 0 && rank(was) > 0 && rank(level) >= rank(was)))
 }
+
+Explanation: course/solutions/13-alarms.md
 ```
 
 How it works:
@@ -182,7 +198,7 @@ How it works:
 
 ## Solution 13.3
 
-**Acknowledge, confirm, comment** · [`Condition::on_event`](../../crates/fastua/src/alarms.rs#L651), [`Condition::acknowledge`](../../crates/fastua/src/alarms.rs#L829), [`Condition::confirm`](../../crates/fastua/src/alarms.rs#L844), [`Condition::add_comment`](../../crates/fastua/src/alarms.rs#L821)
+**Acknowledge, confirm, comment** · [`Condition::on_event`](../../crates/fastua/src/alarms.rs#L696), [`Condition::acknowledge`](../../crates/fastua/src/alarms.rs#L874), [`Condition::confirm`](../../crates/fastua/src/alarms.rs#L889), [`Condition::add_comment`](../../crates/fastua/src/alarms.rs#L866)
 
 **Approach, step by step:**
 
@@ -269,7 +285,7 @@ How it works:
 
 ## Solution 13.4
 
-**Shelving** · [`Condition::shelve`](../../crates/fastua/src/alarms.rs#L678), [`Condition::tick`](../../crates/fastua/src/alarms.rs#L787)
+**Shelving** · [`Condition::shelve`](../../crates/fastua/src/alarms.rs#L723), [`Condition::tick`](../../crates/fastua/src/alarms.rs#L832)
 
 **Approach, step by step:**
 
@@ -340,7 +356,7 @@ How it works:
 
 ## Solution 13.5
 
-**Branches and ConditionRefresh** · [`State::retain`](../../crates/fastua/src/alarms.rs#L264), [`State::retain_branch`](../../crates/fastua/src/alarms.rs#L269), [`Condition::branch`](../../crates/fastua/src/alarms.rs#L611), [`Condition::refresh_events`](../../crates/fastua/src/alarms.rs#L630), [`Alarms::refresh`](../../crates/fastua/src/alarms.rs#L930)
+**Branches and ConditionRefresh** · [`State::retain`](../../crates/fastua/src/alarms.rs#L264), [`State::retain_branch`](../../crates/fastua/src/alarms.rs#L269), [`Condition::branch`](../../crates/fastua/src/alarms.rs#L656), [`Condition::refresh_events`](../../crates/fastua/src/alarms.rs#L675), [`Alarms::refresh`](../../crates/fastua/src/alarms.rs#L975)
 
 **Approach, step by step:**
 
@@ -428,7 +444,7 @@ How it works:
 
 ## Solution 13.6
 
-**State flags and Enable** · [`State::suppressed_or_shelved`](../../crates/fastua/src/alarms.rs#L260), [`Condition::set_state`](../../crates/fastua/src/alarms.rs#L740), [`Condition::enable`](../../crates/fastua/src/alarms.rs#L799)
+**State flags and Enable** · [`State::suppressed_or_shelved`](../../crates/fastua/src/alarms.rs#L260), [`Condition::set_state`](../../crates/fastua/src/alarms.rs#L785), [`Condition::enable`](../../crates/fastua/src/alarms.rs#L844)
 
 **Approach, step by step:**
 
@@ -518,7 +534,7 @@ How it works:
 
 ## Solution 13.7
 
-**The method dispatch** · [`call`](../../crates/fastua/src/alarms.rs#L997), [`call_shelving`](../../crates/fastua/src/alarms.rs#L1067), [`call_refresh`](../../crates/fastua/src/alarms.rs#L1101), [`call_respond`](../../crates/fastua/src/alarms.rs#L1130), [`call_set_state`](../../crates/fastua/src/alarms.rs#L1148), [`call_enable`](../../crates/fastua/src/alarms.rs#L1160), [`call_with_event_id`](../../crates/fastua/src/alarms.rs#L1169), [`Condition::respond`](../../crates/fastua/src/alarms.rs#L716)
+**The method dispatch** · [`call`](../../crates/fastua/src/alarms.rs#L1042), [`call_shelving`](../../crates/fastua/src/alarms.rs#L1112), [`call_refresh`](../../crates/fastua/src/alarms.rs#L1146), [`call_respond`](../../crates/fastua/src/alarms.rs#L1175), [`call_set_state`](../../crates/fastua/src/alarms.rs#L1193), [`call_enable`](../../crates/fastua/src/alarms.rs#L1205), [`call_with_event_id`](../../crates/fastua/src/alarms.rs#L1214), [`Condition::respond`](../../crates/fastua/src/alarms.rs#L761)
 
 **Approach, step by step:**
 

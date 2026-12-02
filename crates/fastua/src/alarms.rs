@@ -286,6 +286,137 @@ pub struct Condition {
     bus: Arc<EventBus>,
 }
 
+/// A dialog moves to `level`: `Off` asks the question, any other level is
+/// the answer `f` (Respond, or the application wrote it).
+fn dialog_transition(st: &mut State, cfg: &AlarmConfig, level: Level, f: f64) {
+    let AlarmKind::Dialog { prompt, options, .. } = &cfg.kind else { return };
+    let was = st.level;
+    st.level = level;
+    st.severity = cfg.severity;
+    if level != was {
+        st.active_ts = now_ticks();
+    }
+    st.message = if level == Level::Off {
+        prompt.clone()
+    } else {
+        st.last_response = f as i32;
+        let answer = options.get(f as usize).map_or("", String::as_str);
+        format!("{}: {answer}", cfg.message.as_deref().unwrap_or(prompt))
+    };
+}
+
+/// Going from `was` to `level` starts a new occurrence: newly active, or
+/// more severe, or another active level at least as severe.
+fn is_new_occurrence(was: Level, level: Level) -> bool {
+    let rank = |l: Level| match l {
+        Level::Normal => 0,
+        Level::High | Level::Low | Level::Off => 1,
+        Level::HighHigh | Level::LowLow => 2,
+    };
+    level != was && (rank(level) > rank(was) || (rank(level) > 0 && rank(was) > 0 && rank(level) >= rank(was)))
+}
+
+/// The fields of DialogConditionType.
+fn dialog_fields(ev: Event, st: &State, cfg: &AlarmConfig) -> Event {
+    let AlarmKind::Dialog { prompt, options, default, ok, cancel } = &cfg.kind else { return ev };
+    let active = st.active();
+    let set = options.iter().map(|o| text(o)).collect();
+    ev.with(DIALOG_STATE, two_state(active, "Active", "Inactive"))
+        .with(DIALOG_STATE_ID, Variant::Boolean(active))
+        .with(DIALOG_STATE_TRANSITION_TIME, Variant::DateTime(st.active_ts))
+        .with(PROMPT, text(prompt))
+        .with(
+            RESPONSE_OPTION_SET,
+            Variant::Array(Box::new(VariantArray { type_id: builtin::LOCALIZEDTEXT, items: set, dims: None })),
+        )
+        .with(DEFAULT_RESPONSE, Variant::Int32(*default))
+        .with(OK_RESPONSE, Variant::Int32(*ok))
+        .with(CANCEL_RESPONSE, Variant::Int32(*cancel))
+        .with(LAST_RESPONSE, Variant::Int32(st.last_response))
+}
+
+/// The state machines of AcknowledgeableConditionType and AlarmConditionType
+/// (acknowledged, confirmed, active, suppressed, out of service, silenced,
+/// latched).
+fn alarm_state_fields(ev: Event, st: &State, cfg: &AlarmConfig, source: &NodeId) -> Event {
+    let active = st.active();
+    let ev = ev
+        .with(ACKED_STATE, two_state(st.acked, "Acknowledged", "Unacknowledged"))
+        .with(ACKED_STATE_ID, Variant::Boolean(st.acked))
+        .with(ACKED_STATE_TRANSITION_TIME, Variant::DateTime(st.acked_ts))
+        .with(CONFIRMED_STATE, two_state(st.confirmed, "Confirmed", "Unconfirmed"))
+        .with(CONFIRMED_STATE_ID, Variant::Boolean(st.confirmed))
+        .with(CONFIRMED_STATE_TRANSITION_TIME, Variant::DateTime(st.confirmed_ts))
+        .with(ACTIVE_STATE, two_state(active, "Active", "Inactive"))
+        .with(ACTIVE_STATE_ID, Variant::Boolean(active))
+        .with(ACTIVE_STATE_TRANSITION_TIME, Variant::DateTime(st.active_ts))
+        .with(INPUT_NODE, Variant::NodeId(Box::new(source.clone())))
+        .with(SUPPRESSED_OR_SHELVED, Variant::Boolean(st.suppressed_or_shelved()))
+        .with(SUPPRESSED_STATE, two_state(st.suppressed.0, "Suppressed", "Unsuppressed"))
+        .with(SUPPRESSED_STATE_ID, Variant::Boolean(st.suppressed.0))
+        .with(SUPPRESSED_STATE_TRANSITION_TIME, Variant::DateTime(st.suppressed.1))
+        .with(OUT_OF_SERVICE_STATE, two_state(st.out_of_service.0, "Out of Service", "In Service"))
+        .with(OUT_OF_SERVICE_STATE_ID, Variant::Boolean(st.out_of_service.0))
+        .with(OUT_OF_SERVICE_STATE_TRANSITION_TIME, Variant::DateTime(st.out_of_service.1))
+        .with(SILENCE_STATE, two_state(st.silenced.0, "Silenced", "Not Silenced"))
+        .with(SILENCE_STATE_ID, Variant::Boolean(st.silenced.0))
+        .with(SILENCE_STATE_TRANSITION_TIME, Variant::DateTime(st.silenced.1));
+    if !cfg.latching {
+        return ev;
+    }
+    ev.with(LATCHED_STATE, two_state(st.latched.0, "Latched", "Unlatched"))
+        .with(LATCHED_STATE_ID, Variant::Boolean(st.latched.0))
+        .with(LATCHED_STATE_TRANSITION_TIME, Variant::DateTime(st.latched.1))
+}
+
+/// The shelving state machine, MaxTimeShelved and the effective display
+/// name of the active state.
+fn shelving_fields(ev: Event, st: &State, cfg: &AlarmConfig) -> Event {
+    let (state_id, state_name) = st.shelving.state();
+    let unshelve_ms = match st.shelving {
+        Shelving::Timed(until) => (until - now_ticks()).max(0) as f64 / 10_000.0,
+        _ => 0.0,
+    };
+    let mut ev = ev
+        .with(SHELVING_STATE_CURRENT_STATE, text(state_name))
+        .with(SHELVING_STATE_CURRENT_STATE_ID, Variant::NodeId(Box::new(NodeId::ns0(state_id))))
+        .with(SHELVING_STATE_UNSHELVE_TIME, Variant::Double(unshelve_ms));
+    let (tid, tname, tts) = st.shelving_transition;
+    if tid != 0 {
+        ev = ev
+            .with(SHELVING_STATE_LAST_TRANSITION, text(tname))
+            .with(SHELVING_STATE_LAST_TRANSITION_ID, Variant::NodeId(Box::new(NodeId::ns0(tid))))
+            .with(SHELVING_STATE_LAST_TRANSITION_TIME, Variant::DateTime(tts));
+    }
+    if let Some(ms) = cfg.max_time_shelved_ms {
+        ev = ev.with(MAX_TIME_SHELVED, Variant::Double(ms));
+    }
+    let effective = match st.level.state() {
+        Some((_, name)) => format!("{name} active"),
+        None if st.active() => "Active".into(),
+        None => "Inactive".into(),
+    };
+    ev.with(ACTIVE_STATE_EFFECTIVE_DISPLAY_NAME, text(&effective))
+}
+
+/// The limits and the limit state of a limit alarm.
+fn limit_fields(mut ev: Event, st: &State, cfg: &AlarmConfig) -> Event {
+    let AlarmKind::Limit { low_low, low, high, high_high } = &cfg.kind else { return ev };
+    for (decl, v) in [(HIGH_HIGH_LIMIT, high_high), (HIGH_LIMIT, high), (LOW_LIMIT, low), (LOW_LOW_LIMIT, low_low)] {
+        if let Some(v) = v {
+            ev = ev.with(decl, Variant::Double(*v));
+        }
+    }
+    match st.level.state() {
+        Some((id, name)) => ev
+            .with(LIMIT_STATE_CURRENT_STATE, text(name))
+            .with(LIMIT_STATE_CURRENT_STATE_ID, Variant::NodeId(Box::new(NodeId::ns0(id)))),
+        None => ev
+            .with(LIMIT_STATE_CURRENT_STATE, text(""))
+            .with(LIMIT_STATE_CURRENT_STATE_ID, Variant::NodeId(Box::new(NodeId::NULL))),
+    }
+}
+
 fn two_state(on: bool, yes: &str, no: &str) -> Variant {
     Variant::LocalizedText(Box::new(LocalizedText::new(if on { yes } else { no })))
 }
@@ -357,9 +488,22 @@ impl Condition {
         } else {
             st.event_id = ev.event_id().into();
         }
-        let active = st.active();
-        let ev = ev
-            .with(CONDITION_ID, Variant::NodeId(Box::new(self.id.clone())))
+        let ev = self.condition_fields(ev, st, cfg, branch);
+        if let AlarmKind::Dialog { .. } = &cfg.kind {
+            return dialog_fields(ev, st, cfg);
+        }
+        let ev = alarm_state_fields(ev, st, cfg, &self.source);
+        let ev = shelving_fields(ev, st, cfg);
+        match &cfg.kind {
+            AlarmKind::Limit { .. } => limit_fields(ev, st, cfg),
+            AlarmKind::OffNormal { .. } => ev.with(NORMAL_STATE, Variant::NodeId(Box::new(self.source.clone()))),
+            AlarmKind::Dialog { .. } => ev, // returned above
+        }
+    }
+
+    /// The fields of ConditionType.
+    fn condition_fields(&self, ev: Event, st: &State, cfg: &AlarmConfig, branch: Option<&NodeId>) -> Event {
+        ev.with(CONDITION_ID, Variant::NodeId(Box::new(self.id.clone())))
             .with(CONDITION_CLASS_ID, Variant::NodeId(Box::new(NodeId::ns0(PROCESS_CONDITION_CLASS_TYPE))))
             .with(CONDITION_CLASS_NAME, text("ProcessConditionClassType"))
             .with(CONDITION_NAME, Variant::string(&format!("{}{}", self.source_name, cfg.suffix())))
@@ -377,98 +521,7 @@ impl Condition {
             .with(CONDITION_CLIENT_USER_ID, Variant::string(&st.user))
             // Clients that select every field on BaseEventType (asyncua)
             // resolve "ClientUserId" to the AuditEventType declaration.
-            .with(CLIENT_USER_ID, Variant::string(&st.user));
-        if let AlarmKind::Dialog { prompt, options, default, ok, cancel } = &cfg.kind {
-            let set = options.iter().map(|o| text(o)).collect();
-            return ev
-                .with(DIALOG_STATE, two_state(active, "Active", "Inactive"))
-                .with(DIALOG_STATE_ID, Variant::Boolean(active))
-                .with(DIALOG_STATE_TRANSITION_TIME, Variant::DateTime(st.active_ts))
-                .with(PROMPT, text(prompt))
-                .with(
-                    RESPONSE_OPTION_SET,
-                    Variant::Array(Box::new(VariantArray { type_id: builtin::LOCALIZEDTEXT, items: set, dims: None })),
-                )
-                .with(DEFAULT_RESPONSE, Variant::Int32(*default))
-                .with(OK_RESPONSE, Variant::Int32(*ok))
-                .with(CANCEL_RESPONSE, Variant::Int32(*cancel))
-                .with(LAST_RESPONSE, Variant::Int32(st.last_response));
-        }
-        let ev = ev
-            .with(ACKED_STATE, two_state(st.acked, "Acknowledged", "Unacknowledged"))
-            .with(ACKED_STATE_ID, Variant::Boolean(st.acked))
-            .with(ACKED_STATE_TRANSITION_TIME, Variant::DateTime(st.acked_ts))
-            .with(CONFIRMED_STATE, two_state(st.confirmed, "Confirmed", "Unconfirmed"))
-            .with(CONFIRMED_STATE_ID, Variant::Boolean(st.confirmed))
-            .with(CONFIRMED_STATE_TRANSITION_TIME, Variant::DateTime(st.confirmed_ts))
-            .with(ACTIVE_STATE, two_state(active, "Active", "Inactive"))
-            .with(ACTIVE_STATE_ID, Variant::Boolean(active))
-            .with(ACTIVE_STATE_TRANSITION_TIME, Variant::DateTime(st.active_ts))
-            .with(INPUT_NODE, Variant::NodeId(Box::new(self.source.clone())))
-            .with(SUPPRESSED_OR_SHELVED, Variant::Boolean(st.suppressed_or_shelved()))
-            .with(SUPPRESSED_STATE, two_state(st.suppressed.0, "Suppressed", "Unsuppressed"))
-            .with(SUPPRESSED_STATE_ID, Variant::Boolean(st.suppressed.0))
-            .with(SUPPRESSED_STATE_TRANSITION_TIME, Variant::DateTime(st.suppressed.1))
-            .with(OUT_OF_SERVICE_STATE, two_state(st.out_of_service.0, "Out of Service", "In Service"))
-            .with(OUT_OF_SERVICE_STATE_ID, Variant::Boolean(st.out_of_service.0))
-            .with(OUT_OF_SERVICE_STATE_TRANSITION_TIME, Variant::DateTime(st.out_of_service.1))
-            .with(SILENCE_STATE, two_state(st.silenced.0, "Silenced", "Not Silenced"))
-            .with(SILENCE_STATE_ID, Variant::Boolean(st.silenced.0))
-            .with(SILENCE_STATE_TRANSITION_TIME, Variant::DateTime(st.silenced.1));
-        let ev = if cfg.latching {
-            ev.with(LATCHED_STATE, two_state(st.latched.0, "Latched", "Unlatched"))
-                .with(LATCHED_STATE_ID, Variant::Boolean(st.latched.0))
-                .with(LATCHED_STATE_TRANSITION_TIME, Variant::DateTime(st.latched.1))
-        } else {
-            ev
-        };
-        let (state_id, state_name) = st.shelving.state();
-        let unshelve_ms = match st.shelving {
-            Shelving::Timed(until) => (until - now_ticks()).max(0) as f64 / 10_000.0,
-            _ => 0.0,
-        };
-        let mut ev = ev
-            .with(SHELVING_STATE_CURRENT_STATE, text(state_name))
-            .with(SHELVING_STATE_CURRENT_STATE_ID, Variant::NodeId(Box::new(NodeId::ns0(state_id))))
-            .with(SHELVING_STATE_UNSHELVE_TIME, Variant::Double(unshelve_ms));
-        let (tid, tname, tts) = st.shelving_transition;
-        if tid != 0 {
-            ev = ev
-                .with(SHELVING_STATE_LAST_TRANSITION, text(tname))
-                .with(SHELVING_STATE_LAST_TRANSITION_ID, Variant::NodeId(Box::new(NodeId::ns0(tid))))
-                .with(SHELVING_STATE_LAST_TRANSITION_TIME, Variant::DateTime(tts));
-        }
-        if let Some(ms) = cfg.max_time_shelved_ms {
-            ev = ev.with(MAX_TIME_SHELVED, Variant::Double(ms));
-        }
-        let effective = match st.level.state() {
-            Some((_, name)) => format!("{name} active"),
-            None if active => "Active".into(),
-            None => "Inactive".into(),
-        };
-        let ev = ev.with(ACTIVE_STATE_EFFECTIVE_DISPLAY_NAME, text(&effective));
-        match &cfg.kind {
-            AlarmKind::Limit { low_low, low, high, high_high } => {
-                let mut ev = ev;
-                for (decl, v) in
-                    [(HIGH_HIGH_LIMIT, high_high), (HIGH_LIMIT, high), (LOW_LIMIT, low), (LOW_LOW_LIMIT, low_low)]
-                {
-                    if let Some(v) = v {
-                        ev = ev.with(decl, Variant::Double(*v));
-                    }
-                }
-                match st.level.state() {
-                    Some((id, name)) => ev
-                        .with(LIMIT_STATE_CURRENT_STATE, text(name))
-                        .with(LIMIT_STATE_CURRENT_STATE_ID, Variant::NodeId(Box::new(NodeId::ns0(id)))),
-                    None => ev
-                        .with(LIMIT_STATE_CURRENT_STATE, text(""))
-                        .with(LIMIT_STATE_CURRENT_STATE_ID, Variant::NodeId(Box::new(NodeId::NULL))),
-                }
-            }
-            AlarmKind::OffNormal { .. } => ev.with(NORMAL_STATE, Variant::NodeId(Box::new(self.source.clone()))),
-            AlarmKind::Dialog { .. } => ev, // returned above
-        }
+            .with(CLIENT_USER_ID, Variant::string(&st.user))
     }
 
     fn emit(&self, st: &mut State, cfg: &AlarmConfig) {
@@ -540,38 +593,25 @@ impl Condition {
         if level == st.level && !quality_changed {
             return;
         }
-        if let AlarmKind::Dialog { prompt, options, .. } = &cfg.kind {
-            let was = st.level;
-            st.level = level;
-            st.severity = cfg.severity;
-            if level != was {
-                st.active_ts = now_ticks();
-            }
-            st.message = if level == Level::Off {
-                prompt.clone()
-            } else {
-                // Answered (Respond, or the application wrote the answer).
-                st.last_response = f as i32;
-                let answer = options.get(f as usize).map_or("", String::as_str);
-                format!("{}: {answer}", cfg.message.as_deref().unwrap_or(prompt))
-            };
-            self.emit(&mut st, &cfg);
-            return;
+        if let AlarmKind::Dialog { .. } = &cfg.kind {
+            dialog_transition(&mut st, &cfg, level, f);
+        } else {
+            self.alarm_transition(&mut st, &cfg, level);
         }
+        self.emit(&mut st, &cfg);
+    }
+
+    /// An alarm moves to `level`: branches, silence, latch, one-shot
+    /// shelving, acknowledgement and message.
+    fn alarm_transition(&self, st: &mut State, cfg: &AlarmConfig, level: Level) {
         let was = st.level;
         let now = now_ticks();
-        let rank = |l: Level| match l {
-            Level::Normal => 0,
-            Level::High | Level::Low | Level::Off => 1,
-            Level::HighHigh | Level::LowLow => 2,
-        };
-        let new_occurrence =
-            level != was && (rank(level) > rank(was) || (rank(level) > 0 && rank(was) > 0 && rank(level) >= rank(was)));
+        let new_occurrence = is_new_occurrence(was, level);
         if was == Level::Normal && level != Level::Normal && st.enabled && (!st.acked || !st.confirmed) {
             // Active again while the previous occurrence still waits for
             // its operator: that occurrence becomes a branch. (A more
             // severe limit is the same occurrence.)
-            self.branch(&mut st, &cfg);
+            self.branch(st, cfg);
         }
         st.level = level;
         if new_occurrence {
@@ -596,15 +636,20 @@ impl Condition {
             }
         }
         st.severity = cfg.severity;
-        st.message = match (&cfg.message, level.state(), level) {
+        st.message = self.alarm_message(cfg, level);
+    }
+
+    /// The message of an alarm at `level`: the configured message, or one
+    /// built from the source name.
+    fn alarm_message(&self, cfg: &AlarmConfig, level: Level) -> String {
+        match (&cfg.message, level.state(), level) {
             (Some(m), _, Level::Normal) => format!("{m}: back to normal"),
             (Some(m), Some((_, name)), _) => format!("{m}: {name}"),
             (Some(m), None, _) => m.clone(),
             (None, _, Level::Normal) => format!("{} back to normal", self.source_name),
             (None, Some((_, name)), _) => format!("{} {name} limit", self.source_name),
             (None, None, _) => format!("{} off normal", self.source_name),
-        };
-        self.emit(&mut st, &cfg);
+        }
     }
 
     /// Copies the current state into a new branch and reports it.
