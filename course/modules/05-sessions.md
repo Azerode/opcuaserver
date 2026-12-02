@@ -42,7 +42,7 @@ Requests that need a session and come without a valid token get `BadSessionIdInv
 
 ### 2.1 Dispatch
 
-`channel.rs` calls [`dispatch`](../../crates/fastua/src/services/mod.rs#L168) with a `Ctx` (server, channel id and security, the connection's cached session and snapshot, the connection state) and the request body:
+`channel.rs` calls [`dispatch`](../../crates/fastua/src/services/mod.rs#L166) with a `Ctx` (server, channel id and security, the connection's cached session and snapshot, the connection state) and the request body:
 
 1. decode the type NodeId and the RequestHeader; if that fails, answer `ServiceFault(BadDecodingError)`;
 2. `match` the type id to a handler `fn(&mut Ctx, &RequestHeader, &mut Reader, &mut Writer) -> SResult` (`SResult = Result<(), u32>`);
@@ -56,7 +56,7 @@ fastua issues authentication tokens as Guid NodeIds (16 random bytes): decoding 
 
 ### 2.3 The session on every request
 
-[`session_ref`](../../crates/fastua/src/services/mod.rs#L256) resolves the session of a request:
+[`session_ref`](../../crates/fastua/src/services/mod.rs#L254) resolves the session of a request:
 
 - the connection keeps the last session it used (`ctx.session`); if its token matches, no lookup at all. Otherwise one lookup in the server's table (a mutex-protected `FxHashMap<NodeId, Arc<Session>>`), and the result is cached;
 - a session marked `closed` (closed or expired by another thread) is refused and dropped from the cache;
@@ -106,7 +106,7 @@ Each concept of this module and the exercises where you write its code.
 Write `RequestHeader::decode(r)`.
 
 - Fast path: if 46 bytes are available (`r.peek::<46>()`), the first is `0x04` (Guid NodeId), bytes 35..39 are `FF FF FF FF` (null AuditEntryId) and bytes 43..46 are `00 00 00` (null AdditionalHeader), read the fields at their fixed offsets (namespace at 1, Guid at 3..19, handle at 27, return diagnostics at 31, timeout hint at 39), advance by 46 and return. Work out these offsets yourself from the field sizes before you trust them.
-- Generic path: token, timestamp (ignored), handle, return diagnostics, AuditEntryId (ignored), timeout hint, AdditionalHeader with `extension_object_raw`. Set `ecdh` when the AdditionalHeader is an `AdditionalParametersType` (encoding id `ADDITIONAL_PARAMETERS_ENCODING`) that asks for an ECDH key (`requests_ecdh(body)`).
+- Generic path: token, timestamp (ignored), handle, return diagnostics, AuditEntryId (ignored), timeout hint, AdditionalHeader with `extension_object_raw`. Set `ecdh` when the AdditionalHeader is an `AdditionalParametersType` (encoding id `ids::ADDITIONAL_PARAMETERS_ENCODING`) that asks for an ECDH key (`requests_ecdh(body)`).
 - Both paths set `now` from `coarse_now_ticks()`.
 
 **Why it matters.** Every request starts with a RequestHeader, so it is decoded millions of times. Nearly all clients send the same shape (a GUID token, no audit id, no additional header); recognising that shape in one comparison and reading fields at fixed offsets saves a dozen small decodes per request.

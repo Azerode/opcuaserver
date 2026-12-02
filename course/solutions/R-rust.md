@@ -364,7 +364,7 @@ How it works:
 
 ## Solution R.10
 
-**Atomics: ids and counters without a lock** · [`Server::next_channel_id`](../../crates/fastua/src/server.rs#L582), [`Server::next_subscription_id`](../../crates/fastua/src/server.rs#L712), [`count_request`](../../crates/fastua/src/services/mod.rs#L225)
+**Atomics: ids and counters without a lock** · [`Server::next_channel_id`](../../crates/fastua/src/server.rs#L582), [`Server::next_subscription_id`](../../crates/fastua/src/server.rs#L712), [`count_request`](../../crates/fastua/src/services/mod.rs#L223)
 
 **Approach, step by step:**
 

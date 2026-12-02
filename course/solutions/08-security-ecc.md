@@ -236,7 +236,7 @@ How it works:
 
 ## Solution 8.6
 
-**Channel-bound signature data** · [`ecc_signature_data`](../../crates/fastua/src/services/session.rs#L309)
+**Channel-bound signature data** · [`ecc_signature_data`](../../crates/fastua/src/services/session.rs#L306)
 
 **Approach, step by step:**
 
@@ -271,7 +271,7 @@ How it works:
 
 ## Solution 8.7
 
-**EccEncryptedSecret** · [`decrypt_ecc_secret`](../../crates/fastua/src/services/session.rs#L56)
+**EccEncryptedSecret** · [`decrypt_ecc_secret`](../../crates/fastua/src/services/session.rs#L53)
 
 **Approach, step by step:**
 
@@ -297,7 +297,7 @@ let mut header = || -> DResult<(NodeId, u8, usize, Option<String>, u16)> {
     Ok((ty, enc, end, uri, key_len))
 };
 let (ty, enc, end, uri, key_len) = header().map_err(|_| bad)?;
-if ty.as_ns0() != Some(ECC_ENCRYPTED_SECRET) || enc != 1 || uri.as_deref() != Some(suite.uri()) {
+if ty.as_ns0() != Some(ids::ECC_ENCRYPTED_SECRET) || enc != 1 || uri.as_deref() != Some(suite.uri()) {
     return Err(bad);
 }
 let sig_len = suite.signature_len();
@@ -848,7 +848,7 @@ How it works:
 
 ## Solution 8.10
 
-**CreateSession** · [`create_session`](../../crates/fastua/src/services/session.rs#L160), [`CreateSessionRequest`](../../crates/fastua/src/services/session.rs#L133), [`check_channel`](../../crates/fastua/src/services/session.rs#L215), [`revised_timeout`](../../crates/fastua/src/services/session.rs#L251), [`sign_client_nonce`](../../crates/fastua/src/services/session.rs#L261), [`audit_create_session`](../../crates/fastua/src/services/session.rs#L289)
+**CreateSession** · [`create_session`](../../crates/fastua/src/services/session.rs#L157), [`CreateSessionRequest`](../../crates/fastua/src/services/session.rs#L130), [`check_channel`](../../crates/fastua/src/services/session.rs#L212), [`revised_timeout`](../../crates/fastua/src/services/session.rs#L248), [`sign_client_nonce`](../../crates/fastua/src/services/session.rs#L258), [`audit_create_session`](../../crates/fastua/src/services/session.rs#L286)
 
 **Approach, step by step:**
 
@@ -1056,7 +1056,7 @@ How it works:
 
 ## Solution 8.11
 
-**ActivateSession and user tokens** · [`activate_session_inner`](../../crates/fastua/src/services/session.rs#L411), [`ActivateSessionRequest`](../../crates/fastua/src/services/session.rs#L384), [`verify_client_signature`](../../crates/fastua/src/services/session.rs#L441), [`authenticate`](../../crates/fastua/src/services/session.rs#L471), [`user_name_login`](../../crates/fastua/src/services/session.rs#L490), [`x509_login`](../../crates/fastua/src/services/session.rs#L516), [`bind`](../../crates/fastua/src/services/session.rs#L561)
+**ActivateSession and user tokens** · [`activate_session_inner`](../../crates/fastua/src/services/session.rs#L408), [`ActivateSessionRequest`](../../crates/fastua/src/services/session.rs#L381), [`verify_client_signature`](../../crates/fastua/src/services/session.rs#L438), [`authenticate`](../../crates/fastua/src/services/session.rs#L468), [`user_name_login`](../../crates/fastua/src/services/session.rs#L487), [`x509_login`](../../crates/fastua/src/services/session.rs#L513), [`bind`](../../crates/fastua/src/services/session.rs#L558)
 
 **Approach, step by step:**
 

@@ -95,7 +95,7 @@ A password cannot be RSA-encrypted any more. The client asks for an ephemeral se
 
 ### 2.7 Session signatures and secrets
 
-[`ecc_signature_data`](../../crates/fastua/src/services/session.rs#L309) concatenates the ChannelThumbprint, a nonce, the hashes of the given certificates (SHA-256, or SHA-384 for P-384) and another nonce; CreateSession and ActivateSession call it with the certificates and nonces each signature needs. [`write_ecdh_key`](../../crates/fastua/src/services/session.rs#L17) answers an `ECDHPolicyUri` request with a fresh signed ephemeral key and keeps it in the session. [`decrypt_ecc_secret`](../../crates/fastua/src/services/session.rs#L56) takes that key back (one secret per key), parses the header, verifies the signature, checks that the receiver key is the one it issued, opens the payload with [`Ephemeral::secret_keys`](../../crates/fastua/src/ecc.rs#L270) and checks the nonce and the padding.
+[`ecc_signature_data`](../../crates/fastua/src/services/session.rs#L306) concatenates the ChannelThumbprint, a nonce, the hashes of the given certificates (SHA-256, or SHA-384 for P-384) and another nonce; CreateSession and ActivateSession call it with the certificates and nonces each signature needs. [`write_ecdh_key`](../../crates/fastua/src/services/session.rs#L14) answers an `ECDHPolicyUri` request with a fresh signed ephemeral key and keeps it in the session. [`decrypt_ecc_secret`](../../crates/fastua/src/services/session.rs#L53) takes that key back (one secret per key), parses the header, verifies the signature, checks that the receiver key is the one it issued, opens the payload with [`Ephemeral::secret_keys`](../../crates/fastua/src/ecc.rs#L270) and checks the nonce and the padding.
 
 ## 3. Exercises
 
@@ -246,7 +246,7 @@ Validate: `cargo test -p fastua --test end_to_end ecc_channels_end_to_end` and `
 
 **EccEncryptedSecret** · ★★★ · `services/session.rs`
 
-Write `decrypt_ecc_secret(ctx, s, data, nonce)`, following §1.6 and §2.7. Every failure is `BadIdentityTokenInvalid`, except a wrong server nonce inside the payload (`BadSecurityChecksFailed`). Check that the type id is `ECC_ENCRYPTED_SECRET` with a binary body, that the policy URI is the channel's, that the length fields are consistent with the data, and that the padding is `n` bytes of value `n` followed by `n` as a UInt16. The AEAD tag check uses token 0 and sequence 0 (the IV is used unmasked) and the bytes before the payload as AAD; the deprecated policies decrypt with AES-CBC and have no tag.
+Write `decrypt_ecc_secret(ctx, s, data, nonce)`, following §1.6 and §2.7. Every failure is `BadIdentityTokenInvalid`, except a wrong server nonce inside the payload (`BadSecurityChecksFailed`). Check that the type id is `ids::ECC_ENCRYPTED_SECRET` with a binary body, that the policy URI is the channel's, that the length fields are consistent with the data, and that the padding is `n` bytes of value `n` followed by `n` as a UInt16. The AEAD tag check uses token 0 and sequence 0 (the IV is used unmasked) and the bytes before the payload as AAD; the deprecated policies decrypt with AES-CBC and have no tag.
 
 **Why it matters.** On ECC channels a password is never sent in clear nor with RSA: the client encrypts it for a one-time server key received in CreateSession or ActivateSession. Every length field and the padding are checked, because this structure is decoded from untrusted input before the user is authenticated.
 

@@ -551,6 +551,12 @@ pub mod ids {
     pub const ANONYMOUS_IDENTITY_TOKEN_ENCODING: u32 = 321;
     pub const USERNAME_IDENTITY_TOKEN_ENCODING: u32 = 324;
     pub const X509_IDENTITY_TOKEN_ENCODING: u32 = 327;
+    /// AdditionalParametersType (a request or response AdditionalHeader).
+    pub const ADDITIONAL_PARAMETERS_ENCODING: u32 = 17537;
+    /// EccEncryptedSecret (a user token secret on an ECC channel).
+    pub const ECC_ENCRYPTED_SECRET: u32 = 17546;
+    /// EphemeralKeyType (the server's new ECDH key).
+    pub const EPHEMERAL_KEY_ENCODING: u32 = 17549;
 
     // Service requests / responses (binary encoding ids)
     pub const SERVICE_FAULT: u32 = 397;

@@ -450,7 +450,7 @@ impl Client {
         match ecdh {
             // AdditionalParametersType asking for an ephemeral ECDH key.
             Some(uri) => {
-                let at = w.begin_extension_object(17537);
+                let at = w.begin_extension_object(ids::ADDITIONAL_PARAMETERS_ENCODING);
                 w.i32(1);
                 w.u16(0);
                 w.string("ECDHPolicyUri");
@@ -683,29 +683,43 @@ impl Client {
         w.node_id(&NodeId::ns0(request_type));
         Self::write_request_header(&mut w, &self.auth_token, self.handle, self.ecdh);
         body(&mut w);
-        let mode = self.sec.as_ref().map(|s| s.mode).unwrap_or(Mode::None);
-        if let Some(k) = self.sec.as_ref().and_then(|s| s.ecc_keys.as_ref()) {
-            let size = (tx.len() - start + TAG_LEN) as u32;
-            let h = &mut tx[start..start + 24];
-            h[0..4].copy_from_slice(b"MSGF");
-            h[4..8].copy_from_slice(&size.to_le_bytes());
-            h[8..12].copy_from_slice(&self.channel_id.to_le_bytes());
-            h[12..16].copy_from_slice(&self.token_id.to_le_bytes());
-            h[16..20].copy_from_slice(&self.seq.to_le_bytes());
-            h[20..24].copy_from_slice(&self.request_id.to_le_bytes());
-            let prev = self.seq.wrapping_sub(1);
-            let tag = if mode == Mode::SignAndEncrypt {
-                let (aad, data) = tx[start..].split_at_mut(SYM_CLEAR_LEN);
-                k.remote.seal(self.token_id, prev, aad, data)
-            } else {
-                k.remote.seal(self.token_id, prev, &tx[start..], &mut [])
-            };
-            tx.extend_from_slice(&tag.expect("seal"));
-            self.seq = self.seq.wrapping_add(1);
-            self.request_id += 1;
-            self.handle += 1;
-            return;
+        if self.sec.as_ref().is_some_and(|s| s.ecc_keys.is_some()) {
+            self.seal_ecc(tx, start);
+        } else {
+            self.sign_and_encrypt(tx, start);
         }
+        self.seq = self.seq.wrapping_add(1);
+        self.request_id += 1;
+        self.handle += 1;
+    }
+
+    /// The 24-byte header of a final MSG chunk: `chunk` is the chunk so
+    /// far, `trailer` the bytes still to append (signature or tag).
+    fn fill_msg_header(&self, chunk: &mut [u8], trailer: usize) {
+        let size = (chunk.len() + trailer) as u32;
+        crate::channel::write_msg_header(chunk, b'F', size, self.channel_id, self.token_id, self.seq, self.request_id);
+    }
+
+    /// ECC policies: the header, then the AEAD tag over the chunk (the
+    /// body encrypted in SignAndEncrypt).
+    fn seal_ecc(&self, tx: &mut Vec<u8>, start: usize) {
+        let sec = self.sec.as_ref().expect("secure channel");
+        let k = sec.ecc_keys.as_ref().expect("ECC keys");
+        self.fill_msg_header(&mut tx[start..], TAG_LEN);
+        let prev = self.seq.wrapping_sub(1);
+        let tag = if sec.mode == Mode::SignAndEncrypt {
+            let (aad, data) = tx[start..].split_at_mut(SYM_CLEAR_LEN);
+            k.remote.seal(self.token_id, prev, aad, data)
+        } else {
+            k.remote.seal(self.token_id, prev, &tx[start..], &mut [])
+        };
+        tx.extend_from_slice(&tag.expect("seal"));
+    }
+
+    /// None and RSA policies (and the deprecated ECC ones): padding, the
+    /// header, the signature, then encryption in SignAndEncrypt.
+    fn sign_and_encrypt(&self, tx: &mut Vec<u8>, start: usize) {
+        let mode = self.sec.as_ref().map_or(Mode::None, |s| s.mode);
         let legacy = self.sec.as_ref().and_then(|s| s.legacy_keys.as_ref());
         let sym_sig = legacy.map_or(SYM_SIGNATURE_LEN, |k| k.remote.sig_len());
         if mode == Mode::SignAndEncrypt {
@@ -714,24 +728,17 @@ impl Client {
             tx.extend(std::iter::repeat_n(pad as u8, pad + 1));
         }
         let sig_len = if mode == Mode::None { 0 } else { sym_sig };
-        let size = (tx.len() - start + sig_len) as u32;
-        let h = &mut tx[start..start + 24];
-        h[0..4].copy_from_slice(b"MSGF");
-        h[4..8].copy_from_slice(&size.to_le_bytes());
-        h[8..12].copy_from_slice(&self.channel_id.to_le_bytes());
-        h[12..16].copy_from_slice(&self.token_id.to_le_bytes());
-        h[16..20].copy_from_slice(&self.seq.to_le_bytes());
-        h[20..24].copy_from_slice(&self.request_id.to_le_bytes());
-        self.seq += 1;
-        self.request_id += 1;
-        self.handle += 1;
-        if let (Some(k), true) = (legacy, mode != Mode::None) {
+        self.fill_msg_header(&mut tx[start..], sig_len);
+        if mode == Mode::None {
+            return;
+        }
+        if let Some(k) = legacy {
             let sig = k.remote.sign_parts(&[&tx[start..]]);
             tx.extend_from_slice(sig.as_ref());
             if mode == Mode::SignAndEncrypt {
                 k.remote.encrypt(&mut tx[start + SYM_CLEAR_LEN..]).expect("encrypt");
             }
-        } else if mode != Mode::None {
+        } else {
             let keys = &self.sec.as_ref().unwrap().keys.as_ref().expect("channel keys").remote;
             let sig = keys.sign(&tx[start..]);
             tx.extend_from_slice(&sig);
@@ -1331,7 +1338,7 @@ fn response_ecdh_key(r: &mut Reader) -> crate::codec::DResult<Option<(Vec<u8>, V
     r.diagnostic_info()?;
     r.skip_string_array()?;
     let (ty, _, body) = r.extension_object_raw()?;
-    if ty.as_ns0() != Some(17537) {
+    if ty.as_ns0() != Some(ids::ADDITIONAL_PARAMETERS_ENCODING) {
         return Ok(None);
     }
     let mut p = Reader::new(body);
@@ -1446,7 +1453,7 @@ fn ecc_secret(suite: ecc::Suite, sec: &Secure, receiver: &[u8], nonce: &[u8], se
     plain.extend_from_slice(&(pad as u16).to_le_bytes());
     let mut out = Vec::new();
     let mut w = Writer::new(&mut out);
-    w.node_id(&NodeId::ns0(17546));
+    w.node_id(&NodeId::ns0(ids::ECC_ENCRYPTED_SECRET));
     w.u8(1);
     w.u32(0); // patched
     w.string(suite.uri());

@@ -156,88 +156,16 @@ fn run(opts: Opts) {
     rep.put("TCP connect (network round trip), p99 (us)".into(), q[2]);
 
     for &sec in &o.security {
-        let s = sec.name();
-        if !t.offers(sec) {
-            println!("{s}: not offered by the server, skipped");
-            continue;
-        }
-        let q = latency(20, |_| t.connect(sec, false).unwrap().close().unwrap());
-        rep.put(format!("{s} | connect + session, p50 (us)"), q[0]);
-        for spin in [false, true] {
-            let mode = if spin { "busy-poll client" } else { "blocking client" };
-            let mut c = t.connect(sec, spin).unwrap();
-            let one = t.items(1);
-            let v = c.read(&one).unwrap();
-            assert!(
-                v[0].value.is_some() && v[0].status.unwrap_or(0) < 0x8000_0000,
-                "{s}: bad read of ns={};i=1: {v:?} (wrong --ns?)",
-                o.ns
-            );
-            rep.lat(&format!("{s} | Read 1 value, {mode}"), latency(o.samples, |_| drop(c.read(&one).unwrap())));
-            if !spin {
-                continue;
-            }
-            for n in [100, 1000] {
-                let items = t.items(n);
-                let q = latency((o.samples / 4).max(100), |_| drop(c.read(&items).unwrap()));
-                rep.put(format!("{s} | Read {n} values, p50 (us)"), q[0]);
-                rep.put(format!("{s} | Read {n} values, p99 (us)"), q[2]);
-            }
-            let node = one[0].0.clone();
-            let q = latency(o.samples, |i| {
-                let r = c.write(&[(node.clone(), Variant::Int32(i as i32))]).unwrap();
-                assert_eq!(r[0], 0, "{s}: write failed");
-            });
-            rep.put(format!("{s} | Write 1 value, p50 (us)"), q[0]);
-            rep.put(format!("{s} | Write 1 value, p99 (us)"), q[2]);
-            // 64 Read requests in flight: hides the network round trip.
-            let start = Instant::now();
-            let mut n = 0;
-            while start.elapsed() < o.duration {
-                c.read_pipelined(&one, 64).unwrap();
-                n += 64;
-            }
-            rep.put(format!("{s} | Read 1 value, 64 pipelined (req/s)"), n as f64 / start.elapsed().as_secs_f64());
-            c.close().unwrap();
+        if t.offers(sec) {
+            measure_policy(&t, o, sec, &mut rep);
+        } else {
+            println!("{}: not offered by the server, skipped", sec.name());
         }
     }
-
     // Several clients at once, one connection + session each, blocking.
     for &clients in &o.clients {
-        let t = &t;
-        let mut all: Vec<u64> = Vec::new();
-        let (start, end) = (Instant::now(), Instant::now() + o.duration);
-        std::thread::scope(|sc| {
-            let hs: Vec<_> = (0..clients)
-                .map(|_| {
-                    sc.spawn(move || {
-                        let one = t.items(1);
-                        let mut c = t.connect(Sec::None, false).unwrap();
-                        let mut lat = Vec::with_capacity(1 << 16);
-                        loop {
-                            let s = Instant::now();
-                            if s >= end {
-                                break;
-                            }
-                            c.read(&one).unwrap();
-                            lat.push(s.elapsed().as_nanos() as u64);
-                        }
-                        let _ = c.close();
-                        lat
-                    })
-                })
-                .collect();
-            for h in hs {
-                all.extend(h.join().unwrap());
-            }
-        });
-        let secs = start.elapsed().as_secs_f64();
-        rep.put(format!("None | {clients} clients, Read 1 value (req/s)"), all.len() as f64 / secs);
-        let q = percentiles(&mut all);
-        rep.put(format!("None | {clients} clients, Read 1 value, p50 (us)"), q[0]);
-        rep.put(format!("None | {clients} clients, Read 1 value, p99 (us)"), q[2]);
+        measure_clients(&t, o, clients, &mut rep);
     }
-
     if let Some(out) = &o.out {
         let mut f = std::fs::File::create(out).expect("output file");
         for (k, v) in rep.0 {
@@ -245,6 +173,86 @@ fn run(opts: Opts) {
         }
         println!("written to {out}");
     }
+}
+
+/// One security mode: connection cost, then Read and Write latencies with
+/// a blocking and a busy-polling client, and pipelined Reads.
+fn measure_policy(t: &Target, o: &Opts, sec: Sec, rep: &mut Report) {
+    let s = sec.name();
+    let q = latency(20, |_| t.connect(sec, false).unwrap().close().unwrap());
+    rep.put(format!("{s} | connect + session, p50 (us)"), q[0]);
+    for spin in [false, true] {
+        let mode = if spin { "busy-poll client" } else { "blocking client" };
+        let mut c = t.connect(sec, spin).unwrap();
+        let one = t.items(1);
+        let v = c.read(&one).unwrap();
+        assert!(
+            v[0].value.is_some() && v[0].status.unwrap_or(0) < 0x8000_0000,
+            "{s}: bad read of ns={};i=1: {v:?} (wrong --ns?)",
+            o.ns
+        );
+        rep.lat(&format!("{s} | Read 1 value, {mode}"), latency(o.samples, |_| drop(c.read(&one).unwrap())));
+        if !spin {
+            continue;
+        }
+        for n in [100, 1000] {
+            let items = t.items(n);
+            let q = latency((o.samples / 4).max(100), |_| drop(c.read(&items).unwrap()));
+            rep.put(format!("{s} | Read {n} values, p50 (us)"), q[0]);
+            rep.put(format!("{s} | Read {n} values, p99 (us)"), q[2]);
+        }
+        let node = one[0].0.clone();
+        let q = latency(o.samples, |i| {
+            let r = c.write(&[(node.clone(), Variant::Int32(i as i32))]).unwrap();
+            assert_eq!(r[0], 0, "{s}: write failed");
+        });
+        rep.put(format!("{s} | Write 1 value, p50 (us)"), q[0]);
+        rep.put(format!("{s} | Write 1 value, p99 (us)"), q[2]);
+        // 64 Read requests in flight: hides the network round trip.
+        let start = Instant::now();
+        let mut n = 0;
+        while start.elapsed() < o.duration {
+            c.read_pipelined(&one, 64).unwrap();
+            n += 64;
+        }
+        rep.put(format!("{s} | Read 1 value, 64 pipelined (req/s)"), n as f64 / start.elapsed().as_secs_f64());
+        c.close().unwrap();
+    }
+}
+
+/// `clients` blocking clients reading one value each for `o.duration`.
+fn measure_clients(t: &Target, o: &Opts, clients: usize, rep: &mut Report) {
+    let mut all: Vec<u64> = Vec::new();
+    let (start, end) = (Instant::now(), Instant::now() + o.duration);
+    std::thread::scope(|sc| {
+        let hs: Vec<_> = (0..clients)
+            .map(|_| {
+                sc.spawn(move || {
+                    let one = t.items(1);
+                    let mut c = t.connect(Sec::None, false).unwrap();
+                    let mut lat = Vec::with_capacity(1 << 16);
+                    loop {
+                        let s = Instant::now();
+                        if s >= end {
+                            break;
+                        }
+                        c.read(&one).unwrap();
+                        lat.push(s.elapsed().as_nanos() as u64);
+                    }
+                    let _ = c.close();
+                    lat
+                })
+            })
+            .collect();
+        for h in hs {
+            all.extend(h.join().unwrap());
+        }
+    });
+    let secs = start.elapsed().as_secs_f64();
+    rep.put(format!("None | {clients} clients, Read 1 value (req/s)"), all.len() as f64 / secs);
+    let q = percentiles(&mut all);
+    rep.put(format!("None | {clients} clients, Read 1 value, p50 (us)"), q[0]);
+    rep.put(format!("None | {clients} clients, Read 1 value, p99 (us)"), q[2]);
 }
 
 fn main() {
