@@ -285,90 +285,15 @@ pub fn compute(
         | id::MINIMUM_ACTUAL_TIME2
         | id::MAXIMUM_ACTUAL_TIME2
         | id::RANGE2 => {
-            let with_bounds = matches!(
-                agg,
-                id::MINIMUM2 | id::MAXIMUM2 | id::MINIMUM_ACTUAL_TIME2 | id::MAXIMUM_ACTUAL_TIME2 | id::RANGE2
-            );
             let st = c.count_status();
-            if !with_bounds {
-                // One pass, no allocation: extremes, first time and count of each.
-                let mut it = c.good_values();
-                let Some((t0, f0, _)) = it.next() else { return no_data() };
-                let (mut min, mut tmin, mut nmin, mut max, mut tmax, mut nmax) = (f0, t0, 1, f0, t0, 1);
-                for (t, f, _) in it {
-                    if f < min {
-                        (min, tmin, nmin) = (f, t, 1);
-                    } else if f == min {
-                        nmin += 1;
-                    }
-                    if f > max {
-                        (max, tmax, nmax) = (f, t, 1);
-                    } else if f == max {
-                        nmax += 1;
-                    }
-                }
-                if agg == id::RANGE {
-                    return out(same_type(max - min), st | CALCULATED);
-                }
-                let (want, at, hits) = if matches!(agg, id::MINIMUM | id::MINIMUM_ACTUAL_TIME) {
-                    (min, tmin, nmin)
-                } else {
-                    (max, tmax, nmax)
-                };
-                let multi = if hits > 1 { MULTI_VALUE } else { 0 };
-                let mut s = out(same_type(want), st | CALCULATED | multi);
-                if matches!(agg, id::MINIMUM_ACTUAL_TIME | id::MAXIMUM_ACTUAL_TIME) {
-                    s.source_ts = at;
-                    s.server_ts = at;
-                }
-                return s;
+            let Some(e) = c.extreme(agg) else { return no_data() };
+            let multi = if e.multi { MULTI_VALUE } else { 0 };
+            let mut s = out(same_type(e.value), st | CALCULATED | multi);
+            if let Some(at) = e.at {
+                s.source_ts = at;
+                s.server_ts = at;
             }
-            let mut pts: Vec<(i64, f64)> = c.good_values().map(|(t, f, _)| (t, f)).collect();
-            {
-                for t in [start, end] {
-                    if let Some((v, st, exact)) = c.at(t) {
-                        if !exact && c.counts_as_good(st) {
-                            if let Some(f) = value::variant_as_f64(&v) {
-                                pts.push((t, f));
-                            }
-                        }
-                    }
-                }
-                pts.sort_by_key(|p| p.0);
-            }
-            if pts.is_empty() {
-                return no_data();
-            }
-            let min = pts.iter().map(|p| p.1).fold(f64::INFINITY, f64::min);
-            let max = pts.iter().map(|p| p.1).fold(f64::NEG_INFINITY, f64::max);
-            match agg {
-                id::RANGE | id::RANGE2 => out(same_type(max - min), st | CALCULATED),
-                _ => {
-                    let want = if matches!(
-                        agg,
-                        id::MINIMUM | id::MINIMUM_ACTUAL_TIME | id::MINIMUM2 | id::MINIMUM_ACTUAL_TIME2
-                    ) {
-                        min
-                    } else {
-                        max
-                    };
-                    let hits: Vec<i64> = pts.iter().filter(|p| p.1 == want).map(|p| p.0).collect();
-                    let multi = if hits.len() > 1 { MULTI_VALUE } else { 0 };
-                    let actual = matches!(
-                        agg,
-                        id::MINIMUM_ACTUAL_TIME
-                            | id::MAXIMUM_ACTUAL_TIME
-                            | id::MINIMUM_ACTUAL_TIME2
-                            | id::MAXIMUM_ACTUAL_TIME2
-                    );
-                    let mut s = out(same_type(want), st | CALCULATED | multi);
-                    if actual {
-                        s.source_ts = hits[0];
-                        s.server_ts = hits[0];
-                    }
-                    s
-                }
-            }
+            s
         }
         id::ANNOTATION_COUNT => out(Variant::Int32(0), status::GOOD | CALCULATED),
         // Count and NumberOfTransitions accept every type (`accepts`): they
@@ -501,6 +426,16 @@ fn worse(a: u32, b: u32) -> u32 {
     }
 }
 
+/// Result of the Minimum, Maximum and Range families.
+struct Extreme {
+    /// The extreme value (Range: maximum - minimum).
+    value: f64,
+    /// The *ActualTime aggregates: when the value first occurs.
+    at: Option<i64>,
+    /// The value occurs more than once (Range: never set).
+    multi: bool,
+}
+
 struct Calc<'a> {
     kind: u8,
     stepped: bool,
@@ -511,6 +446,74 @@ struct Calc<'a> {
 }
 
 impl Calc<'_> {
+    /// Minimum, Maximum, their ActualTime variants and Range, over the good
+    /// values; the `2` versions also include the interpolated bounds.
+    #[inline]
+    fn extreme(&self, agg: u32) -> Option<Extreme> {
+        let range = matches!(agg, id::RANGE | id::RANGE2);
+        let minimum = matches!(agg, id::MINIMUM | id::MINIMUM_ACTUAL_TIME | id::MINIMUM2 | id::MINIMUM_ACTUAL_TIME2);
+        let actual = matches!(
+            agg,
+            id::MINIMUM_ACTUAL_TIME | id::MAXIMUM_ACTUAL_TIME | id::MINIMUM_ACTUAL_TIME2 | id::MAXIMUM_ACTUAL_TIME2
+        );
+        let with_bounds = matches!(
+            agg,
+            id::MINIMUM2 | id::MAXIMUM2 | id::MINIMUM_ACTUAL_TIME2 | id::MAXIMUM_ACTUAL_TIME2 | id::RANGE2
+        );
+        if !with_bounds {
+            // One pass, no allocation: extremes, first time and count of each.
+            let mut it = self.good_values();
+            let (t0, f0, _) = it.next()?;
+            let (mut min, mut tmin, mut nmin, mut max, mut tmax, mut nmax) = (f0, t0, 1, f0, t0, 1);
+            for (t, f, _) in it {
+                if f < min {
+                    (min, tmin, nmin) = (f, t, 1);
+                } else if f == min {
+                    nmin += 1;
+                }
+                if f > max {
+                    (max, tmax, nmax) = (f, t, 1);
+                } else if f == max {
+                    nmax += 1;
+                }
+            }
+            if range {
+                return Some(Extreme { value: max - min, at: None, multi: false });
+            }
+            let (value, at, hits) = if minimum { (min, tmin, nmin) } else { (max, tmax, nmax) };
+            return Some(Extreme { value, at: actual.then_some(at), multi: hits > 1 });
+        }
+        let pts = self.points_with_bounds();
+        if pts.is_empty() {
+            return None;
+        }
+        let min = pts.iter().map(|p| p.1).fold(f64::INFINITY, f64::min);
+        let max = pts.iter().map(|p| p.1).fold(f64::NEG_INFINITY, f64::max);
+        if range {
+            return Some(Extreme { value: max - min, at: None, multi: false });
+        }
+        let value = if minimum { min } else { max };
+        let hits: Vec<i64> = pts.iter().filter(|p| p.1 == value).map(|p| p.0).collect();
+        Some(Extreme { value, at: actual.then(|| hits[0]), multi: hits.len() > 1 })
+    }
+
+    /// The good values and, when not exact, the good interpolated values at
+    /// the interval's bounds, in time order.
+    fn points_with_bounds(&self) -> Vec<(i64, f64)> {
+        let mut pts: Vec<(i64, f64)> = self.good_values().map(|(t, f, _)| (t, f)).collect();
+        for t in [self.start, self.end] {
+            if let Some((v, st, exact)) = self.at(t) {
+                if !exact && self.counts_as_good(st) {
+                    if let Some(f) = value::variant_as_f64(&v) {
+                        pts.push((t, f));
+                    }
+                }
+            }
+        }
+        pts.sort_by_key(|p| p.0);
+        pts
+    }
+
     fn counts_as_good(&self, st: u32) -> bool {
         status::is_good(st) || (!self.cfg.treat_uncertain_as_bad && is_uncertain(st))
     }
