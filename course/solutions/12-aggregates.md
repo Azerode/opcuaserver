@@ -100,7 +100,7 @@ How it works:
 
 ## Solution 12.3
 
-**The value at a time** · [`Calc::at`](../../crates/fastua/src/aggregates.rs#L579)
+**The value at a time** · [`Calc::at`](../../crates/fastua/src/aggregates.rs#L581)
 
 **Approach, step by step:**
 
@@ -188,7 +188,7 @@ How it works:
 
 ## Solution 12.4
 
-**Time-weighted area** · [`Calc::area`](../../crates/fastua/src/aggregates.rs#L645)
+**Time-weighted area** · [`Calc::area`](../../crates/fastua/src/aggregates.rs#L647)
 
 **Approach, step by step:**
 
@@ -257,7 +257,7 @@ How it works:
 
 ## Solution 12.5
 
-**Quality and state durations** · [`Calc::share_status`](../../crates/fastua/src/aggregates.rs#L561), [`Calc::quality_durations`](../../crates/fastua/src/aggregates.rs#L692), [`Calc::state_duration`](../../crates/fastua/src/aggregates.rs#L710)
+**Quality and state durations** · [`Calc::share_status`](../../crates/fastua/src/aggregates.rs#L563), [`Calc::quality_durations`](../../crates/fastua/src/aggregates.rs#L694), [`Calc::state_duration`](../../crates/fastua/src/aggregates.rs#L712)
 
 **Approach, step by step:**
 
@@ -335,7 +335,7 @@ How it works:
 
 ## Solution 12.6
 
-**The dispatch** · [`compute`](../../crates/fastua/src/aggregates.rs#L233), [`Calc::extreme`](../../crates/fastua/src/aggregates.rs#L452), [`Calc::points_with_bounds`](../../crates/fastua/src/aggregates.rs#L502)
+**The dispatch** · [`compute`](../../crates/fastua/src/aggregates.rs#L233), [`Calc::extreme`](../../crates/fastua/src/aggregates.rs#L452), [`Calc::points_with_bounds`](../../crates/fastua/src/aggregates.rs#L504)
 
 **Approach, step by step:**
 
@@ -535,7 +535,8 @@ pub fn compute(
         );
         if !with_bounds {
             // One pass, no allocation: extremes, first time and count of each.
-            let mut it = self.good_values();
+            // NaN has no order: it is left out (all NaN is BadNoData).
+            let mut it = self.good_values().filter(|v| !v.1.is_nan());
             let (t0, f0, _) = it.next()?;
             let (mut min, mut tmin, mut nmin, mut max, mut tmax, mut nmax) = (f0, t0, 1, f0, t0, 1);
             for (t, f, _) in it {
@@ -556,7 +557,8 @@ pub fn compute(
             let (value, at, hits) = if minimum { (min, tmin, nmin) } else { (max, tmax, nmax) };
             return Some(Extreme { value, at: actual.then_some(at), multi: hits > 1 });
         }
-        let pts = self.points_with_bounds();
+        let mut pts = self.points_with_bounds();
+        pts.retain(|p| !p.1.is_nan());
         if pts.is_empty() {
             return None;
         }

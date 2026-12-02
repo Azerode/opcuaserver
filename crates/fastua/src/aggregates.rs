@@ -462,7 +462,8 @@ impl Calc<'_> {
         );
         if !with_bounds {
             // One pass, no allocation: extremes, first time and count of each.
-            let mut it = self.good_values();
+            // NaN has no order: it is left out (all NaN is BadNoData).
+            let mut it = self.good_values().filter(|v| !v.1.is_nan());
             let (t0, f0, _) = it.next()?;
             let (mut min, mut tmin, mut nmin, mut max, mut tmax, mut nmax) = (f0, t0, 1, f0, t0, 1);
             for (t, f, _) in it {
@@ -483,7 +484,8 @@ impl Calc<'_> {
             let (value, at, hits) = if minimum { (min, tmin, nmin) } else { (max, tmax, nmax) };
             return Some(Extreme { value, at: actual.then_some(at), multi: hits > 1 });
         }
-        let pts = self.points_with_bounds();
+        let mut pts = self.points_with_bounds();
+        pts.retain(|p| !p.1.is_nan());
         if pts.is_empty() {
             return None;
         }
@@ -831,6 +833,29 @@ mod tests {
         assert_eq!(run(id::COUNT).value, Variant::Int32(4));
         // off -> on, on -> off, off -> on.
         assert_eq!(run(id::NUMBER_OF_TRANSITIONS).value, Variant::Int32(3));
+    }
+
+    #[test]
+    fn extremes_leave_nan_out() {
+        let dv = |t: i64, f: f64| Sample {
+            value: Variant::Double(f),
+            status: status::GOOD,
+            source_ts: t * S,
+            server_ts: t * S,
+        };
+        let run = |agg, values: &[Sample]| {
+            let w = Window { before: None, values, after: None };
+            compute(agg, builtin::DOUBLE, false, &Config::default(), 0, 10 * S, false, 0, &w)
+        };
+        let all_nan = [dv(1, f64::NAN), dv(2, f64::NAN)];
+        for agg in [id::MINIMUM, id::MAXIMUM_ACTUAL_TIME, id::RANGE, id::MINIMUM_ACTUAL_TIME2, id::MAXIMUM2] {
+            assert_eq!(run(agg, &all_nan).status & 0xFFFF_0000, status::BAD_NO_DATA, "aggregate {agg}");
+        }
+        // A NaN first does not hide the real extremes.
+        let mixed = [dv(1, f64::NAN), dv(2, 5.0), dv(3, 2.0)];
+        assert_eq!(run(id::MINIMUM, &mixed).value, Variant::Double(2.0));
+        assert_eq!(run(id::MAXIMUM, &mixed).value, Variant::Double(5.0));
+        assert_eq!(run(id::MINIMUM_ACTUAL_TIME2, &mixed).value, Variant::Double(2.0));
     }
 
     #[test]

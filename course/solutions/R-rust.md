@@ -431,7 +431,7 @@ How it works:
 
 ## Solution R.11
 
-**Writing a test** · [`tests::count_and_transitions_on_strings`](../../crates/fastua/src/aggregates.rs#L820)
+**Writing a test** · [`tests::count_and_transitions_on_strings`](../../crates/fastua/src/aggregates.rs#L822)
 
 **Approach, step by step:**
 
