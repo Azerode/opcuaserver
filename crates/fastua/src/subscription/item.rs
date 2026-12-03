@@ -41,6 +41,7 @@ pub struct AggSpec {
 /// AggregateFilterResult: (revised start, revised interval, configuration).
 pub type AggRevised = (i64, f64, crate::aggregates::Config);
 
+/// State of a monitored item with an AggregateFilter.
 pub struct AggState {
     /// `None` while the variable is gone (after a reload).
     pub(super) cell: Option<Arc<ValueCell>>,
@@ -260,6 +261,7 @@ pub(super) struct Cold {
     pub(super) range: Option<(usize, usize)>,
 }
 
+/// A data monitored item: sampling state, filter and queue.
 pub struct Item {
     pub id: u32,
     pub client_handle: u32,

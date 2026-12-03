@@ -14,6 +14,8 @@ use crate::types::{builtin, status, DataValue, Variant};
 use std::sync::atomic::{fence, AtomicI64, AtomicU32, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Mutex, OnceLock};
 
+/// The current value of a variable: a lock-free cell written by Write and
+/// read by Read and sampling.
 pub struct ValueCell {
     kind: u8,
     /// Encoded size of an inline kind, 0 for String / ByteString / Guid.
@@ -350,6 +352,7 @@ impl ValueCell {
         }
     }
 
+    /// Built-in type of the value.
     #[inline(always)]
     pub fn kind(&self) -> u8 {
         self.kind
@@ -527,6 +530,7 @@ impl ValueCell {
         }
     }
 
+    /// The current value as a DataValue.
     pub fn to_data_value(&self) -> DataValue {
         let s = self.read();
         DataValue {

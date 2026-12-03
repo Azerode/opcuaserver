@@ -17,6 +17,7 @@ pub enum Kind {
     Other,
 }
 
+/// A field of a structure data type.
 pub struct Field {
     pub name: Box<str>,
     pub data_type: u32,
@@ -24,6 +25,7 @@ pub struct Field {
     pub optional: bool,
 }
 
+/// A data type of namespace 0 as the JSON encoding needs it.
 pub struct DataType {
     pub id: u32,
     pub supertype: u32,
@@ -36,6 +38,7 @@ pub struct DataType {
     pub values: Box<[(Box<str>, i64)]>,
 }
 
+/// Data types of namespace 0, decoded from `data/types.bin`.
 pub struct Types {
     by_id: HashMap<u32, DataType>,
     /// Binary or JSON encoding id -> data type id.
@@ -147,6 +150,7 @@ impl Types {
         Some(Types { by_id, by_encoding })
     }
 
+    /// Data type `id`.
     pub fn by_id(&self, id: u32) -> Option<&DataType> {
         self.by_id.get(&id)
     }
@@ -202,6 +206,7 @@ pub struct Transcoder<'a> {
 }
 
 impl<'a> Transcoder<'a> {
+    /// A transcoder resolving namespace URIs with `namespaces`.
     pub fn new(namespaces: &'a [Arc<str>]) -> Transcoder<'a> {
         Transcoder { types: Types::get(), namespaces }
     }
@@ -1096,6 +1101,7 @@ fn format_date_time(ticks: i64) -> String {
     }
 }
 
+/// Standard Base64 with padding.
 pub fn encode_base64(b: &[u8]) -> String {
     const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(b.len().div_ceil(3) * 4);

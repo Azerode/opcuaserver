@@ -64,7 +64,7 @@ then: SequenceNumber (UInt32) | RequestId (UInt32) | body … | [padding] | [sig
 
 ### 2.1 One thread, three buffers
 
-[`Server::serve`](../../crates/fastua/src/server.rs#L744) accepts connections and starts one thread per connection (`TCP_NODELAY` set). The thread runs [`run`](../../crates/fastua/src/channel.rs#L177), which builds a `Connection` and calls `serve`:
+[`Server::serve`](../../crates/fastua/src/server.rs#L763) accepts connections and starts one thread per connection (`TCP_NODELAY` set). The thread runs [`run`](../../crates/fastua/src/channel.rs#L180), which builds a `Connection` and calls `serve`:
 
 ```
 serve:  read_chunk ── must be HEL/F ──> hello ──> loop {

@@ -57,7 +57,7 @@ pub fn is_good(code: u32) -> bool {
 }
 ```
 
-That is [`is_good`](../../crates/fastua/src/types.rs#L655) from `types.rs`. `if` is an expression too: `let x = if a { 1 } else { 2 };`.
+That is [`is_good`](../../crates/fastua/src/types.rs#L674) from `types.rs`. `if` is an expression too: `let x = if a { 1 } else { 2 };`.
 
 Rust Book: "Common Programming Concepts".
 
@@ -78,7 +78,7 @@ impl<'a> Reader<'a> {
 }
 ```
 
-That is the start of [`Reader`](../../crates/fastua/src/codec.rs#L24) (the `'a` is explained in section 5). A function in an `impl` without `self`, such as `Reader::new(buf)`, is an associated function: Rust's constructors are ordinary functions, by convention named `new`.
+That is the start of [`Reader`](../../crates/fastua/src/codec.rs#L28) (the `'a` is explained in section 5). A function in an `impl` without `self`, such as `Reader::new(buf)`, is an associated function: Rust's constructors are ordinary functions, by convention named `new`.
 
 An **enum** is a type whose value is one of several variants, and each variant can carry data. It is how fastua represents a NodeId, which is a namespace plus one of four kinds of identifier:
 

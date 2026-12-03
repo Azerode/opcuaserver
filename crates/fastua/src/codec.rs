@@ -7,6 +7,7 @@
 
 use crate::types::*;
 
+/// A malformed or truncated message; maps to Bad_DecodingError.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DecodeError;
 
@@ -16,11 +17,14 @@ impl From<DecodeError> for u32 {
     }
 }
 
+/// Result of a decoding step.
 pub type DResult<T> = Result<T, DecodeError>;
 
 /// Nesting limit for variants / diagnostic infos (Part 6 recommends a limit).
 const MAX_DEPTH: u32 = 32;
 
+/// Decoder of the OPC UA binary encoding (Part 6 §5.2) over a borrowed
+/// buffer: every read checks the bounds and fails with [`DecodeError`].
 pub struct Reader<'a> {
     buf: &'a [u8],
     pos: usize,
@@ -28,6 +32,7 @@ pub struct Reader<'a> {
 
 macro_rules! read_le {
     ($name:ident, $t:ty) => {
+        /// Reads one little-endian integer or float.
         #[inline(always)]
         pub fn $name(&mut self) -> DResult<$t> {
             const N: usize = std::mem::size_of::<$t>();
@@ -38,21 +43,25 @@ macro_rules! read_le {
 }
 
 impl<'a> Reader<'a> {
+    /// A reader at the start of `buf`.
     #[inline(always)]
     pub fn new(buf: &'a [u8]) -> Self {
         Reader { buf, pos: 0 }
     }
 
+    /// Bytes consumed so far.
     #[inline(always)]
     pub fn position(&self) -> usize {
         self.pos
     }
 
+    /// Bytes left to read.
     #[inline(always)]
     pub fn remaining(&self) -> usize {
         self.buf.len() - self.pos
     }
 
+    /// The unread bytes, without consuming them.
     #[inline(always)]
     pub fn rest(&self) -> &'a [u8] {
         &self.buf[self.pos..]
@@ -65,6 +74,7 @@ impl<'a> Reader<'a> {
         self.buf.get(self.pos..self.pos + N).map(|b| b.try_into().unwrap())
     }
 
+    /// Skips `n` bytes the caller has already checked are there.
     #[inline(always)]
     pub fn advance(&mut self, n: usize) {
         debug_assert!(n <= self.remaining());
@@ -96,6 +106,7 @@ impl<'a> Reader<'a> {
         Some((id, attribute))
     }
 
+    /// Takes the next `n` bytes.
     #[inline(always)]
     pub fn take(&mut self, n: usize) -> DResult<&'a [u8]> {
         if n > self.remaining() {
@@ -115,6 +126,7 @@ impl<'a> Reader<'a> {
     read_le!(f32, f32);
     read_le!(f64, f64);
 
+    /// Byte.
     #[inline(always)]
     pub fn u8(&mut self) -> DResult<u8> {
         if self.pos >= self.buf.len() {
@@ -125,11 +137,13 @@ impl<'a> Reader<'a> {
         Ok(v)
     }
 
+    /// SByte.
     #[inline(always)]
     pub fn i8(&mut self) -> DResult<i8> {
         self.u8().map(|v| v as i8)
     }
 
+    /// Boolean: any non-zero byte is true.
     #[inline(always)]
     pub fn bool(&mut self) -> DResult<bool> {
         self.u8().map(|v| v != 0)
@@ -151,6 +165,7 @@ impl<'a> Reader<'a> {
         Ok(Some(n))
     }
 
+    /// ByteString: `None` for a null one.
     #[inline]
     pub fn bytes(&mut self) -> DResult<Option<&'a [u8]>> {
         match self.length(1)? {
@@ -159,6 +174,7 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// String: `None` for a null one; invalid UTF-8 is a decoding error.
     #[inline]
     pub fn str(&mut self) -> DResult<Option<&'a str>> {
         match self.bytes()? {
@@ -167,10 +183,12 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// String copied out of the buffer.
     pub fn string_owned(&mut self) -> DResult<Option<Box<str>>> {
         Ok(self.str()?.map(Into::into))
     }
 
+    /// Guid as its 16 raw bytes.
     pub fn guid(&mut self) -> DResult<[u8; 16]> {
         Ok(self.take(16)?.try_into().unwrap())
     }
@@ -237,6 +255,8 @@ impl<'a> Reader<'a> {
         })
     }
 
+    /// ExpandedNodeId: NodeId, then the namespace URI and server index when
+    /// the encoding byte flags them.
     pub fn expanded_node_id(&mut self) -> DResult<ExpandedNodeId> {
         let enc = self.u8()?;
         let node_id = self.node_id_body(enc & 0x3F)?;
@@ -251,12 +271,14 @@ impl<'a> Reader<'a> {
         Ok((self.u16()?, self.str()?))
     }
 
+    /// QualifiedName.
     pub fn qualified_name(&mut self) -> DResult<QualifiedName> {
         let ns = self.u16()?;
         let name = self.str()?.unwrap_or("").into();
         Ok(QualifiedName { ns, name })
     }
 
+    /// LocalizedText: locale and text, each present when the mask says so.
     pub fn localized_text(&mut self) -> DResult<LocalizedText> {
         let mask = self.u8()?;
         let locale = if mask & 1 != 0 { self.string_owned()? } else { None };
@@ -281,11 +303,13 @@ impl<'a> Reader<'a> {
         Ok((type_id, enc, body))
     }
 
+    /// ExtensionObject with its body copied out of the buffer.
     pub fn extension_object(&mut self) -> DResult<ExtensionObject> {
         let (type_id, encoding, body) = self.extension_object_raw()?;
         Ok(ExtensionObject { type_id, encoding, body: body.into() })
     }
 
+    /// DiagnosticInfo, skipped (the server never uses what clients send).
     pub fn diagnostic_info(&mut self) -> DResult<()> {
         self.diagnostic_info_depth(0)
     }
@@ -312,6 +336,7 @@ impl<'a> Reader<'a> {
         Ok(())
     }
 
+    /// Variant, nested values limited to `MAX_DEPTH` levels.
     pub fn variant(&mut self) -> DResult<Variant> {
         self.variant_depth(0)
     }
@@ -388,6 +413,7 @@ impl<'a> Reader<'a> {
         })
     }
 
+    /// DataValue: the fields present in the mask.
     pub fn data_value(&mut self) -> DResult<DataValue> {
         let mask = self.u8()?;
         let mut dv = DataValue::default();
@@ -439,6 +465,7 @@ pub struct Writer<'a> {
 
 macro_rules! write_le {
     ($name:ident, $t:ty) => {
+        /// Writes one little-endian integer or float.
         #[inline(always)]
         pub fn $name(&mut self, v: $t) {
             let b = v.to_le_bytes();
@@ -448,29 +475,35 @@ macro_rules! write_le {
 }
 
 impl<'a> Writer<'a> {
+    /// A writer appending to `buf`.
     #[inline(always)]
     pub fn new(buf: &'a mut Vec<u8>) -> Self {
         Writer { buf }
     }
 
+    /// Bytes in the buffer, including those written before this writer.
     #[inline(always)]
     pub fn len(&self) -> usize {
         self.buf.len()
     }
 
+    /// True when the buffer is empty.
     #[inline(always)]
     pub fn is_empty(&self) -> bool {
         self.buf.is_empty()
     }
 
+    /// Byte.
     #[inline(always)]
     pub fn u8(&mut self, v: u8) {
         self.buf.push(v);
     }
+    /// SByte.
     #[inline(always)]
     pub fn i8(&mut self, v: i8) {
         self.buf.push(v as u8);
     }
+    /// Boolean as 0 or 1.
     #[inline(always)]
     pub fn bool(&mut self, v: bool) {
         self.buf.push(v as u8);
@@ -484,6 +517,7 @@ impl<'a> Writer<'a> {
     write_le!(f32, f32);
     write_le!(f64, f64);
 
+    /// Appends bytes as they are.
     #[inline(always)]
     pub fn raw(&mut self, b: &[u8]) {
         self.buf.extend_from_slice(b);
@@ -504,11 +538,13 @@ impl<'a> Writer<'a> {
         }
     }
 
+    /// Overwrites the UInt32 at `at` (a length reserved earlier).
     #[inline(always)]
     pub fn patch_u32(&mut self, at: usize, v: u32) {
         self.buf[at..at + 4].copy_from_slice(&v.to_le_bytes());
     }
 
+    /// ByteString: length then bytes, -1 for `None`.
     #[inline]
     pub fn bytes(&mut self, b: Option<&[u8]>) {
         match b {
@@ -520,26 +556,31 @@ impl<'a> Writer<'a> {
         }
     }
 
+    /// String: length then UTF-8 bytes, -1 for `None`.
     #[inline]
     pub fn str(&mut self, s: Option<&str>) {
         self.bytes(s.map(str::as_bytes))
     }
 
+    /// Non-null String.
     #[inline]
     pub fn string(&mut self, s: &str) {
         self.bytes(Some(s.as_bytes()))
     }
 
+    /// Null array (length -1).
     #[inline]
     pub fn null_array(&mut self) {
         self.i32(-1);
     }
 
+    /// Empty array (length 0).
     #[inline]
     pub fn empty_array(&mut self) {
         self.i32(0);
     }
 
+    /// Array of non-null Strings.
     pub fn string_array(&mut self, items: &[&str]) {
         self.i32(items.len() as i32);
         for s in items {
@@ -587,6 +628,7 @@ impl<'a> Writer<'a> {
         }
     }
 
+    /// ExpandedNodeId, with the flags for the URI and server index.
     pub fn expanded_node_id(&mut self, id: &ExpandedNodeId) {
         let mut flags = 0;
         if id.namespace_uri.is_some() {
@@ -610,11 +652,13 @@ impl<'a> Writer<'a> {
         self.node_id(id)
     }
 
+    /// QualifiedName.
     pub fn qualified_name(&mut self, q: &QualifiedName) {
         self.u16(q.ns);
         self.string(&q.name);
     }
 
+    /// LocalizedText with its mask.
     pub fn localized_text(&mut self, t: &LocalizedText) {
         let mask = (t.locale.is_some() as u8) | ((t.text.is_some() as u8) << 1);
         self.u8(mask);
@@ -633,6 +677,7 @@ impl<'a> Writer<'a> {
         self.string(t);
     }
 
+    /// Null ExtensionObject: null NodeId and no body.
     #[inline]
     pub fn null_extension_object(&mut self) {
         // Null NodeId (2 bytes) + encoding byte 0.
@@ -650,12 +695,15 @@ impl<'a> Writer<'a> {
         at
     }
 
+    /// Patches the body length of an extension object begun with
+    /// [`Writer::begin_extension_object`].
     #[inline]
     pub fn end_extension_object(&mut self, at: usize) {
         let len = (self.len() - at - 4) as u32;
         self.patch_u32(at, len);
     }
 
+    /// ExtensionObject with an already-encoded body.
     pub fn extension_object(&mut self, e: &ExtensionObject) {
         self.node_id(&e.type_id);
         self.u8(e.encoding);
@@ -664,11 +712,13 @@ impl<'a> Writer<'a> {
         }
     }
 
+    /// Null DiagnosticInfo (empty mask).
     #[inline]
     pub fn empty_diagnostic_info(&mut self) {
         self.u8(0);
     }
 
+    /// Variant.
     pub fn variant(&mut self, v: &Variant) {
         match v {
             Variant::Array(a) => {
@@ -728,6 +778,7 @@ impl<'a> Writer<'a> {
         }
     }
 
+    /// DataValue: mask, then the fields present.
     pub fn data_value(&mut self, dv: &DataValue) {
         let mut mask = 0u8;
         if dv.value.is_some() {

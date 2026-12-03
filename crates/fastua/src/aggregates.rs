@@ -164,6 +164,7 @@ impl Config {
         Ok(self)
     }
 
+    /// Decodes an AggregateConfiguration.
     pub fn decode(r: &mut crate::codec::Reader) -> crate::codec::DResult<Config> {
         Ok(Config {
             use_server_defaults: r.bool()?,
@@ -174,6 +175,7 @@ impl Config {
         })
     }
 
+    /// Encodes an AggregateConfiguration.
     pub fn encode(&self, w: &mut crate::codec::Writer) {
         w.bool(self.use_server_defaults);
         w.bool(self.treat_uncertain_as_bad);

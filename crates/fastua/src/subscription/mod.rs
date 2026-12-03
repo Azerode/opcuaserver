@@ -132,6 +132,8 @@ impl SubParams {
     }
 }
 
+/// A subscription: its monitored items grouped by sampling interval, the
+/// publishing timer state and the retransmission queue.
 pub struct Subscription {
     pub id: u32,
     pub params: SubParams,
@@ -178,6 +180,7 @@ impl Subscription {
         self.diagnostics = Some(d.clone());
     }
 
+    /// A new subscription; its first publishing cycle ends one interval after `now`.
     pub fn new(id: u32, params: SubParams, enabled: bool, now: u64) -> Subscription {
         let interval_ns = ms_to_ns(params.interval_ms);
         Subscription {
@@ -206,6 +209,7 @@ impl Subscription {
         }
     }
 
+    /// ModifySubscription: new parameters, timers restarted from `now`.
     pub fn modify(&mut self, params: SubParams, now: u64) {
         self.params = params;
         self.interval_ns = ms_to_ns(params.interval_ms);
@@ -223,6 +227,7 @@ impl Subscription {
         self.seq
     }
 
+    /// Number of monitored items, data and event.
     pub fn item_count(&self) -> usize {
         self.by_id.len() + self.events.len()
     }
@@ -337,6 +342,7 @@ impl Subscription {
         }
     }
 
+    /// Sequence numbers still in the retransmission queue.
     pub fn available(&self) -> impl Iterator<Item = u32> + '_ {
         self.retransmit.iter().map(|m| m.seq)
     }
@@ -345,6 +351,7 @@ impl Subscription {
         self.by_id.get(&id).copied()
     }
 
+    /// Data monitored item `id`.
     pub fn item(&self, id: u32) -> Option<&Item> {
         self.slot(id).and_then(|s| self.items[s as usize].as_ref())
     }
@@ -460,6 +467,7 @@ impl Subscription {
         Ok((r, revised))
     }
 
+    /// True when item `id` has an AggregateFilter.
     pub fn is_aggregate_item(&self, id: u32) -> bool {
         self.item(id).is_some_and(|it| matches!(it.source, Source::Aggregate(_)))
     }
@@ -658,6 +666,7 @@ impl Subscription {
         Ok((sampling_ms, queue_size as u32))
     }
 
+    /// DeleteMonitoredItems for one item, data or event.
     pub fn delete_item(&mut self, id: u32) -> Result<(), u32> {
         let Some(slot) = self.by_id.remove(&id) else {
             let i = self.event_index(id).ok_or(BAD_MONITORED_ITEM_ID_INVALID)?;
@@ -689,6 +698,7 @@ impl Subscription {
         Ok(())
     }
 
+    /// SetMonitoringMode for one item (Disabled, Sampling or Reporting).
     pub fn set_mode(&mut self, id: u32, mode: u32, space: &AddressSpace) -> Result<(), u32> {
         if mode > MODE_REPORTING {
             return Err(BAD_MONITORING_MODE_INVALID);
@@ -748,6 +758,7 @@ impl Subscription {
         r
     }
 
+    /// True when the subscription has item `id`, data or event.
     pub fn has_item(&self, id: u32) -> bool {
         self.by_id.contains_key(&id) || self.event_index(id).is_some()
     }
@@ -885,6 +896,7 @@ impl Subscription {
         }
     }
 
+    /// Next time the subscription needs a sampling or publishing pass.
     pub fn next_deadline(&self) -> u64 {
         let mut d = self.next_publish;
         for g in &self.groups {
@@ -1061,6 +1073,7 @@ impl Subscription {
         self.retransmit.push_back(Sent { seq, buf: spare, start: start as u32, end: end as u32 });
     }
 
+    /// Removes an acknowledged message from the retransmission queue.
     pub fn acknowledge(&mut self, seq: u32) -> u32 {
         match self.retransmit.iter().position(|m| m.seq == seq) {
             Some(i) => {
@@ -1072,6 +1085,7 @@ impl Subscription {
         }
     }
 
+    /// The message `seq` for Republish, if still queued.
     pub fn republish(&self, seq: u32) -> Option<&[u8]> {
         self.retransmit.iter().find(|m| m.seq == seq).map(|m| &m.buf[m.start as usize..m.end as usize])
     }

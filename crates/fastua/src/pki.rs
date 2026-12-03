@@ -86,6 +86,8 @@ pub struct CertInfo {
     pub thumbprint: [u8; 20],
 }
 
+/// Parses a DER certificate into what the checks need; Bad_CertificateInvalid
+/// if it does not parse.
 pub fn inspect(der: &[u8]) -> Result<CertInfo, u32> {
     let (_, cert) = X509Certificate::from_der(der).map_err(|_| BAD_CERTIFICATE_INVALID)?;
     let pk = cert.public_key();
@@ -196,6 +198,8 @@ fn pem_to_der(b: &[u8]) -> Option<Vec<u8>> {
 }
 
 impl TrustStore {
+    /// Trust store under `root`, creating its directories (trusted, issuers,
+    /// rejected) if needed.
     pub fn new(root: &Path) -> std::io::Result<TrustStore> {
         for d in ["trusted/certs", "trusted/crl", "issuers/certs", "issuers/crl", "rejected/certs"] {
             std::fs::create_dir_all(root.join(d))?;
@@ -342,6 +346,7 @@ fn check_revocation(leaf: &X509Certificate, chain: &[&X509Certificate], crls: &[
     Ok(())
 }
 
+/// Lowercase hex string.
 pub fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
@@ -472,6 +477,7 @@ impl Pki {
         Ok(info)
     }
 
+    /// Validates a user X509 identity token chain against the user trust store.
     pub fn validate_user(&self, chain: &[u8]) -> Result<CertInfo, u32> {
         let parts = split_chain(chain)?;
         let info = inspect(parts[0])?;

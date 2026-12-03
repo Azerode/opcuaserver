@@ -4,7 +4,7 @@
 
 ## Solution 0.1
 
-**Good, Uncertain or Bad: the StatusCode severity** · [`is_good`](../../crates/fastua/src/types.rs#L655)
+**Good, Uncertain or Bad: the StatusCode severity** · [`is_good`](../../crates/fastua/src/types.rs#L674)
 
 **Approach, step by step:**
 
@@ -30,7 +30,7 @@ How it works:
 
 ## Solution 0.2
 
-**Reading bytes without trusting them** · [`Reader::take`](../../crates/fastua/src/codec.rs#L100), [`Reader::u8`](../../crates/fastua/src/codec.rs#L119), [`Reader::bool`](../../crates/fastua/src/codec.rs#L134)
+**Reading bytes without trusting them** · [`Reader::take`](../../crates/fastua/src/codec.rs#L111), [`Reader::u8`](../../crates/fastua/src/codec.rs#L131), [`Reader::bool`](../../crates/fastua/src/codec.rs#L148)
 
 **Approach, step by step:**
 
@@ -77,7 +77,7 @@ How it works:
 
 ## Solution 0.3
 
-**Writing bytes, strings and null** · [`Writer::u8`](../../crates/fastua/src/codec.rs#L467), [`Writer::bool`](../../crates/fastua/src/codec.rs#L475), [`Writer::bytes`](../../crates/fastua/src/codec.rs#L513), [`Writer::string`](../../crates/fastua/src/codec.rs#L529)
+**Writing bytes, strings and null** · [`Writer::u8`](../../crates/fastua/src/codec.rs#L498), [`Writer::bool`](../../crates/fastua/src/codec.rs#L508), [`Writer::bytes`](../../crates/fastua/src/codec.rs#L549), [`Writer::string`](../../crates/fastua/src/codec.rs#L567)
 
 **Approach, step by step:**
 
@@ -123,7 +123,7 @@ How it works:
 
 ## Solution 0.4
 
-**A GUID, from text to wire and back** · [`parse_guid`](../../crates/fastua/src/types.rs#L136), [`format_guid`](../../crates/fastua/src/types.rs#L154)
+**A GUID, from text to wire and back** · [`parse_guid`](../../crates/fastua/src/types.rs#L140), [`format_guid`](../../crates/fastua/src/types.rs#L159)
 
 **Approach, step by step:**
 
@@ -173,7 +173,7 @@ How it works:
 
 ## Solution 0.5
 
-**Base64 by hand** · [`decode_base64`](../../crates/fastua/src/types.rs#L161), [`encode_base64`](../../crates/fastua/src/json.rs#L1099)
+**Base64 by hand** · [`decode_base64`](../../crates/fastua/src/types.rs#L167), [`encode_base64`](../../crates/fastua/src/json.rs#L1105)
 
 **Approach, step by step:**
 

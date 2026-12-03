@@ -219,7 +219,7 @@ Validate: `cargo test -p fastua --lib aggregates::tests::quality_aggregates`
 
 **Reading bytes without trusting them** · ★☆☆ · `codec.rs`
 
-A [`Reader`](../../crates/fastua/src/codec.rs#L24) holds a buffer `buf: &'a [u8]` and a position `pos`. Write:
+A [`Reader`](../../crates/fastua/src/codec.rs#L28) holds a buffer `buf: &'a [u8]` and a position `pos`. Write:
 
 - `Reader::take(n)`, which returns the next `n` bytes as a slice **borrowed from the buffer** (`&'a [u8]`, not tied to `&mut self`) and advances `pos`, or `Err(DecodeError)` if fewer than `n` bytes remain. `Reader::remaining()` exists. It must not panic for any `n`, including `usize::MAX`.
 - `Reader::u8()`, which reads one byte.
@@ -246,7 +246,7 @@ Validate: `cargo test -p fastua --lib codec::tests::variants_roundtrip` and `cod
 
 **Writing bytes, strings and null** · ★☆☆ · `codec.rs`
 
-A [`Writer`](../../crates/fastua/src/codec.rs#L436) appends to a `Vec<u8>`. Write:
+A [`Writer`](../../crates/fastua/src/codec.rs#L462) appends to a `Vec<u8>`. Write:
 
 - `Writer::u8(v)` and `Writer::bool(v)` (true is written as `1`);
 - `Writer::bytes(b: Option<&[u8]>)`: a null ByteString (`None`) is the length `-1`; otherwise the `Int32` length, then the bytes. `Writer::i32` and `Writer::raw` exist.

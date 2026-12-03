@@ -73,7 +73,7 @@ Cells are created in blocks of 64 that share a **change stamp** (`&'static Atomi
 
 ### 2.4 Snapshots and the Store
 
-[`Store`](../../crates/fastua/src/reload.rs#L21) holds the current `AddressSpace` in an `ArcSwap` (the `arc-swap` crate: an atomic `Arc` pointer):
+[`Store`](../../crates/fastua/src/reload.rs#L23) holds the current `AddressSpace` in an `ArcSwap` (the `arc-swap` crate: an atomic `Arc` pointer):
 
 - `load()` returns the current snapshot (a couple of atomic operations);
 - `cached(&mut Option<Arc<AddressSpace>>)` is what connection threads use: each keeps an `Arc` of the snapshot it last used and only reloads it when the store's `generation` counter has changed. In steady state, one atomic load per request;

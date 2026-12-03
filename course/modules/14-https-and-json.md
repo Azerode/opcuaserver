@@ -74,27 +74,27 @@ On opc.tcp, a session belongs to the secure channel it was activated on. With HT
 
 ### 2.4 The type table
 
-[`Types`](../../crates/fastua/src/json.rs#L39) is a table of every data type of namespace 0, service messages included, generated into `data/types.bin` and decoded once on first use: id, supertype, binary and JSON encoding ids, kind (structure, structure with optional fields, union, enumeration, other), name, fields (name, type, value rank, optional) and enumeration values. `by_id` and `by_encoding` look types up. [`Types::builtin`](../../crates/fastua/src/json.rs#L161) gives the built-in type a data type is encoded as: subtypes of built-ins (Duration is a Double, UtcTime a DateTime) walk up their supertypes; enumerations are Int32 (6); structures are ExtensionObjects (22).
+[`Types`](../../crates/fastua/src/json.rs#L42) is a table of every data type of namespace 0, service messages included, generated into `data/types.bin` and decoded once on first use: id, supertype, binary and JSON encoding ids, kind (structure, structure with optional fields, union, enumeration, other), name, fields (name, type, value rank, optional) and enumeration values. `by_id` and `by_encoding` look types up. [`Types::builtin`](../../crates/fastua/src/json.rs#L165) gives the built-in type a data type is encoded as: subtypes of built-ins (Duration is a Double, UtcTime a DateTime) walk up their supertypes; enumerations are Int32 (6); structures are ExtensionObjects (22).
 
 ### 2.5 JSON to binary
 
-[`Transcoder`](../../crates/fastua/src/json.rs#L199) holds the table and the server's namespace array. `message_to_binary` reads the `TypeId`, writes the type's binary encoding NodeId and then the body with `write_structure`. The write functions follow the type, not the JSON: each field of the type is written, taking its value from the JSON object by name (absent = default):
+[`Transcoder`](../../crates/fastua/src/json.rs#L203) holds the table and the server's namespace array. `message_to_binary` reads the `TypeId`, writes the type's binary encoding NodeId and then the body with `write_structure`. The write functions follow the type, not the JSON: each field of the type is written, taking its value from the JSON object by name (absent = default):
 
-- [`Transcoder::write_value`](../../crates/fastua/src/json.rs#L235) handles the value rank: an array (or null, `-1`) or a scalar;
-- [`Transcoder::write_scalar`](../../crates/fastua/src/json.rs#L255) dispatches structures and enumerations to their writers and everything else to `write_builtin` (the abstract type Enumeration, id 29, is an Int32 too);
-- [`Transcoder::write_structure`](../../crates/fastua/src/json.rs#L274) writes the fields, or for optional fields the mask and the present fields, or for a union the switch and one field;
-- `write_builtin` writes each built-in from its JSON form, with helpers [`int`](../../crates/fastua/src/json.rs#L991), [`float`](../../crates/fastua/src/json.rs#L1006), [`enum_value`](../../crates/fastua/src/json.rs#L1049) and [`parse_date_time`](../../crates/fastua/src/json.rs#L1083);
-- [`Transcoder::write_variant`](../../crates/fastua/src/json.rs#L427) and [`Transcoder::write_data_value`](../../crates/fastua/src/json.rs#L467) build the encoding masks from the members present.
+- [`Transcoder::write_value`](../../crates/fastua/src/json.rs#L240) handles the value rank: an array (or null, `-1`) or a scalar;
+- [`Transcoder::write_scalar`](../../crates/fastua/src/json.rs#L260) dispatches structures and enumerations to their writers and everything else to `write_builtin` (the abstract type Enumeration, id 29, is an Int32 too);
+- [`Transcoder::write_structure`](../../crates/fastua/src/json.rs#L279) writes the fields, or for optional fields the mask and the present fields, or for a union the switch and one field;
+- `write_builtin` writes each built-in from its JSON form, with helpers [`int`](../../crates/fastua/src/json.rs#L996), [`float`](../../crates/fastua/src/json.rs#L1011), [`enum_value`](../../crates/fastua/src/json.rs#L1054) and [`parse_date_time`](../../crates/fastua/src/json.rs#L1088);
+- [`Transcoder::write_variant`](../../crates/fastua/src/json.rs#L432) and [`Transcoder::write_data_value`](../../crates/fastua/src/json.rs#L472) build the encoding masks from the members present.
 
 Every recursive call carries a depth, and more than 64 levels is an error: a request cannot make the transcoder overflow its stack.
 
 ### 2.6 Binary to JSON
 
-`message_to_json` mirrors it: [`Transcoder::read_structure`](../../crates/fastua/src/json.rs#L674) produces an object; `read_builtin` returns `None` for a default value so that the field is left out (compact form); [`float_value`](../../crates/fastua/src/json.rs#L1020) and [`format_date_time`](../../crates/fastua/src/json.rs#L1090) produce the special forms. Inside arrays and Variants, a default value cannot be left out (arrays are positional, a Variant must have a value) and is written explicitly. [`Transcoder::read_variant`](../../crates/fastua/src/json.rs#L823) returns the Variant's members as a map, so that [`Transcoder::read_data_value`](../../crates/fastua/src/json.rs#L870) can put them inline.
+`message_to_json` mirrors it: [`Transcoder::read_structure`](../../crates/fastua/src/json.rs#L679) produces an object; `read_builtin` returns `None` for a default value so that the field is left out (compact form); [`float_value`](../../crates/fastua/src/json.rs#L1025) and [`format_date_time`](../../crates/fastua/src/json.rs#L1095) produce the special forms. Inside arrays and Variants, a default value cannot be left out (arrays are positional, a Variant must have a value) and is written explicitly. [`Transcoder::read_variant`](../../crates/fastua/src/json.rs#L828) returns the Variant's members as a map, so that [`Transcoder::read_data_value`](../../crates/fastua/src/json.rs#L875) can put them inline.
 
 ### 2.7 NodeIds and namespaces
 
-A namespace index means nothing outside the server's namespace array, so the JSON side prefers URIs. [`Transcoder::node_id`](../../crates/fastua/src/json.rs#L559) accepts `nsu=<uri>;<identifier>` (and `ns=` or plain forms through `NodeId::parse`); [`Transcoder::node_id_string`](../../crates/fastua/src/json.rs#L927) writes the URI for every namespace but 0. `;` and `%` in a URI are percent-encoded so that the `;` separator stays unambiguous. [`Transcoder::expanded_node_id`](../../crates/fastua/src/json.rs#L576) keeps an unknown URI as a URI, and [`Transcoder::qualified_name`](../../crates/fastua/src/json.rs#L601) accepts the three forms.
+A namespace index means nothing outside the server's namespace array, so the JSON side prefers URIs. [`Transcoder::node_id`](../../crates/fastua/src/json.rs#L564) accepts `nsu=<uri>;<identifier>` (and `ns=` or plain forms through `NodeId::parse`); [`Transcoder::node_id_string`](../../crates/fastua/src/json.rs#L932) writes the URI for every namespace but 0. `;` and `%` in a URI are percent-encoded so that the `;` separator stays unambiguous. [`Transcoder::expanded_node_id`](../../crates/fastua/src/json.rs#L581) keeps an unknown URI as a URI, and [`Transcoder::qualified_name`](../../crates/fastua/src/json.rs#L606) accepts the three forms.
 
 ## 3. Exercises
 

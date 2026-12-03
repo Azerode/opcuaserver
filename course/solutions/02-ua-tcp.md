@@ -4,7 +4,7 @@
 
 ## Solution 2.1
 
-**Hello / Acknowledge** · [`Connection::hello`](../../crates/fastua/src/channel.rs#L439)
+**Hello / Acknowledge** · [`Connection::hello`](../../crates/fastua/src/channel.rs#L442)
 
 **Approach, step by step:**
 
@@ -52,7 +52,7 @@ How it works:
 
 - The names are from the **client's** point of view in the `HEL` and from the **server's** in the `ACK`: the client's ReceiveBufferSize bounds what the server sends (`send_buffer`), and its SendBufferSize bounds what the server receives (`recv_buffer`). The `ACK` therefore lists `recv_buffer` first: it is the server's receive size.
 - The protocol version is not checked: any client version ≥ 0 is accepted, and the server answers with its own (0), as §7.1.2.3 allows.
-- The ACK is a fixed 28-byte message: 8 bytes of header + 5 × 4 bytes. Writing the size as a constant is safe here; for the variable-size `ERR`, [`Connection::send_error`](../../crates/fastua/src/channel.rs#L480) writes 0 and patches the length afterwards.
+- The ACK is a fixed 28-byte message: 8 bytes of header + 5 × 4 bytes. Writing the size as a constant is safe here; for the variable-size `ERR`, [`Connection::send_error`](../../crates/fastua/src/channel.rs#L483) writes 0 and patches the length afterwards.
 - `max_response` is not a protocol field: it is what the subscription engine uses to stop adding notifications to a message before it becomes too large for this client (module 9). Computing it once here keeps that check to a comparison on the publishing path. The `chunk_body` estimate is the worst case (signature + one AES block of padding), so the bound is safe for every mode.
 - `serve` read the `HEL` with `read_chunk(MIN_BUFFER.max(self.recv_buffer))`: before negotiation, the server accepts a `HEL` up to its own buffer size.
 
@@ -62,7 +62,7 @@ How it works:
 
 ## Solution 2.2
 
-**One `recv`, many chunks** · [`Connection::fill`](../../crates/fastua/src/channel.rs#L222), [`Connection::read_chunk`](../../crates/fastua/src/channel.rs#L389)
+**One `recv`, many chunks** · [`Connection::fill`](../../crates/fastua/src/channel.rs#L225), [`Connection::read_chunk`](../../crates/fastua/src/channel.rs#L392)
 
 **Approach, step by step:**
 
@@ -122,7 +122,7 @@ How it works:
 
 ## Solution 2.3
 
-**Sequence numbers** · [`Connection::check_sequence`](../../crates/fastua/src/channel.rs#L492), [`Connection::next_sequence`](../../crates/fastua/src/channel.rs#L506)
+**Sequence numbers** · [`Connection::check_sequence`](../../crates/fastua/src/channel.rs#L495), [`Connection::next_sequence`](../../crates/fastua/src/channel.rs#L509)
 
 **Approach, step by step:**
 
@@ -162,7 +162,7 @@ How it works:
 
 ## Solution 2.4
 
-**Two tokens at once** · [`Channel::sending`](../../crates/fastua/src/channel.rs#L97), [`Connection::accept`](../../crates/fastua/src/channel.rs#L940)
+**Two tokens at once** · [`Channel::sending`](../../crates/fastua/src/channel.rs#L97), [`Connection::accept`](../../crates/fastua/src/channel.rs#L943)
 
 **Approach, step by step:**
 
@@ -205,7 +205,7 @@ How it works:
 
 ## Solution 2.5
 
-**Chunked responses** · [`Connection::send_response`](../../crates/fastua/src/channel.rs#L1032), [`Connection::too_big`](../../crates/fastua/src/channel.rs#L1077), [`write_msg_header`](../../crates/fastua/src/channel.rs#L1296)
+**Chunked responses** · [`Connection::send_response`](../../crates/fastua/src/channel.rs#L1035), [`Connection::too_big`](../../crates/fastua/src/channel.rs#L1080), [`write_msg_header`](../../crates/fastua/src/channel.rs#L1299)
 
 The heart of it is the size of one chunk's payload:
 
@@ -263,7 +263,7 @@ r?;
 How it works:
 
 - In SignAndEncrypt, everything after the first 16 bytes (header + channel id + token) is encrypted, in whole AES blocks. The encrypted part holds the 8-byte sequence header, the body, at least one padding byte and the signature, hence `encrypted − 8 − signature − 1`.
-- `chunks(max_body)` cuts the body into slices; each one goes behind its own 24-byte header and is padded, signed and encrypted on its own by [`Connection::finish_chunk`](../../crates/fastua/src/channel.rs#L1104). All chunks of the response share the request id; each has its own sequence number.
+- `chunks(max_body)` cuts the body into slices; each one goes behind its own 24-byte header and is padded, signed and encrypted on its own by [`Connection::finish_chunk`](../../crates/fastua/src/channel.rs#L1107). All chunks of the response share the request id; each has its own sequence number.
 - The recursion after a `BadResponseTooLarge` stops at one level: a ServiceFault is a few dozen bytes, which always fits in one chunk.
 - `self.out` is taken and given back (`mem::take`) because `finish_chunk` borrows `self`; the buffer, and its capacity, are reused for the next large response.
 - `large_response_is_chunked` reads 3 000 ServerStatus structures (a response of several hundred KB) and checks that all come back; `secure_channels_end_to_end` does the same on every RSA policy and mode, which exercises the three `max_body` formulas with signature and encryption.
@@ -274,7 +274,7 @@ How it works:
 
 ## Solution 2.6
 
-**Padding** · [`strip_padding`](../../crates/fastua/src/channel.rs#L1172)
+**Padding** · [`strip_padding`](../../crates/fastua/src/channel.rs#L1175)
 
 **Approach, step by step:**
 
@@ -302,7 +302,7 @@ How it works:
 - The last byte (or the one before the extra byte) gives the size; the whole region, size byte included, must repeat its low byte. `fold` with `|` accumulates every difference: the loop always runs to the end, whatever the content.
 - Example from the test: `[9, 9, 2, 2, 2]` has size 2, region of 3 bytes `2, 2, 2`, and the message is the first 2 bytes. `[9, 3, 2, 2]` claims size 2 but its region `3, 2, 2` is inconsistent: refused.
 - The extra byte exists because an RSA 4 096-bit block holds more than 255 bytes of padding. Who decides whether it is present? The size of the key used to **encrypt**: in `unprotect_asymmetric` it is the server's own key (`pki.key.size_bytes() > 256`); symmetric chunks never have it (`false`).
-- A wrong padding is reported as `BadSecurityChecksFailed` like every other cryptographic failure ([`checks_failed`](../../crates/fastua/src/channel.rs#L173)): telling the client *which* check failed would help a padding-oracle attack.
+- A wrong padding is reported as `BadSecurityChecksFailed` like every other cryptographic failure ([`checks_failed`](../../crates/fastua/src/channel.rs#L175)): telling the client *which* check failed would help a padding-oracle attack.
 
 **Common mistakes:**
 
@@ -310,7 +310,7 @@ How it works:
 
 ## Solution 2.7
 
-**Reassembling a chunked request** · [`Connection::message`](../../crates/fastua/src/channel.rs#L956)
+**Reassembling a chunked request** · [`Connection::message`](../../crates/fastua/src/channel.rs#L959)
 
 **Approach, step by step:**
 

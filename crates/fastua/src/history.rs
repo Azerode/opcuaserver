@@ -68,6 +68,8 @@ struct Store {
     rewrite: bool,
 }
 
+/// History of one variable: lock-free staging of new values, then a
+/// bounded store.
 pub struct History {
     kind: u8,
     stage: Stage,
@@ -362,6 +364,7 @@ fn bound_missing(ts: i64) -> Sample {
 }
 
 impl History {
+    /// History of values of built-in type `kind`, keeping at most `capacity`.
     pub fn new(kind: u8, capacity: usize) -> History {
         let cap = capacity.max(1);
         History {
@@ -458,10 +461,12 @@ impl History {
         drop(self.lock());
     }
 
+    /// Built-in type of the values.
     pub fn kind(&self) -> u8 {
         self.kind
     }
 
+    /// Changes the capacity, dropping the oldest values beyond it.
     #[cold]
     pub fn set_capacity(&self, capacity: usize) {
         let mut st = self.lock();
@@ -530,10 +535,12 @@ impl History {
         rewrite
     }
 
+    /// Number of stored values.
     pub fn len(&self) -> usize {
         self.lock().raw.len()
     }
 
+    /// True when no value is stored.
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }

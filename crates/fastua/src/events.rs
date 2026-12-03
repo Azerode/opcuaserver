@@ -153,6 +153,7 @@ use crate::types::status::{
 };
 use types::*;
 
+/// An event type of namespace 0 and the fields it adds to its parent.
 pub struct EventTypeDef {
     pub id: u32,
     pub name: &'static str,
@@ -455,7 +456,7 @@ pub const EVENT_TYPES: &[EventTypeDef] = &[
     },
 ];
 
-fn def(id: u32) -> Option<&'static EventTypeDef> {
+fn event_type(id: u32) -> Option<&'static EventTypeDef> {
     EVENT_TYPES.iter().find(|t| t.id == id)
 }
 
@@ -465,7 +466,7 @@ pub fn is_subtype(mut t: u32, of: u32) -> bool {
         if t == of {
             return true;
         }
-        match def(t) {
+        match event_type(t) {
             Some(d) if d.id != BASE_EVENT_TYPE => t = d.parent,
             _ => return false,
         }
@@ -487,7 +488,7 @@ fn field(t: u32, name: &str) -> Option<u32> {
 /// Field declaration named `name` on `t` or one of its supertypes.
 fn declared(mut t: u32, name: &str) -> Option<u32> {
     loop {
-        let d = def(t)?;
+        let d = event_type(t)?;
         if let Some(f) = d.fields.iter().find(|f| f.1 == name) {
             return Some(f.0);
         }
@@ -500,6 +501,7 @@ fn declared(mut t: u32, name: &str) -> Option<u32> {
 
 // ---------------------------------------------------------------- events
 
+/// An event: its type and the values of its fields.
 pub struct Event {
     pub type_id: u32,
     /// (field declaration, value)
@@ -543,11 +545,13 @@ impl Event {
         }
     }
 
+    /// The event with one more field value.
     pub fn with(mut self, decl: u32, v: Variant) -> Event {
         self.fields.push((decl, v));
         self
     }
 
+    /// Value of field declaration `decl`, if set.
     pub fn get(&self, decl: u32) -> Option<&Variant> {
         self.fields.iter().find(|f| f.0 == decl).map(|f| &f.1)
     }
@@ -566,6 +570,8 @@ fn salt() -> u64 {
 /// Events kept for subscriptions that have not pulled them yet.
 const RING: usize = 4096;
 
+/// Fan-out of events to subscriptions: a ring of the last events, read by
+/// each event item at its own pace, plus the event history.
 #[derive(Default)]
 pub struct EventBus {
     /// Number of events ever emitted.
@@ -578,6 +584,7 @@ pub struct EventBus {
     history_capacity: AtomicUsize,
 }
 
+/// Events kept for HistoryRead, with sequence numbers.
 #[derive(Default)]
 pub struct EventHistory {
     /// Sequence number of the next event recorded.
@@ -613,11 +620,13 @@ impl EventBus {
         f(&self.history.lock().unwrap_or_else(|e| e.into_inner()))
     }
 
+    /// Number of events ever emitted (position of the next one in the ring).
     #[inline]
     pub fn head(&self) -> u64 {
         self.head.load(Ordering::Acquire)
     }
 
+    /// Publishes `ev` to subscribers and history; free when nobody listens.
     pub fn emit(&self, ev: Event) {
         let listeners = self.subscribers.load(Ordering::Relaxed) > 0;
         let capacity = self.history_capacity.load(Ordering::Relaxed);
@@ -720,6 +729,7 @@ struct Element {
     operands: Vec<Operand>,
 }
 
+/// A parsed EventFilter: select clauses and where clause.
 #[derive(Debug, Default, PartialEq)]
 pub struct EventFilter {
     select: Vec<Field>,
@@ -735,10 +745,12 @@ pub struct FilterResult {
 }
 
 impl FilterResult {
+    /// True when every clause and element is valid.
     pub fn is_good(&self) -> bool {
         self.select.iter().all(|&s| s == status::GOOD) && self.elements.iter().all(|e| e.0 == status::GOOD)
     }
 
+    /// Encodes the EventFilterResult extension object.
     pub fn write(&self, w: &mut Writer) {
         let at = w.begin_extension_object(EVENT_FILTER_RESULT_ENCODING);
         w.i32(self.select.len() as i32);
@@ -768,7 +780,7 @@ fn read_simple_operand(r: &mut Reader) -> DResult<Result<Field, u32>> {
     let _index_range = r.str()?;
     let type_id = match type_def {
         NodeId::Numeric(0, 0) => BASE_EVENT_TYPE,
-        NodeId::Numeric(0, t) if def(t).is_some() => t,
+        NodeId::Numeric(0, t) if event_type(t).is_some() => t,
         _ => return Ok(Err(BAD_TYPE_DEFINITION_INVALID)),
     };
     if path.iter().any(|q| q.name.is_empty()) {
@@ -963,6 +975,7 @@ fn like(s: &[char], p: &[char]) -> bool {
 }
 
 impl EventFilter {
+    /// Number of select clauses (fields per event notification).
     pub fn select_len(&self) -> usize {
         self.select.len()
     }
@@ -1062,6 +1075,8 @@ impl EventFilter {
 
 // ---------------------------------------------------------------- monitored items
 
+/// A monitored item of the EventNotifier attribute, with its queue of
+/// event field lists.
 pub struct EventItem {
     pub id: u32,
     /// Id of the subscription holding the item (targeted events).
@@ -1080,6 +1095,7 @@ pub struct EventItem {
 }
 
 impl EventItem {
+    /// A new event item with an empty queue.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         id: u32,
@@ -1115,11 +1131,13 @@ impl EventItem {
         self.mode == crate::subscription::MODE_REPORTING && !self.queue.is_empty()
     }
 
+    /// Drops the queued events.
     pub fn clear(&mut self) {
         self.queue.clear();
         self.overflowed = false;
     }
 
+    /// Changes the queue size, discarding events as the policy says.
     pub fn resize(&mut self, queue_size: usize, discard_oldest: bool) {
         self.queue_size = queue_size;
         self.discard_oldest = discard_oldest;

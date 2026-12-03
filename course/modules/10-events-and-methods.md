@@ -48,27 +48,27 @@ An event item has a queue (the server picks a default when the client asks for 0
 
 ### 2.1 Event types as a table
 
-The event types fastua uses are a static table, [`EVENT_TYPES`](../../crates/fastua/src/events.rs#L165) of [`EventTypeDef`](../../crates/fastua/src/events.rs#L156): id, name, parent, and the fields each type declares, with their declaration ids. [`is_subtype`](../../crates/fastua/src/events.rs#L463) walks the parents; [`declared`](../../crates/fastua/src/events.rs#L488) finds a field on a type or a supertype; [`field`](../../crates/fastua/src/events.rs#L478) also looks in subtypes, like other stacks do when a client selects `SessionId` with `BaseEventType` as type definition: the value is then null for events that do not have it.
+The event types fastua uses are a static table, [`EVENT_TYPES`](../../crates/fastua/src/events.rs#L166) of [`EventTypeDef`](../../crates/fastua/src/events.rs#L157): id, name, parent, and the fields each type declares, with their declaration ids. [`is_subtype`](../../crates/fastua/src/events.rs#L464) walks the parents; [`declared`](../../crates/fastua/src/events.rs#L489) finds a field on a type or a supertype; [`field`](../../crates/fastua/src/events.rs#L479) also looks in subtypes, like other stacks do when a client selects `SessionId` with `BaseEventType` as type definition: the value is then null for events that do not have it.
 
 ### 2.2 Events
 
-An [`Event`](../../crates/fastua/src/events.rs#L503) is a type id and a list of `(declaration id, value)`. [`Event::new`](../../crates/fastua/src/events.rs#L516) fills the BaseEventType fields; the EventId is 16 bytes, a process-wide counter and the time XORed with a random salt (two server runs never produce the same id).
+An [`Event`](../../crates/fastua/src/events.rs#L505) is a type id and a list of `(declaration id, value)`. [`Event::new`](../../crates/fastua/src/events.rs#L518) fills the BaseEventType fields; the EventId is 16 bytes, a process-wide counter and the time XORed with a random salt (two server runs never produce the same id).
 
 ### 2.3 The event bus
 
-[`EventBus`](../../crates/fastua/src/events.rs#L570) is shared by every address space snapshot. [`EventBus::emit`](../../crates/fastua/src/events.rs#L621) returns at once when nobody listens and no event history is kept (`subscribers` and `history_capacity` are atomics). Otherwise it appends the event to a ring of the last 4 096 events and increments `head`, the number of events ever emitted. Event items do not register callbacks: each keeps a **cursor** (the `head` it has seen) and, when its subscription is serviced, [`EventBus::since`](../../crates/fastua/src/events.rs#L649) hands it the events after the cursor and tells it if some were lost (the ring moved past its cursor). An emitter takes one lock; a subscriber takes it only when `head` moved.
+[`EventBus`](../../crates/fastua/src/events.rs#L576) is shared by every address space snapshot. [`EventBus::emit`](../../crates/fastua/src/events.rs#L630) returns at once when nobody listens and no event history is kept (`subscribers` and `history_capacity` are atomics). Otherwise it appends the event to a ring of the last 4 096 events and increments `head`, the number of events ever emitted. Event items do not register callbacks: each keeps a **cursor** (the `head` it has seen) and, when its subscription is serviced, [`EventBus::since`](../../crates/fastua/src/events.rs#L658) hands it the events after the cursor and tells it if some were lost (the ring moved past its cursor). An emitter takes one lock; a subscriber takes it only when `head` moved.
 
 ### 2.4 Parsing the filter
 
-[`parse_filter`](../../crates/fastua/src/events.rs#L804) decodes the EventFilter body into an [`EventFilter`](../../crates/fastua/src/events.rs#L724) and a [`FilterResult`](../../crates/fastua/src/events.rs#L731). Fields are resolved **once**, here, into a [`Field`](../../crates/fastua/src/events.rs#L695) `{type_id, decl}` by [`read_simple_operand`](../../crates/fastua/src/events.rs#L764): at evaluation time, reading a field is a lookup by declaration id, not by name. Element operands may only point **forward** (`idx > i`): the expression is a tree, with no cycles and a recursion depth bounded by the number of elements. `Cast`, `InView` and `RelatedTo` are reported as unsupported. Only undecodable input is an `Err`; every semantic problem is a status in the result, and `services::subscription` turns a result that is not all Good into `BadEventFilterInvalid` for the item.
+[`parse_filter`](../../crates/fastua/src/events.rs#L816) decodes the EventFilter body into an [`EventFilter`](../../crates/fastua/src/events.rs#L734) and a [`FilterResult`](../../crates/fastua/src/events.rs#L741). Fields are resolved **once**, here, into a [`Field`](../../crates/fastua/src/events.rs#L704) `{type_id, decl}` by [`read_simple_operand`](../../crates/fastua/src/events.rs#L776): at evaluation time, reading a field is a lookup by declaration id, not by name. Element operands may only point **forward** (`idx > i`): the expression is a tree, with no cycles and a recursion depth bounded by the number of elements. `Cast`, `InView` and `RelatedTo` are reported as unsupported. Only undecodable input is an `Err`; every semantic problem is a status in the result, and `services::subscription` turns a result that is not all Good into `BadEventFilterInvalid` for the item.
 
 ### 2.5 Evaluating
 
-[`EventFilter::eval`](../../crates/fastua/src/events.rs#L986) returns `Option<Variant>`, with `None` as null. Comparisons go through [`compare`](../../crates/fastua/src/events.rs#L888), which widens numbers to `f64` (so `Severity >= 500` works with a `UInt16` field and an `Int32` literal), and compares booleans, dates, status codes and strings (including the text of LocalizedText and the name of QualifiedName). [`like`](../../crates/fastua/src/events.rs#L934) implements `%`, `_`, `[set]`, `[^set]` and ranges `[a-c]` recursively on `char` slices.
+[`EventFilter::eval`](../../crates/fastua/src/events.rs#L999) returns `Option<Variant>`, with `None` as null. Comparisons go through [`compare`](../../crates/fastua/src/events.rs#L900), which widens numbers to `f64` (so `Severity >= 500` works with a `UInt16` field and an `Int32` literal), and compares booleans, dates, status codes and strings (including the text of LocalizedText and the name of QualifiedName). [`like`](../../crates/fastua/src/events.rs#L946) implements `%`, `_`, `[set]`, `[^set]` and ranges `[a-c]` recursively on `char` slices.
 
 ### 2.6 Event items
 
-An [`EventItem`](../../crates/fastua/src/events.rs#L1065) has a queue of field lists (`Box<[Variant]>`, the selected fields already extracted) and a cursor. [`EventItem::poll`](../../crates/fastua/src/events.rs#L1136), called when its subscription samples (module 9), pulls new events from the bus, keeps those meant for it (a ConditionRefresh targets one subscription, module 13) that pass the where clause, and queues their fields with [`EventItem::push`](../../crates/fastua/src/events.rs#L1165). Events lost on the bus are reported with [`EventItem::overflow`](../../crates/fastua/src/events.rs#L1191). `overflowed` remembers that an overflow event is in the queue.
+An [`EventItem`](../../crates/fastua/src/events.rs#L1080) has a queue of field lists (`Box<[Variant]>`, the selected fields already extracted) and a cursor. [`EventItem::poll`](../../crates/fastua/src/events.rs#L1154), called when its subscription samples (module 9), pulls new events from the bus, keeps those meant for it (a ConditionRefresh targets one subscription, module 13) that pass the where clause, and queues their fields with [`EventItem::push`](../../crates/fastua/src/events.rs#L1183). Events lost on the bus are reported with [`EventItem::overflow`](../../crates/fastua/src/events.rs#L1209). `overflowed` remembers that an overflow event is in the queue.
 
 ### 2.7 Call
 
@@ -96,14 +96,14 @@ Each concept of this module and the exercises where you write its code.
 
 **Type hierarchy and field lookup** · ★☆☆ · `events.rs`
 
-Write `is_subtype(t, of)`, `declared(t, name)` and `field(t, name)`, following §2.1, with `def(id)`. Stop at `BaseEventType`.
+Write `is_subtype(t, of)`, `declared(t, name)` and `field(t, name)`, following §2.1, with `event_type(id)`. Stop at `BaseEventType`.
 
 **Why it matters.** A client subscribes to events by naming fields on a type (`BaseEventType/Message`, `AlarmConditionType/ActiveState/Id`). The server must find each field on that type or its supertypes, and decide whether an event is of a given type: everything else in the event engine relies on these three lookups.
 
 **Before you start**, read:
 
 - §1.1 and §2.1 (event types as a table);
-- `EVENT_TYPES`, `EventTypeDef` and the helper `def(id)` in `events.rs`.
+- `EVENT_TYPES`, `EventTypeDef` and the helper `event_type(id)` in `events.rs`.
 
 **Pitfalls:**
 

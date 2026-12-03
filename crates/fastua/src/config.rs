@@ -128,6 +128,7 @@ fn default_true() -> bool {
     true
 }
 
+/// One namespace file: URI, display name and groups of variables.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NamespaceConfig {
     pub source: PathBuf,
@@ -136,12 +137,14 @@ pub struct NamespaceConfig {
     pub groups: Vec<GroupConfig>,
 }
 
+/// A folder of variables.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GroupConfig {
     pub name: String,
     pub items: Vec<ItemConfig>,
 }
 
+/// A configured variable.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ItemConfig {
     pub name: String,
@@ -182,6 +185,8 @@ pub fn parse_type(name: &str) -> Option<u8> {
     })
 }
 
+/// Parses and validates one namespace file; errors name the file and,
+/// when relevant, the item.
 pub fn parse_file(path: &Path, text: &str) -> Result<NamespaceConfig, String> {
     let raw: RawFile = serde_json::from_str(text).map_err(|e| format!("{}: {e}", path.display()))?;
     if raw.namespace.trim().is_empty() {

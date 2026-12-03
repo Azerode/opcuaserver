@@ -18,6 +18,7 @@ use aws_lc_rs::{aead, agreement, digest, hkdf, hmac, rand, signature};
 pub const IV_LEN: usize = 12;
 pub const TAG_LEN: usize = 16;
 
+/// Elliptic curve of an ECC suite.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Curve {
     NistP256,
@@ -25,6 +26,7 @@ pub enum Curve {
     Curve25519,
 }
 
+/// Symmetric algorithms of an ECC suite.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Cipher {
     AesGcm,
@@ -84,6 +86,7 @@ impl Suite {
         }
     }
 
+    /// The SecurityPolicy URI.
     pub fn uri(self) -> &'static str {
         use {Cipher::*, Curve::*};
         match (self.curve, self.cipher) {
@@ -100,6 +103,7 @@ impl Suite {
         }
     }
 
+    /// The suite of an ECC_* SecurityPolicy URI.
     pub fn from_uri(uri: &str) -> Option<Suite> {
         Suite::every().find(|s| s.uri() == uri)
     }
@@ -130,6 +134,7 @@ impl Suite {
         }
     }
 
+    /// Symmetric key length in bytes.
     pub fn sym_key_len(self) -> usize {
         match (self.curve, self.cipher) {
             (Curve::NistP384, _) | (_, Cipher::ChaChaPoly) => 32,
@@ -208,6 +213,7 @@ pub enum SigningKey {
 }
 
 impl SigningKey {
+    /// ECDSA (NIST curves) or Ed25519 key from PKCS#8 DER.
     pub fn from_pkcs8(curve: Curve, der: &[u8]) -> CResult<SigningKey> {
         Ok(match curve {
             Curve::NistP256 => SigningKey::Ecdsa(
@@ -224,6 +230,7 @@ impl SigningKey {
         })
     }
 
+    /// Signs `data` (ECDSA fixed-length r|s, or Ed25519).
     pub fn sign(&self, data: &[u8]) -> CResult<Vec<u8>> {
         match self {
             SigningKey::Ecdsa(k) => Ok(k.sign(&rand::SystemRandom::new(), data)?.as_ref().to_vec()),
@@ -240,6 +247,7 @@ pub struct Ephemeral {
 }
 
 impl Ephemeral {
+    /// A fresh ephemeral key pair for the suite's key agreement.
     pub fn generate(suite: Suite) -> CResult<Ephemeral> {
         let key = agreement::EphemeralPrivateKey::generate(suite.agreement(), &rand::SystemRandom::new())?;
         let pk = key.compute_public_key()?;
@@ -409,6 +417,7 @@ impl Cbc {
         Ok(())
     }
 
+    /// AES-CBC decryption in place; `data` must be whole blocks.
     #[inline]
     pub fn decrypt(&self, data: &mut [u8]) -> CResult<()> {
         if data.len() % CBC_BLOCK != 0 {
@@ -440,6 +449,7 @@ impl CbcKeys {
         Ok(CbcKeys { mac: hmac::Key::new(alg, &material[..s]), sig_len: s, cbc })
     }
 
+    /// HMAC length in bytes.
     #[inline]
     pub fn sig_len(&self) -> usize {
         self.sig_len
@@ -462,11 +472,13 @@ impl CbcKeys {
         aws_lc_rs::constant_time::verify_slices_are_equal(expected.as_ref(), sig).is_ok()
     }
 
+    /// AES-CBC encryption in place.
     #[inline]
     pub fn encrypt(&self, data: &mut [u8]) -> CResult<()> {
         self.cbc.as_ref().ok_or(CryptoError)?.encrypt(data)
     }
 
+    /// AES-CBC decryption in place.
     #[inline]
     pub fn decrypt(&self, data: &mut [u8]) -> CResult<()> {
         self.cbc.as_ref().ok_or(CryptoError)?.decrypt(data)

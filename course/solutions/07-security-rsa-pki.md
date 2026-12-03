@@ -4,7 +4,7 @@
 
 ## Solution 7.1
 
-**P_SHA256** · [`p_sha256`](../../crates/fastua/src/crypto.rs#L253)
+**P_SHA256** · [`p_sha256`](../../crates/fastua/src/crypto.rs#L267)
 
 **Approach, step by step:**
 
@@ -43,7 +43,7 @@ How it works:
 
 ## Solution 7.2
 
-**Channel keys** · [`SymKeys::derive`](../../crates/fastua/src/crypto.rs#L434), [`ChannelKeys::derive`](../../crates/fastua/src/crypto.rs#L497)
+**Channel keys** · [`SymKeys::derive`](../../crates/fastua/src/crypto.rs#L449), [`ChannelKeys::derive`](../../crates/fastua/src/crypto.rs#L516)
 
 **Approach, step by step:**
 
@@ -87,7 +87,7 @@ How it works:
 
 ## Solution 7.3
 
-**HMAC-SHA256 with precomputed states** · [`HmacSha256::new`](../../crates/fastua/src/crypto.rs#L356), [`HmacSha256::mac`](../../crates/fastua/src/crypto.rs#L370)
+**HMAC-SHA256 with precomputed states** · [`HmacSha256::new`](../../crates/fastua/src/crypto.rs#L371), [`HmacSha256::mac`](../../crates/fastua/src/crypto.rs#L385)
 
 **Approach, step by step:**
 
@@ -179,7 +179,7 @@ How it works:
 
 ## Solution 7.4
 
-**Padding** · [`padding`](../../crates/fastua/src/crypto.rs#L531)
+**Padding** · [`padding`](../../crates/fastua/src/crypto.rs#L553)
 
 **Approach, step by step:**
 
@@ -210,7 +210,7 @@ How it works:
 
 ## Solution 7.5
 
-**RSA-OAEP in blocks** · [`Policy::asym_encrypt`](../../crates/fastua/src/crypto.rs#L216), [`Policy::asym_decrypt`](../../crates/fastua/src/crypto.rs#L232)
+**RSA-OAEP in blocks** · [`Policy::asym_encrypt`](../../crates/fastua/src/crypto.rs#L230), [`Policy::asym_decrypt`](../../crates/fastua/src/crypto.rs#L246)
 
 **Approach, step by step:**
 
@@ -264,7 +264,7 @@ How it works:
 
 ## Solution 7.6
 
-**Checking an OpenSecureChannel** · [`Connection::unprotect_asymmetric`](../../crates/fastua/src/channel.rs#L527)
+**Checking an OpenSecureChannel** · [`Connection::unprotect_asymmetric`](../../crates/fastua/src/channel.rs#L530)
 
 **Approach, step by step:**
 
@@ -393,7 +393,7 @@ How it works:
 
 ## Solution 7.8
 
-**Validating a chain** · [`TrustStore::validate`](../../crates/fastua/src/pki.rs#L236), [`build_chain`](../../crates/fastua/src/pki.rs#L268), [`check_usage`](../../crates/fastua/src/pki.rs#L293), [`check_revocation`](../../crates/fastua/src/pki.rs#L317)
+**Validating a chain** · [`TrustStore::validate`](../../crates/fastua/src/pki.rs#L240), [`build_chain`](../../crates/fastua/src/pki.rs#L272), [`check_usage`](../../crates/fastua/src/pki.rs#L297), [`check_revocation`](../../crates/fastua/src/pki.rs#L321)
 
 The chain building and trust steps:
 

@@ -18,6 +18,8 @@ use secure::{ClientKey, Secure};
 use std::io::{self, Read, Write};
 use std::net::TcpStream;
 
+/// Minimal UA TCP client for tests and benchmarks: one secure channel,
+/// one session.
 pub struct Client {
     stream: TcpStream,
     channel_id: u32,
@@ -46,6 +48,7 @@ fn invalid(msg: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, msg.to_string())
 }
 
+/// Skips a ResponseHeader and returns its ServiceResult.
 pub fn skip_response_header(r: &mut Reader) -> crate::codec::DResult<u32> {
     r.i64()?;
     r.u32()?;
@@ -282,6 +285,7 @@ impl Client {
         self.read_response()
     }
 
+    /// CloseSession (deleting subscriptions); errors are ignored.
     pub fn close(mut self) -> io::Result<()> {
         let _ = self.call(ids::CLOSE_SESSION_REQUEST, |w| w.bool(true));
         Ok(())

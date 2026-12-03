@@ -4,7 +4,7 @@
 
 ## Solution 5.1
 
-**The RequestHeader** · [`RequestHeader::decode`](../../crates/fastua/src/services/mod.rs#L77)
+**The RequestHeader** · [`RequestHeader::decode`](../../crates/fastua/src/services/mod.rs#L83)
 
 **Approach, step by step:**
 
@@ -59,7 +59,7 @@ How it works:
 
 ## Solution 5.2
 
-**Responses and faults** · [`write_response_header`](../../crates/fastua/src/services/mod.rs#L126), [`begin_raw`](../../crates/fastua/src/services/mod.rs#L142), [`write_fault`](../../crates/fastua/src/services/mod.rs#L157)
+**Responses and faults** · [`write_response_header`](../../crates/fastua/src/services/mod.rs#L133), [`begin_raw`](../../crates/fastua/src/services/mod.rs#L149), [`write_fault`](../../crates/fastua/src/services/mod.rs#L165)
 
 **Approach, step by step:**
 
@@ -95,7 +95,7 @@ How it works:
 
 ## Solution 5.3
 
-**The dispatcher** · [`dispatch`](../../crates/fastua/src/services/mod.rs#L166)
+**The dispatcher** · [`dispatch`](../../crates/fastua/src/services/mod.rs#L174)
 
 **Approach, step by step:**
 
@@ -140,7 +140,7 @@ How it works:
 
 ## Solution 5.4
 
-**The session of a request** · [`session_ref`](../../crates/fastua/src/services/mod.rs#L254), [`check_count`](../../crates/fastua/src/services/mod.rs#L280)
+**The session of a request** · [`session_ref`](../../crates/fastua/src/services/mod.rs#L262), [`check_count`](../../crates/fastua/src/services/mod.rs#L288)
 
 **Approach, step by step:**
 
@@ -181,7 +181,7 @@ How it works:
 
 ## Solution 5.5
 
-**The session table and its sweeper** · [`Server::create_session`](../../crates/fastua/src/server.rs#L591), [`Server::remove_session`](../../crates/fastua/src/server.rs#L634), [`Server::expire_sessions`](../../crates/fastua/src/server.rs#L642)
+**The session table and its sweeper** · [`Server::create_session`](../../crates/fastua/src/server.rs#L607), [`Server::remove_session`](../../crates/fastua/src/server.rs#L652), [`Server::expire_sessions`](../../crates/fastua/src/server.rs#L660)
 
 The sweeper is the interesting part:
 
@@ -236,7 +236,7 @@ How it works:
 
 ## Solution 5.6
 
-**Passwords** · [`hash_password`](../../crates/fastua/src/users.rs#L73), [`Users::load`](../../crates/fastua/src/users.rs#L83), [`Users::authenticate`](../../crates/fastua/src/users.rs#L110)
+**Passwords** · [`hash_password`](../../crates/fastua/src/users.rs#L75), [`Users::load`](../../crates/fastua/src/users.rs#L86), [`Users::authenticate`](../../crates/fastua/src/users.rs#L114)
 
 **Approach, step by step:**
 

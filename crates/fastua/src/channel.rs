@@ -102,6 +102,8 @@ impl Channel {
     }
 }
 
+/// One UA TCP connection: Hello/Acknowledge, secure channel state and
+/// the buffers reused for every message.
 pub struct Connection<'a> {
     server: &'a Arc<Server>,
     stream: TcpStream,
@@ -174,6 +176,7 @@ fn checks_failed(reason: &'static str) -> Fatal {
     Fatal::Protocol(status::BAD_SECURITY_CHECKS_FAILED, reason)
 }
 
+/// Serves one accepted TCP connection until it closes.
 pub fn run(server: &Arc<Server>, stream: TcpStream) -> io::Result<()> {
     let limits = server.limits().clone();
     stream.set_read_timeout(Some(limits.hello_timeout))?;

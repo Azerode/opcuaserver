@@ -94,31 +94,31 @@ SenderCertificate may carry a chain: the DER encodings of the leaf and its CAs, 
 
 ### 2.1 The policy object
 
-[`Policy`](../../crates/fastua/src/crypto.rs#L34) is a small `Copy` enum whose methods answer every "which algorithm" question: [`sym_encryption_key_len`](../../crates/fastua/src/crypto.rs#L154) (16 for Aes128, 32 otherwise), [`oaep_overhead`](../../crates/fastua/src/crypto.rs#L147) (42 or 66), [`asym_signature_uri`](../../crates/fastua/src/crypto.rs#L123), [`nonce_len`](../../crates/fastua/src/crypto.rs#L177)… The code that builds and checks chunks never matches on policy names. All primitives come from aws-lc-rs, except HMAC-SHA256, which fastua computes itself (§2.3).
+[`Policy`](../../crates/fastua/src/crypto.rs#L35) is a small `Copy` enum whose methods answer every "which algorithm" question: [`sym_encryption_key_len`](../../crates/fastua/src/crypto.rs#L165) (16 for Aes128, 32 otherwise), [`oaep_overhead`](../../crates/fastua/src/crypto.rs#L157) (42 or 66), [`asym_signature_uri`](../../crates/fastua/src/crypto.rs#L132), [`nonce_len`](../../crates/fastua/src/crypto.rs#L189)… The code that builds and checks chunks never matches on policy names. All primitives come from aws-lc-rs, except HMAC-SHA256, which fastua computes itself (§2.3).
 
 ### 2.2 Key derivation
 
-[`SymKeys::derive`](../../crates/fastua/src/crypto.rs#L434) runs `p_sha256(secret, seed, 32 + keyLen + 16)` once and cuts the output into the signing key, the encryption key and the IV. It prepares everything a chunk needs: the HMAC states (§2.3) and the AES key schedules of both directions (`EncryptingKey`, `DecryptingKey`). [`ChannelKeys`](../../crates/fastua/src/crypto.rs#L489) holds the two sides from the server's point of view: `remote` (the client's keys, used to verify and decrypt what arrives) and `local` (the server's keys, used to sign and encrypt what leaves).
+[`SymKeys::derive`](../../crates/fastua/src/crypto.rs#L449) runs `p_sha256(secret, seed, 32 + keyLen + 16)` once and cuts the output into the signing key, the encryption key and the IV. It prepares everything a chunk needs: the HMAC states (§2.3) and the AES key schedules of both directions (`EncryptingKey`, `DecryptingKey`). [`ChannelKeys`](../../crates/fastua/src/crypto.rs#L506) holds the two sides from the server's point of view: `remote` (the client's keys, used to verify and decrypt what arrives) and `local` (the server's keys, used to sign and encrypt what leaves).
 
 ### 2.3 HMAC with precomputed states
 
-HMAC is `H((K ⊕ opad) | H((K ⊕ ipad) | message))`. The key blocks `K ⊕ ipad` and `K ⊕ opad` are 64 bytes, exactly one SHA-256 block, and they never change for a channel key. [`HmacSha256`](../../crates/fastua/src/crypto.rs#L273) stores the SHA-256 state **after** compressing each of them (`inner`, `outer`: eight `u32` each). A MAC then starts from `inner`, compresses the message, adds the SHA-256 padding by hand (its length counts the 64 bytes of the key block already hashed), and finishes with one compression of the 32-byte inner digest from `outer`. For a 100-byte message that is 3 compressions instead of 5. The compression function is `sha2::compress256`, which uses SHA-NI on x86 and the SHA-2 instructions on aarch64.
+HMAC is `H((K ⊕ opad) | H((K ⊕ ipad) | message))`. The key blocks `K ⊕ ipad` and `K ⊕ opad` are 64 bytes, exactly one SHA-256 block, and they never change for a channel key. [`HmacSha256`](../../crates/fastua/src/crypto.rs#L287) stores the SHA-256 state **after** compressing each of them (`inner`, `outer`: eight `u32` each). A MAC then starts from `inner`, compresses the message, adds the SHA-256 padding by hand (its length counts the 64 bytes of the key block already hashed), and finishes with one compression of the 32-byte inner digest from `outer`. For a 100-byte message that is 3 compressions instead of 5. The compression function is `sha2::compress256`, which uses SHA-NI on x86 and the SHA-2 instructions on aarch64.
 
 `mac` takes the message as a list of slices (`parts`): the receiver authenticates the saved 8-byte message header and the rest of the chunk without copying them together.
 
 ### 2.4 Padding
 
-[`padding`](../../crates/fastua/src/crypto.rs#L531)`(plain_len, signature_len, block, extra)` returns the padding size (the value written in `PaddingSize`) and the total number of bytes it adds (the size bytes included). The same function serves the symmetric case (`block = 16`, never `extra`) and the asymmetric one (`block` = OAEP plain-text block, `extra` when the receiver's key exceeds 256 bytes). [`strip_padding`](../../crates/fastua/src/channel.rs#L1172) (exercise 2.6) is the receiving side.
+[`padding`](../../crates/fastua/src/crypto.rs#L553)`(plain_len, signature_len, block, extra)` returns the padding size (the value written in `PaddingSize`) and the total number of bytes it adds (the size bytes included). The same function serves the symmetric case (`block = 16`, never `extra`) and the asymmetric one (`block` = OAEP plain-text block, `extra` when the receiver's key exceeds 256 bytes). [`strip_padding`](../../crates/fastua/src/channel.rs#L1175) (exercise 2.6) is the receiving side.
 
 ### 2.5 RSA-OAEP in blocks
 
-[`Policy::asym_encrypt`](../../crates/fastua/src/crypto.rs#L216) cuts the plain text into blocks of `keyBytes − overhead` and appends one full `keyBytes` cipher block for each. [`Policy::asym_decrypt`](../../crates/fastua/src/crypto.rs#L232) requires a whole number of cipher blocks and appends the plain text of each. The SHA-1 OAEP of Basic256Sha256 and Aes128 is the one aws-lc-rs calls `OAEP_SHA1_MGF1SHA1`; it is still safe for encryption (the SHA-1 weakness is collisions, which OAEP does not depend on).
+[`Policy::asym_encrypt`](../../crates/fastua/src/crypto.rs#L230) cuts the plain text into blocks of `keyBytes − overhead` and appends one full `keyBytes` cipher block for each. [`Policy::asym_decrypt`](../../crates/fastua/src/crypto.rs#L246) requires a whole number of cipher blocks and appends the plain text of each. The SHA-1 OAEP of Basic256Sha256 and Aes128 is the one aws-lc-rs calls `OAEP_SHA1_MGF1SHA1`; it is still safe for encryption (the SHA-1 weakness is collisions, which OAEP does not depend on).
 
 ### 2.6 Checking an OpenSecureChannel
 
-[`Connection::unprotect_open`](../../crates/fastua/src/channel.rs#L643) reads the asymmetric header, picks the policy (it must be enabled on an endpoint, and must not change on a renewal), then calls [`Connection::unprotect_asymmetric`](../../crates/fastua/src/channel.rs#L527), which checks in this order:
+[`Connection::unprotect_open`](../../crates/fastua/src/channel.rs#L646) reads the asymmetric header, picks the policy (it must be enabled on an endpoint, and must not change on a renewal), then calls [`Connection::unprotect_asymmetric`](../../crates/fastua/src/channel.rs#L530), which checks in this order:
 
-1. a SenderCertificate is present, and it passes [`Pki::validate_application`](../../crates/fastua/src/pki.rs#L466) (the failure code is sent to the client in an ERR message);
+1. a SenderCertificate is present, and it passes [`Pki::validate_application`](../../crates/fastua/src/pki.rs#L471) (the failure code is sent to the client in an ERR message);
 2. its key size is within the policy's 2048 to 4096 bits;
 3. the thumbprint is the server's own certificate thumbprint (the client encrypted for **this** server);
 4. on a renewal, the certificate is the one of the channel;
@@ -130,19 +130,19 @@ Cheap checks come first: an attacker without a trusted certificate costs the ser
 
 ### 2.7 Symmetric chunks
 
-On receive, [`Connection::unprotect`](../../crates/fastua/src/channel.rs#L852) decrypts in place (`SignAndEncrypt`), verifies the HMAC with `verify_parts(&[&self.hdr, &rx[..end]], sig)` in constant time, then strips the padding. On send, [`Connection::finish_chunk`](../../crates/fastua/src/channel.rs#L1104) appends the padding, writes the header (whose size field must include the signature), signs, appends the signature and encrypts in place. Nothing is allocated: the measured cost is about 290 ns per Read in Sign and 410 ns in SignAndEncrypt ([Performance](../../docs/performance.md)).
+On receive, [`Connection::unprotect`](../../crates/fastua/src/channel.rs#L855) decrypts in place (`SignAndEncrypt`), verifies the HMAC with `verify_parts(&[&self.hdr, &rx[..end]], sig)` in constant time, then strips the padding. On send, [`Connection::finish_chunk`](../../crates/fastua/src/channel.rs#L1107) appends the padding, writes the header (whose size field must include the signature), signs, appends the signature and encrypts in place. Nothing is allocated: the measured cost is about 290 ns per Read in Sign and 410 ns in SignAndEncrypt ([Performance](../../docs/performance.md)).
 
 ### 2.8 The certificate store
 
-[`TrustStore`](../../crates/fastua/src/pki.rs#L175) is one directory tree (`trusted/certs`, `trusted/crl`, `issuers/certs`, `issuers/crl`, `rejected/certs`). Its `lists` method keeps the files in memory and reads them again only when the modification time of one of the directories changed: trusting a client is a file move, with no restart. [`split_chain`](../../crates/fastua/src/pki.rs#L33) cuts SenderCertificate into DER certificates using [`der_len`](../../crates/fastua/src/pki.rs#L53), at most 16. [`TrustStore::validate`](../../crates/fastua/src/pki.rs#L236) then:
+[`TrustStore`](../../crates/fastua/src/pki.rs#L177) is one directory tree (`trusted/certs`, `trusted/crl`, `issuers/certs`, `issuers/crl`, `rejected/certs`). Its `lists` method keeps the files in memory and reads them again only when the modification time of one of the directories changed: trusting a client is a file move, with no restart. [`split_chain`](../../crates/fastua/src/pki.rs#L33) cuts SenderCertificate into DER certificates using [`der_len`](../../crates/fastua/src/pki.rs#L53), at most 16. [`TrustStore::validate`](../../crates/fastua/src/pki.rs#L240) then:
 
-1. builds the chain from the leaf: each step looks, among the certificates sent by the client, the trusted ones and the issuers, for one whose subject is the current issuer and whose key verifies the current signature ([`signed_by`](../../crates/fastua/src/pki.rs#L156)); a self-signed certificate ends the chain (its own signature must verify); no issuer found, or more than 8 levels, is `BadCertificateChainIncomplete`;
+1. builds the chain from the leaf: each step looks, among the certificates sent by the client, the trusted ones and the issuers, for one whose subject is the current issuer and whose key verifies the current signature ([`signed_by`](../../crates/fastua/src/pki.rs#L158)); a self-signed certificate ends the chain (its own signature must verify); no issuer found, or more than 8 levels, is `BadCertificateChainIncomplete`;
 2. checks trust: the leaf or one of the CAs of the chain is, byte for byte, in `trusted/certs`; otherwise the leaf is copied to `rejected/certs/<thumbprint>.der` and the answer is `BadCertificateUntrusted`;
 3. checks validity periods (`BadCertificateTimeInvalid` for the leaf, `BadCertificateIssuerTimeInvalid` for a CA);
 4. checks usages: for an application certificate, digitalSignature and (except for ECC keys, which do not encipher) keyEncipherment or dataEncipherment; for each CA, the CA flag and keyCertSign;
 5. checks revocation: for each certificate signed by a CA, a CRL issued **and signed** by that CA must exist (`…RevocationUnknown`) and must not list its serial number (`…Revoked`).
 
-SHA-1 and MD5 signatures on certificates are refused ([`verification_alg`](../../crates/fastua/src/pki.rs#L132) knows only SHA-2 RSA, PSS, ECDSA and Ed25519).
+SHA-1 and MD5 signatures on certificates are refused ([`verification_alg`](../../crates/fastua/src/pki.rs#L134) knows only SHA-2 RSA, PSS, ECDSA and Ed25519).
 
 ## 3. Exercises
 

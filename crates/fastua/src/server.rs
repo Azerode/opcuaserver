@@ -21,6 +21,7 @@ pub const ANONYMOUS_POLICY_ID: &str = "anonymous";
 pub const USERNAME_POLICY_ID: &str = "username";
 pub const CERTIFICATE_POLICY_ID: &str = "certificate";
 
+/// Operation limits of the server, from the configuration.
 #[derive(Clone, Debug)]
 pub struct Limits {
     /// Largest chunk we accept / send (bytes).
@@ -89,6 +90,7 @@ impl Default for Limits {
     }
 }
 
+/// Server configuration, as read from the command line and config file.
 #[derive(Clone, Debug)]
 pub struct ServerConfig {
     pub listen: String,
@@ -161,6 +163,7 @@ pub struct ContinuationPoint {
     pub next_ref: usize,
 }
 
+/// A session: identity, security, subscriptions and diagnostics.
 pub struct Session {
     pub id: NodeId,
     pub token: NodeId,
@@ -185,8 +188,8 @@ pub struct Session {
     pub ecdh: Mutex<Option<crate::ecc::Ephemeral>>,
     /// Rights of the identity given at the last ActivateSession.
     pub can_write: AtomicBool,
-    /// User identity of the last ActivateSession ("anonymous", "user:<name>",
-    /// "x509:<thumbprint>"): TransferSubscriptions requires the same one.
+    /// User identity of the last ActivateSession ("anonymous", "user:`name`",
+    /// "x509:`thumbprint`"): TransferSubscriptions requires the same one.
     pub identity: Mutex<Arc<str>>,
     /// Subscriptions and queued Publish requests, driven by the thread of
     /// the connection the session is bound to.
@@ -213,6 +216,7 @@ pub struct SessionDiag {
 }
 
 impl SessionDiag {
+    /// Diagnostics of a new session (SessionDiagnosticsDataType fields).
     pub fn new(
         client_description: &[u8],
         server_uri: Option<String>,
@@ -246,6 +250,8 @@ pub struct NewSession {
     pub diag: SessionDiag,
 }
 
+/// The server: configuration, address space store, sessions and
+/// subscriptions; shared by every connection thread.
 pub struct Server {
     pub store: Arc<Store>,
     pki: Arc<Pki>,
@@ -495,6 +501,8 @@ impl Server {
         self.spinners.fetch_sub(1, Ordering::Release);
     }
 
+    /// The server, ready to accept connections: encodes the endpoints once and
+    /// sizes the busy-polling pool.
     pub fn new(store: Arc<Store>, mut config: ServerConfig, pki: Arc<Pki>, users: Users) -> Arc<Server> {
         let spin_cap = match config.busy_poll_threads {
             0 => std::thread::available_parallelism().map_or(1, |n| n.get().saturating_sub(1).max(1)),
@@ -531,19 +539,23 @@ impl Server {
         })
     }
 
+    /// Certificate stores (trusted, issuers, rejected) and the own certificate.
     #[inline]
     pub fn pki(&self) -> &Pki {
         &self.pki
     }
 
+    /// True when some endpoint offers policy `p`.
     pub fn policy_enabled(&self, p: Policy) -> bool {
         self.config.endpoints.iter().any(|(q, _)| *q == p)
     }
 
+    /// True when an endpoint offers policy `p` with mode `m`.
     pub fn endpoint_enabled(&self, p: Policy, m: Mode) -> bool {
         self.config.endpoints.contains(&(p, m))
     }
 
+    /// Configured operation limits.
     #[inline]
     pub fn limits(&self) -> &Limits {
         &self.config.limits
@@ -556,6 +568,7 @@ impl Server {
         coarse_ms().wrapping_sub(self.started)
     }
 
+    /// EndpointDescriptions of every endpoint, encoded once at start.
     pub fn endpoints_encoded(&self) -> &[u8] {
         &self.endpoints_encoded
     }
@@ -575,10 +588,12 @@ impl Server {
         }
     }
 
+    /// The server's ApplicationDescription, encoded once at start.
     pub fn application_encoded(&self) -> &[u8] {
         &self.application_encoded
     }
 
+    /// A new SecureChannelId (never 0).
     pub fn next_channel_id(&self) -> u32 {
         loop {
             let id = self.next_channel.fetch_add(1, Ordering::Relaxed);
@@ -588,6 +603,7 @@ impl Server {
         }
     }
 
+    /// Registers a new session; Bad_TooManySessions at the configured limit.
     pub fn create_session(&self, new: NewSession) -> Result<Arc<Session>, u32> {
         let NewSession { name, channel_id, timeout_ms, security, server_nonce, client_nonce, diag } = new;
         let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
@@ -627,10 +643,12 @@ impl Server {
         Ok(session)
     }
 
+    /// The session of an authentication token.
     pub fn find_session(&self, token: &NodeId) -> Option<Arc<Session>> {
         self.sessions.lock().unwrap_or_else(|e| e.into_inner()).get(token).cloned()
     }
 
+    /// Removes a session (CloseSession, timeout) and marks it closed.
     pub fn remove_session(&self, token: &NodeId) {
         if let Some(s) = self.sessions.lock().unwrap_or_else(|e| e.into_inner()).remove(token) {
             s.closed.store(true, Ordering::Release);
@@ -709,6 +727,7 @@ impl Server {
         self.sessions.lock().unwrap_or_else(|e| e.into_inner()).values().cloned().collect()
     }
 
+    /// A new SubscriptionId (never 0).
     pub fn next_subscription_id(&self) -> u32 {
         loop {
             let id = self.next_subscription.fetch_add(1, Ordering::Relaxed);
