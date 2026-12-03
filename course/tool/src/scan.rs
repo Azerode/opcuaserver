@@ -7,69 +7,83 @@ pub(crate) fn is_ident(c: u8) -> bool {
 
 pub(crate) fn mask(src: &[u8]) -> Vec<u8> {
     let mut out = src.to_vec();
-    let n = src.len();
-    let blank = |out: &mut Vec<u8>, a: usize, b: usize| {
-        for c in &mut out[a..b.min(n)] {
-            if *c != b'\n' {
-                *c = b' ';
-            }
-        }
-    };
     let mut i = 0;
-    while i < n {
-        let c = src[i];
-        if src[i..].starts_with(b"//") {
-            let j = find(src, b"\n", i).unwrap_or(n);
-            blank(&mut out, i, j);
-            i = j;
-        } else if src[i..].starts_with(b"/*") {
-            let (mut depth, mut j) = (1, i + 2);
-            while j < n && depth > 0 {
-                if src[j..].starts_with(b"/*") {
-                    depth += 1;
-                    j += 2;
-                } else if src[j..].starts_with(b"*/") {
-                    depth -= 1;
-                    j += 2;
-                } else {
-                    j += 1;
+    while i < src.len() {
+        match masked_span_end(src, i) {
+            Some(end) => {
+                let end = end.min(src.len());
+                for c in &mut out[i..end] {
+                    if *c != b'\n' {
+                        *c = b' ';
+                    }
                 }
+                i = end.max(i + 1);
             }
-            blank(&mut out, i, j);
-            i = j;
-        } else if let Some((hashes, body)) = raw_string_start(src, i) {
-            let mut end = vec![b'"'];
-            end.extend(std::iter::repeat_n(b'#', hashes));
-            let j = find(src, &end, body).map_or(n, |j| j + end.len());
-            blank(&mut out, i, j);
-            i = j;
-        } else if c == b'"' {
-            let mut j = i + 1;
-            while j < n && src[j] != b'"' {
-                j += if src[j] == b'\\' { 2 } else { 1 };
-            }
-            blank(&mut out, i, j + 1);
-            i = j + 1;
-        } else if c == b'\'' {
-            // char literal ('a', '\n', '\u{1F600}') or lifetime ('a)
-            if i + 1 < n && src[i + 1] == b'\\' {
-                let j = find(src, b"'", i + 3).unwrap_or(n);
-                blank(&mut out, i, j + 1);
-                i = j + 1;
-            } else if i + 2 < n && src[i + 2] == b'\'' {
-                blank(&mut out, i, i + 3);
-                i += 3;
-            } else if let Some(len) = multibyte_char_literal(src, i) {
-                blank(&mut out, i, i + len);
-                i += len;
-            } else {
-                i += 1;
-            }
-        } else {
-            i += 1;
+            None => i += 1,
         }
     }
     out
+}
+
+/// End of the comment or literal starting at `i`, if one starts there.
+/// A lifetime (`'a`) is not a literal.
+fn masked_span_end(src: &[u8], i: usize) -> Option<usize> {
+    let n = src.len();
+    if src[i..].starts_with(b"//") {
+        return Some(find(src, b"\n", i).unwrap_or(n));
+    }
+    if src[i..].starts_with(b"/*") {
+        return Some(block_comment_end(src, i));
+    }
+    if let Some((hashes, body)) = raw_string_start(src, i) {
+        let mut end = vec![b'"'];
+        end.extend(std::iter::repeat_n(b'#', hashes));
+        return Some(find(src, &end, body).map_or(n, |j| j + end.len()));
+    }
+    match src[i] {
+        b'"' => Some(string_end(src, i)),
+        b'\'' => char_literal_end(src, i),
+        _ => None,
+    }
+}
+
+/// End of the (possibly nested) block comment starting at `i`.
+fn block_comment_end(src: &[u8], i: usize) -> usize {
+    let (mut depth, mut j) = (1, i + 2);
+    while j < src.len() && depth > 0 {
+        if src[j..].starts_with(b"/*") {
+            depth += 1;
+            j += 2;
+        } else if src[j..].starts_with(b"*/") {
+            depth -= 1;
+            j += 2;
+        } else {
+            j += 1;
+        }
+    }
+    j
+}
+
+/// End of the string literal starting at `i`, past its closing quote.
+fn string_end(src: &[u8], i: usize) -> usize {
+    let mut j = i + 1;
+    while j < src.len() && src[j] != b'"' {
+        j += if src[j] == b'\\' { 2 } else { 1 };
+    }
+    j + 1
+}
+
+/// End of the char literal starting at `i` ('a', '\n', '\u{1F600}', 'é');
+/// `None` for a lifetime ('a).
+fn char_literal_end(src: &[u8], i: usize) -> Option<usize> {
+    let n = src.len();
+    if i + 1 < n && src[i + 1] == b'\\' {
+        return Some(find(src, b"'", i + 3).unwrap_or(n) + 1);
+    }
+    if i + 2 < n && src[i + 2] == b'\'' {
+        return Some(i + 3);
+    }
+    multibyte_char_literal(src, i).map(|len| i + len)
 }
 
 /// `'é'`: a char literal whose character takes several UTF-8 bytes.
@@ -232,7 +246,7 @@ pub(crate) fn scopes(m: &[u8]) -> Vec<Scope> {
 pub(crate) fn cfg_test_before(before: &[u8]) -> bool {
     let mut b = before;
     loop {
-        while b.last().is_some_and(|c| c.is_ascii_whitespace()) {
+        while b.last().is_some_and(u8::is_ascii_whitespace) {
             b = &b[..b.len() - 1];
         }
         if b.ends_with(b"#[cfg(test)]") {
@@ -253,7 +267,7 @@ pub(crate) fn cfg_test_before(before: &[u8]) -> bool {
 pub(crate) fn find_fn(src: &str, qual: &[String], name: &str) -> Result<(usize, usize), String> {
     let m = mask(src.as_bytes());
     let sc = scopes(&m);
-    let mut found: Vec<(usize, usize, Vec<String>)> = Vec::new();
+    let mut found = Vec::new();
     let mut from = 0;
     while let Some(pos) = find(&m, b"fn", from) {
         from = pos + 2;
@@ -275,28 +289,43 @@ pub(crate) fn find_fn(src: &str, qual: &[String], name: &str) -> Result<(usize, 
         if !qual.is_empty() && (path.len() < qual.len() || path[path.len() - qual.len()..] != *qual) {
             continue;
         }
-        // end of the signature: first `{` or `;` outside parentheses
-        let (mut depth, mut k) = (0i32, k + name.len());
-        while k < m.len() {
-            match m[k] {
-                b'(' | b'[' => depth += 1,
-                b')' | b']' => depth -= 1,
-                b'{' | b';' if depth == 0 => break,
-                _ => {}
-            }
-            k += 1;
-        }
+        let k = signature_end(&m, k + name.len());
         if k >= m.len() || m[k] == b';' {
             continue;
         }
         let close = match_brace(&m, k).ok_or("unbalanced braces")?;
         found.push((k, close, path));
     }
+    pick_one(found, qual.is_empty(), name)
+}
+
+/// Position of the first `{` or `;` outside parentheses and brackets from
+/// `k`: where a function signature ends.
+fn signature_end(m: &[u8], mut k: usize) -> usize {
+    let mut depth = 0i32;
+    while k < m.len() {
+        match m[k] {
+            b'(' | b'[' => depth += 1,
+            b')' | b']' => depth -= 1,
+            b'{' | b';' if depth == 0 => break,
+            _ => {}
+        }
+        k += 1;
+    }
+    k
+}
+
+/// The single match among `found` (body start, body end, enclosing path).
+/// An unqualified name prefers the free function of the file.
+fn pick_one(
+    mut found: Vec<(usize, usize, Vec<String>)>,
+    unqualified: bool,
+    name: &str,
+) -> Result<(usize, usize), String> {
     if found.is_empty() {
         return Err("function not found".into());
     }
-    if found.len() > 1 && qual.is_empty() {
-        // an unqualified name prefers the free function of the file
+    if found.len() > 1 && unqualified {
         let top: Vec<_> = found.iter().filter(|f| f.2.is_empty()).cloned().collect();
         if top.len() == 1 {
             found = top;

@@ -68,6 +68,20 @@ fn fail(msg: impl std::fmt::Display) -> ! {
 // length) so that braces and keywords can be found by plain scanning.
 
 fn cmd_verify(ex: &[Exercise]) {
+    let errors = check_exercises(ex) + check_tests_exist(ex);
+    if errors > 0 {
+        fail(format!("{errors} error(s)"));
+    }
+    cmd_links(true);
+    if !blanked_crate_compiles(ex) {
+        fail("the crate does not compile with the exercises blanked");
+    }
+    println!("{} exercises, all targets found, all tests exist, blanked crate compiles", ex.len());
+}
+
+/// Unique ids, module and solution files present, every target found.
+/// Prints each problem and returns how many there are.
+fn check_exercises(ex: &[Exercise]) -> usize {
     let mut errors = 0;
     let mut ids = BTreeSet::new();
     for e in ex {
@@ -89,6 +103,12 @@ fn cmd_verify(ex: &[Exercise]) {
             }
         }
     }
+    errors
+}
+
+/// Every test filter of an exercise matches at least one test of the crate.
+/// Prints each problem and returns how many there are.
+fn check_tests_exist(ex: &[Exercise]) -> usize {
     let listed = Command::new("cargo")
         .args(["test", "-p", "fastua", "--", "--list", "--format", "terse"])
         .current_dir(root())
@@ -97,6 +117,7 @@ fn cmd_verify(ex: &[Exercise]) {
     let listed = String::from_utf8_lossy(&listed.stdout);
     let names: Vec<&str> =
         listed.lines().filter(|l| l.ends_with(": test")).map(|l| l.rsplit_once(": ").map_or(l, |x| x.0)).collect();
+    let mut errors = 0;
     for e in ex {
         for t in &e.tests {
             let tok: Vec<&str> = t.split_whitespace().collect();
@@ -109,10 +130,12 @@ fn cmd_verify(ex: &[Exercise]) {
             }
         }
     }
-    if errors > 0 {
-        fail(format!("{errors} error(s)"));
-    }
-    cmd_links(true);
+    errors
+}
+
+/// Blanks every exercise, checks that the crate still compiles, then
+/// restores the reference code.
+fn blanked_crate_compiles(ex: &[Exercise]) -> bool {
     for e in ex {
         blank(e, true);
     }
@@ -123,10 +146,7 @@ fn cmd_verify(ex: &[Exercise]) {
         .status()
         .is_ok_and(|s| s.success());
     cmd_reset(ex, None);
-    if !ok {
-        fail("the crate does not compile with the exercises blanked");
-    }
-    println!("{} exercises, all targets found, all tests exist, blanked crate compiles", ex.len());
+    ok
 }
 
 fn main() {

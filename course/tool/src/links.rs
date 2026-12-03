@@ -5,6 +5,7 @@ use crate::exercise::{read, write};
 use crate::scan::{find, find_fn, is_ident, item_starts, keyword, line_of, mask, rfind, skip_ws};
 use crate::{fail, root};
 use std::collections::HashMap;
+use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -141,7 +142,7 @@ pub(crate) fn cmd_links(check: bool) {
                         }
                     }
                     new.push_str(&text[last..l.start]);
-                    new.push_str(&format!("[`{}`]({}{}#L{good})", l.name, l.up, l.path));
+                    let _ = write!(new, "[`{}`]({}{}#L{good})", l.name, l.up, l.path);
                     last = l.end;
                 }
             }
