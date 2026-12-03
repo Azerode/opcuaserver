@@ -4,7 +4,7 @@
 
 ## Solution 6.1
 
-**Attributes of every NodeClass** · [`attribute_value`](../../crates/fastua/src/services/attribute.rs#L274)
+**Attributes of every NodeClass** · [`attribute_value`](../../crates/fastua/src/services/attribute.rs#L275)
 
 The function is one `match` on `(attribute, &node.kind)`:
 
@@ -51,7 +51,7 @@ How it works:
 
 ## Solution 6.2
 
-**Read** · [`read`](../../crates/fastua/src/services/attribute.rs#L322), [`write_attribute`](../../crates/fastua/src/services/attribute.rs#L121), [`write_cell`](../../crates/fastua/src/services/attribute.rs#L63)
+**Read** · [`read`](../../crates/fastua/src/services/attribute.rs#L323), [`write_attribute`](../../crates/fastua/src/services/attribute.rs#L122), [`write_cell`](../../crates/fastua/src/services/attribute.rs#L64)
 
 The loop body:
 
@@ -93,7 +93,7 @@ How it works:
 
 ## Solution 6.3
 
-**Write** · [`write`](../../crates/fastua/src/services/attribute.rs#L377)
+**Write** · [`write`](../../crates/fastua/src/services/attribute.rs#L378)
 
 The per-item closure:
 
@@ -140,7 +140,7 @@ How it works:
 
 ## Solution 6.4
 
-**Index ranges** · [`parse_range`](../../crates/fastua/src/services/attribute.rs#L136), [`apply_range`](../../crates/fastua/src/services/attribute.rs#L160), [`splice_range`](../../crates/fastua/src/services/attribute.rs#L197)
+**Index ranges** · [`parse_range`](../../crates/fastua/src/services/attribute.rs#L137), [`apply_range`](../../crates/fastua/src/services/attribute.rs#L161), [`splice_range`](../../crates/fastua/src/services/attribute.rs#L198)
 
 **Approach, step by step:**
 

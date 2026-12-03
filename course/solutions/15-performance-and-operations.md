@@ -61,7 +61,7 @@ How it works:
 
 ## Solution 15.2
 
-**Spin permits** · [`Server::acquire_spin`](../../crates/fastua/src/server.rs#L405), [`Server::spin_oversubscribed`](../../crates/fastua/src/server.rs#L420), [`Connection::may_spin`](../../crates/fastua/src/channel.rs#L241), [`Connection::stop_spinning`](../../crates/fastua/src/channel.rs#L253)
+**Spin permits** · [`Server::acquire_spin`](../../crates/fastua/src/server.rs#L411), [`Server::spin_oversubscribed`](../../crates/fastua/src/server.rs#L426), [`Connection::may_spin`](../../crates/fastua/src/channel.rs#L244), [`Connection::stop_spinning`](../../crates/fastua/src/channel.rs#L256)
 
 **Approach, step by step:**
 
@@ -120,7 +120,7 @@ How it works:
 
 ## Solution 15.3
 
-**Receiving while running timers** · [`Connection::recv_plain`](../../crates/fastua/src/channel.rs#L261), [`Connection::recv_with_timers`](../../crates/fastua/src/channel.rs#L280), [`Connection::recompute_deadline`](../../crates/fastua/src/channel.rs#L324)
+**Receiving while running timers** · [`Connection::recv_plain`](../../crates/fastua/src/channel.rs#L264), [`Connection::recv_with_timers`](../../crates/fastua/src/channel.rs#L283), [`Connection::recompute_deadline`](../../crates/fastua/src/channel.rs#L327)
 
 **Approach, step by step:**
 
@@ -216,7 +216,7 @@ How it works:
 
 ## Solution 15.4
 
-**Diagnostics counters** · [`inc`](../../crates/fastua/src/diagnostics.rs#L97), [`dec`](../../crates/fastua/src/diagnostics.rs#L102), [`is_security_error`](../../crates/fastua/src/diagnostics.rs#L116), [`Diagnostics::summary`](../../crates/fastua/src/diagnostics.rs#L172), [`Diagnostics::rejected`](../../crates/fastua/src/diagnostics.rs#L222), [`Diagnostics::register`](../../crates/fastua/src/diagnostics.rs#L185), [`Diagnostics::live`](../../crates/fastua/src/diagnostics.rs#L191)
+**Diagnostics counters** · [`inc`](../../crates/fastua/src/diagnostics.rs#L98), [`dec`](../../crates/fastua/src/diagnostics.rs#L104), [`is_security_error`](../../crates/fastua/src/diagnostics.rs#L118), [`Diagnostics::summary`](../../crates/fastua/src/diagnostics.rs#L174), [`Diagnostics::rejected`](../../crates/fastua/src/diagnostics.rs#L224), [`Diagnostics::register`](../../crates/fastua/src/diagnostics.rs#L187), [`Diagnostics::live`](../../crates/fastua/src/diagnostics.rs#L193)
 
 **Approach, step by step:**
 

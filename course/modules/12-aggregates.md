@@ -67,9 +67,9 @@ A MonitoredItem on the Value attribute may carry an `AggregateFilter` (`startTim
 
 ### 2.1 Intervals and the window
 
-[`intervals`](../../crates/fastua/src/aggregates.rs#L199) yields `(start, end, partial, timestamp)` tuples with `start < end` always, in the order of the results; times are in 100 ns ticks, so the step is `interval_ms × 10 000`. [`interval_count`](../../crates/fastua/src/aggregates.rs#L220) gives their number without iterating, for paging: the processed read in [`history.rs`](../../crates/fastua/src/history.rs) returns at most `MAX_RETURN_VALUES` results per call and puts the number already returned in a continuation point, then resumes with `intervals(..).skip(from)`.
+[`intervals`](../../crates/fastua/src/aggregates.rs#L201) yields `(start, end, partial, timestamp)` tuples with `start < end` always, in the order of the results; times are in 100 ns ticks, so the step is `interval_ms × 10 000`. [`interval_count`](../../crates/fastua/src/aggregates.rs#L222) gives their number without iterating, for paging: the processed read in [`history.rs`](../../crates/fastua/src/history.rs) returns at most `MAX_RETURN_VALUES` results per call and puts the number already returned in a continuation point, then resumes with `intervals(..).skip(from)`.
 
-Each interval is computed from a [`Window`](../../crates/fastua/src/aggregates.rs#L187): the raw values inside `[start, end)` (a slice), the value just before (`before`) and the one just after (`after`). The history takes its lock once for the whole read (`window_with`) and the processed read cuts the windows out of the same slice with `partition_point`.
+Each interval is computed from a [`Window`](../../crates/fastua/src/aggregates.rs#L189): the raw values inside `[start, end)` (a slice), the value just before (`before`) and the one just after (`after`). The history takes its lock once for the whole read (`window_with`) and the processed read cuts the windows out of the same slice with `partition_point`.
 
 ### 2.2 Configuration and inputs
 
@@ -79,14 +79,14 @@ Each interval is computed from a [`Window`](../../crates/fastua/src/aggregates.r
 
 ### 2.3 The calculator
 
-[`compute`](../../crates/fastua/src/aggregates.rs#L243) builds a `Calc` (type, stepped or not, configuration, interval, window) and dispatches on the aggregate id. The helpers on `Calc`:
+[`compute`](../../crates/fastua/src/aggregates.rs#L245) builds a `Calc` (type, stepped or not, configuration, interval, window) and dispatches on the aggregate id. The helpers on `Calc`:
 
 - `counts_as_good(status)`: Good, or Uncertain when uncertain is not treated as bad.
 - `good_values()`: an iterator over `(time, f64, status)` of the good values (Booleans as 0 / 1).
 - `count_status()` (share of good values by count), `duration_status()` (share of good time), both through `share_status(good, total)`, which applies the rule of §1.3. An empty total is Good.
-- [`Calc::at`](../../crates/fastua/src/aggregates.rs#L644)`(t)`: the value at `t` with its status and whether it was exact.
-- [`Calc::area`](../../crates/fastua/src/aggregates.rs#L710)`(only_good)`: the time-weighted integral.
-- [`Calc::quality_durations`](../../crates/fastua/src/aggregates.rs#L757) and [`Calc::state_duration`](../../crates/fastua/src/aggregates.rs#L775): milliseconds of good / bad quality, and milliseconds during which a predicate held.
+- [`Calc::at`](../../crates/fastua/src/aggregates.rs#L646)`(t)`: the value at `t` with its status and whether it was exact.
+- [`Calc::area`](../../crates/fastua/src/aggregates.rs#L712)`(only_good)`: the time-weighted integral.
+- [`Calc::quality_durations`](../../crates/fastua/src/aggregates.rs#L759) and [`Calc::state_duration`](../../crates/fastua/src/aggregates.rs#L777): milliseconds of good / bad quality, and milliseconds during which a predicate held.
 
 `stepped` is forced for types that are not numbers. The services always pass `stepped = false`: numeric values are interpolated with slopes.
 
@@ -109,9 +109,9 @@ TimeAverage is the area under the curve divided by the duration; Total is the ar
 
 ### 2.7 Aggregate items
 
-[`Subscription::aggregate_state`](../../crates/fastua/src/subscription/mod.rs#L467) checks the filter when an item is created or modified: Value attribute only (`BadFilterNotAllowed`), a variable with history (`BadMonitoredItemFilterUnsupported`, since the item reads the stored history of the interval), a supported aggregate that accepts the type, a valid configuration. It then revises the interval (at least the minimum sampling interval, the publishing interval when absent) and finds the end of the next interval: the first `start + k × interval` after now, so results stay aligned on the requested start.
+[`Subscription::aggregate_state`](../../crates/fastua/src/subscription/mod.rs#L475) checks the filter when an item is created or modified: Value attribute only (`BadFilterNotAllowed`), a variable with history (`BadMonitoredItemFilterUnsupported`, since the item reads the stored history of the interval), a supported aggregate that accepts the type, a valid configuration. It then revises the interval (at least the minimum sampling interval, the publishing interval when absent) and finds the end of the next interval: the first `start + k × interval` after now, so results stay aligned on the requested start.
 
-The item does not sample values itself: its source becomes `Source::Aggregate`. It is polled ten times per interval, so a result leaves at most a tenth of an interval after its end. Each poll computes every interval that has ended since ([`AggState::compute`](../../crates/fastua/src/subscription/item.rs#L57) over `[next_end - interval, next_end)`), skipping ahead if the thread fell more than a queue behind.
+The item does not sample values itself: its source becomes `Source::Aggregate`. It is polled ten times per interval, so a result leaves at most a tenth of an interval after its end. Each poll computes every interval that has ended since ([`AggState::compute`](../../crates/fastua/src/subscription/item.rs#L58) over `[next_end - interval, next_end)`), skipping ahead if the thread fell more than a queue behind.
 
 ## 3. Exercises
 
@@ -238,7 +238,7 @@ Validate: `cargo test -p fastua --lib aggregates::tests::quality_aggregates`
 
 **The dispatch** · ★★★ · `aggregates.rs`
 
-Write `compute(agg, kind, stepped, cfg, iv, w)`, the match over the 37 aggregate ids of `FUNCTIONS`, and the `Calc` method of each family it calls (`average`, `time_average_or_total`, `minimum_maximum_range`, `count`, `duration_in_state`, `number_of_transitions`, `start_or_end`, `delta`, `delta_bounds`, `quality_duration`, `worst_quality`, `statistics`). `iv` is an [`Interval`](../../crates/fastua/src/aggregates.rs#L235) (`start`, `end`, `partial`, `ts`). The small `Out` helpers build the results and are given: `sample`, `calculated` (adds `CALCULATED`), `no_data`, `with_status`, `same_type` and `bound` (Interpolative and the bounds). Every result has the timestamp `ts` (except the ActualTime variants, which report the time of the extreme, and Start / End, which report the time of the raw value) and the `PARTIAL` bit when `partial`. Results of computations carry `CALCULATED`; Interpolative and the bounds carry `INTERPOLATED` unless exact. Results of the variable's type (Minimum, Maximum, Range, Delta…) go through `value::variant_from_f64(kind, f)`; averages, totals, durations and statistics are Double; Count and NumberOfTransitions are Int32; WorstQuality is a StatusCode. Write `Calc::extreme(agg)` for the Minimum/Maximum/Range family: one pass, no allocation, returning the value, the time of its first occurrence and whether it occurs more than once. NaN has no order: leave it out (an interval with only NaN is `BadNoData`). Minimum2 and friends look in `Calc::points_with_bounds()`, which adds the interpolated bounds (only when not exact and good). An unknown id returns `BadAggregateNotSupported`.
+Write `compute(agg, kind, stepped, cfg, iv, w)`, the match over the 37 aggregate ids of `FUNCTIONS`, and the `Calc` method of each family it calls (`average`, `time_average_or_total`, `minimum_maximum_range`, `count`, `duration_in_state`, `number_of_transitions`, `start_or_end`, `delta`, `delta_bounds`, `quality_duration`, `worst_quality`, `statistics`). `iv` is an [`Interval`](../../crates/fastua/src/aggregates.rs#L237) (`start`, `end`, `partial`, `ts`). The small `Out` helpers build the results and are given: `sample`, `calculated` (adds `CALCULATED`), `no_data`, `with_status`, `same_type` and `bound` (Interpolative and the bounds). Every result has the timestamp `ts` (except the ActualTime variants, which report the time of the extreme, and Start / End, which report the time of the raw value) and the `PARTIAL` bit when `partial`. Results of computations carry `CALCULATED`; Interpolative and the bounds carry `INTERPOLATED` unless exact. Results of the variable's type (Minimum, Maximum, Range, Delta…) go through `value::variant_from_f64(kind, f)`; averages, totals, durations and statistics are Double; Count and NumberOfTransitions are Int32; WorstQuality is a StatusCode. Write `Calc::extreme(agg)` for the Minimum/Maximum/Range family: one pass, no allocation, returning the value, the time of its first occurrence and whether it occurs more than once. NaN has no order: leave it out (an interval with only NaN is `BadNoData`). Minimum2 and friends look in `Calc::points_with_bounds()`, which adds the interpolated bounds (only when not exact and good). An unknown id returns `BadAggregateNotSupported`.
 
 **The 37 aggregates by family.** Build `let c = Calc { … }` first (a variable whose type has no numeric value is always `stepped`) and an `Out` with the timestamp and the `PARTIAL` bit. Then write the match, and one family method at a time.
 

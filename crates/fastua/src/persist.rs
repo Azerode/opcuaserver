@@ -40,6 +40,7 @@ pub struct Persistence {
 }
 
 impl Persistence {
+    /// Persistence in `dir`, created if needed.
     pub fn open(dir: &Path) -> std::io::Result<Persistence> {
         std::fs::create_dir_all(dir)?;
         Ok(Persistence { dir: dir.to_path_buf(), records: HashMap::new(), buf: Vec::new() })

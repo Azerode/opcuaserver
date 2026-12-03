@@ -30,6 +30,7 @@ pub const NONCE_LEN: usize = 32;
 pub const SYM_SIGNATURE_LEN: usize = 32;
 pub const AES_BLOCK: usize = 16;
 
+/// A SecurityPolicy the server supports (Part 7 security policy profiles).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Policy {
     None,
@@ -49,6 +50,7 @@ pub enum Mode {
 }
 
 impl Mode {
+    /// MessageSecurityMode from its encoded value (1 None, 2 Sign, 3 SignAndEncrypt).
     pub fn from_u32(v: u32) -> Option<Mode> {
         match v {
             1 => Some(Mode::None),
@@ -59,6 +61,7 @@ impl Mode {
     }
 }
 
+/// A failed cryptographic operation (bad key, signature, padding or length).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CryptoError;
 
@@ -68,11 +71,13 @@ impl From<aws_lc_rs::error::Unspecified> for CryptoError {
     }
 }
 
+/// Result of a cryptographic operation.
 pub type CResult<T> = Result<T, CryptoError>;
 
 impl Policy {
     pub const SECURE: [Policy; 3] = [Policy::Basic256Sha256, Policy::Aes128Sha256RsaOaep, Policy::Aes256Sha256RsaPss];
 
+    /// The policy of a SecurityPolicy URI, RSA or ECC.
     pub fn from_uri(uri: &str) -> Option<Policy> {
         Some(match uri {
             URI_NONE => Policy::None,
@@ -83,10 +88,12 @@ impl Policy {
         })
     }
 
+    /// True for the ECC_* policies.
     pub fn is_ecc(self) -> bool {
         matches!(self, Policy::Ecc(_))
     }
 
+    /// The ECC suite of an ECC_* policy.
     pub fn ecc(self) -> Option<crate::ecc::Suite> {
         match self {
             Policy::Ecc(s) => Some(s),
@@ -94,6 +101,7 @@ impl Policy {
         }
     }
 
+    /// The SecurityPolicy URI.
     pub fn uri(self) -> &'static str {
         match self {
             Policy::None => URI_NONE,
@@ -120,6 +128,7 @@ impl Policy {
         }
     }
 
+    /// Asymmetric signature algorithm URI (SignatureData.Algorithm).
     pub fn asym_signature_uri(self) -> &'static str {
         match self {
             Policy::Aes256Sha256RsaPss => ALG_RSA_PSS_SHA256,
@@ -129,6 +138,7 @@ impl Policy {
         }
     }
 
+    /// Asymmetric encryption algorithm URI (RSA-OAEP with SHA-1 or SHA-256).
     pub fn asym_encryption_uri(self) -> &'static str {
         match self {
             Policy::Aes256Sha256RsaPss => ALG_RSA_OAEP_SHA256,
@@ -151,6 +161,7 @@ impl Policy {
         }
     }
 
+    /// Symmetric encryption key length in bytes (AES-128 or AES-256).
     pub fn sym_encryption_key_len(self) -> usize {
         match self {
             Policy::Aes128Sha256RsaOaep => 16,
@@ -174,6 +185,7 @@ impl Policy {
         matches!(self, Policy::Ecc(s) if s.is_aead())
     }
 
+    /// Nonce length of OpenSecureChannel and CreateSession (0 for None).
     pub fn nonce_len(self) -> usize {
         match self {
             Policy::None => 0,
@@ -182,10 +194,12 @@ impl Policy {
         }
     }
 
+    /// Smallest RSA key the RSA policies accept.
     pub fn min_key_bits(self) -> usize {
         2048
     }
 
+    /// Largest RSA key the RSA policies accept.
     pub fn max_key_bits(self) -> usize {
         4096
     }
@@ -353,6 +367,7 @@ mod sha256_arm {
 }
 
 impl HmacSha256 {
+    /// HMAC-SHA256 with `key` (hashed first when longer than a block).
     pub fn new(key: &[u8]) -> HmacSha256 {
         let mut k = [0u8; 64];
         if key.len() > 64 {
@@ -444,6 +459,7 @@ impl SymKeys {
         })
     }
 
+    /// HMAC-SHA256 of `data`.
     #[inline]
     pub fn sign(&self, data: &[u8]) -> [u8; SYM_SIGNATURE_LEN] {
         self.signing.mac(&[data])
@@ -475,6 +491,7 @@ impl SymKeys {
         Ok(())
     }
 
+    /// AES-CBC decryption in place; `data` must be whole blocks.
     #[inline]
     pub fn decrypt(&self, data: &mut [u8]) -> CResult<()> {
         if data.len() % AES_BLOCK != 0 {
@@ -494,6 +511,8 @@ pub struct ChannelKeys {
 }
 
 impl ChannelKeys {
+    /// Both directions of a channel: P_SHA256 key derivation from the two
+    /// nonces (Part 6 §6.7.5).
     pub fn derive(policy: Policy, client_nonce: &[u8], server_nonce: &[u8]) -> CResult<ChannelKeys> {
         Ok(ChannelKeys {
             remote: SymKeys::derive(policy, server_nonce, client_nonce)?,
@@ -509,6 +528,7 @@ pub struct PrivateKey {
 }
 
 impl PrivateKey {
+    /// RSA key from PKCS#8 DER, for signing and decryption.
     pub fn from_pkcs8(der: &[u8]) -> CResult<PrivateKey> {
         Ok(PrivateKey {
             sign: RsaKeyPair::from_pkcs8(der).map_err(|_| CryptoError)?,
@@ -516,10 +536,12 @@ impl PrivateKey {
         })
     }
 
+    /// Modulus length in bytes.
     pub fn size_bytes(&self) -> usize {
         self.sign.public_modulus_len()
     }
 
+    /// Public key, DER-encoded.
     pub fn public_key_der(&self) -> &[u8] {
         self.sign.public_key().as_ref()
     }

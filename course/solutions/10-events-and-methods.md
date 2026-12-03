@@ -4,7 +4,7 @@
 
 ## Solution 10.1
 
-**Type hierarchy and field lookup** · [`is_subtype`](../../crates/fastua/src/events.rs#L463), [`declared`](../../crates/fastua/src/events.rs#L488), [`field`](../../crates/fastua/src/events.rs#L478)
+**Type hierarchy and field lookup** · [`is_subtype`](../../crates/fastua/src/events.rs#L464), [`declared`](../../crates/fastua/src/events.rs#L489), [`field`](../../crates/fastua/src/events.rs#L479)
 
 **Approach, step by step:**
 
@@ -18,7 +18,7 @@ pub fn is_subtype(mut t: u32, of: u32) -> bool {
         if t == of {
             return true;
         }
-        match def(t) {
+        match event_type(t) {
             Some(d) if d.id != BASE_EVENT_TYPE => t = d.parent,
             _ => return false,
         }
@@ -27,7 +27,7 @@ pub fn is_subtype(mut t: u32, of: u32) -> bool {
 
 fn declared(mut t: u32, name: &str) -> Option<u32> {
     loop {
-        let d = def(t)?;
+        let d = event_type(t)?;
         if let Some(f) = d.fields.iter().find(|f| f.1 == name) {
             return Some(f.0);
         }
@@ -62,7 +62,7 @@ How it works:
 
 ## Solution 10.2
 
-**Parsing an EventFilter** · [`read_simple_operand`](../../crates/fastua/src/events.rs#L764), [`parse_filter`](../../crates/fastua/src/events.rs#L804), [`read_element`](../../crates/fastua/src/events.rs#L832), [`read_operand`](../../crates/fastua/src/events.rs#L850), [`element_status`](../../crates/fastua/src/events.rs#L873)
+**Parsing an EventFilter** · [`read_simple_operand`](../../crates/fastua/src/events.rs#L776), [`parse_filter`](../../crates/fastua/src/events.rs#L816), [`read_element`](../../crates/fastua/src/events.rs#L844), [`read_operand`](../../crates/fastua/src/events.rs#L862), [`element_status`](../../crates/fastua/src/events.rs#L885)
 
 **Approach, step by step:**
 
@@ -77,7 +77,7 @@ fn read_simple_operand(r: &mut Reader) -> DResult<Result<Field, u32>> {
     let _index_range = r.str()?;
     let type_id = match type_def {
         NodeId::Numeric(0, 0) => BASE_EVENT_TYPE,
-        NodeId::Numeric(0, t) if def(t).is_some() => t,
+        NodeId::Numeric(0, t) if event_type(t).is_some() => t,
         _ => return Ok(Err(BAD_TYPE_DEFINITION_INVALID)),
     };
     if path.iter().any(|q| q.name.is_empty()) {
@@ -198,7 +198,7 @@ How it works:
 
 ## Solution 10.3
 
-**Like** · [`like`](../../crates/fastua/src/events.rs#L934)
+**Like** · [`like`](../../crates/fastua/src/events.rs#L946)
 
 **Approach, step by step:**
 
@@ -256,7 +256,7 @@ How it works:
 
 ## Solution 10.4
 
-**Three-valued evaluation** · [`compare`](../../crates/fastua/src/events.rs#L888), [`EventFilter::eval`](../../crates/fastua/src/events.rs#L986)
+**Three-valued evaluation** · [`compare`](../../crates/fastua/src/events.rs#L900), [`EventFilter::eval`](../../crates/fastua/src/events.rs#L999)
 
 **Approach, step by step:**
 
@@ -355,7 +355,7 @@ How it works:
 
 ## Solution 10.5
 
-**The event bus** · [`EventBus::emit`](../../crates/fastua/src/events.rs#L621), [`EventBus::since`](../../crates/fastua/src/events.rs#L649)
+**The event bus** · [`EventBus::emit`](../../crates/fastua/src/events.rs#L630), [`EventBus::since`](../../crates/fastua/src/events.rs#L658)
 
 **Approach, step by step:**
 
@@ -414,7 +414,7 @@ How it works:
 
 ## Solution 10.6
 
-**Event queues with overflow events** · [`EventItem::poll`](../../crates/fastua/src/events.rs#L1136), [`EventItem::push`](../../crates/fastua/src/events.rs#L1165), [`EventItem::overflow`](../../crates/fastua/src/events.rs#L1191)
+**Event queues with overflow events** · [`EventItem::poll`](../../crates/fastua/src/events.rs#L1154), [`EventItem::push`](../../crates/fastua/src/events.rs#L1183), [`EventItem::overflow`](../../crates/fastua/src/events.rs#L1209)
 
 **Approach, step by step:**
 

@@ -17,6 +17,8 @@ mod view;
 
 pub use attribute::{apply_range, attr, attribute_value, parse_range, splice_range};
 
+/// What a service handler needs: server, channel, security, the
+/// connection's cached session and address space.
 pub struct Ctx<'a> {
     pub server: &'a Arc<Server>,
     pub channel_id: u32,
@@ -47,6 +49,8 @@ pub struct ConnState {
 }
 
 impl ConnState {
+    /// Connection state for a client accepting responses of up to
+    /// `max_response` bytes.
     pub fn new(max_response: usize) -> ConnState {
         ConnState { max_response, ..Default::default() }
     }
@@ -60,6 +64,7 @@ impl ConnState {
     }
 }
 
+/// The RequestHeader of every service request (Part 4 §7.33).
 pub struct RequestHeader {
     pub auth_token: NodeId,
     pub handle: u32,
@@ -74,6 +79,7 @@ pub struct RequestHeader {
 }
 
 impl RequestHeader {
+    /// Decodes the header, with a fast path for the common layout.
     pub fn decode(r: &mut Reader) -> DResult<RequestHeader> {
         // Fast path, one bounds check: Guid token (what this server issues),
         // null auditEntryId, null additionalHeader.
@@ -122,6 +128,7 @@ fn requests_ecdh(body: &[u8]) -> bool {
     scan().unwrap_or(false)
 }
 
+/// ResponseHeader with no diagnostics and no string table.
 #[inline]
 pub fn write_response_header(w: &mut Writer, now: i64, handle: u32, result: u32) {
     w.i64(now);
@@ -154,6 +161,7 @@ pub fn begin_raw(w: &mut Writer, response_type: u32, now: i64, handle: u32) {
     w.raw_prefix(&b, 28);
 }
 
+/// ServiceFault with status `code`.
 pub fn write_fault(w: &mut Writer, handle: u32, code: u32) {
     w.node_id(&NodeId::ns0(ids::SERVICE_FAULT));
     write_response_header(w, now_ticks(), handle, code);

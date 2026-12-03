@@ -68,13 +68,13 @@ const SERVICES: [u32; 28] = [
     ids::UNREGISTER_NODES_REQUEST,
 ];
 
-/// Per session: (total, errors) per service of [`SERVICES`], then
+/// Per session: (total, errors) per service of `SERVICES`, then
 /// TotalRequestCount (total, errors), then UnauthorizedRequestCount.
 pub const COUNTERS: usize = 2 * SERVICES.len() + 3;
 pub const TOTAL_REQUESTS: usize = 2 * SERVICES.len();
 pub const UNAUTHORIZED_REQUESTS: usize = 2 * SERVICES.len() + 2;
 
-/// Slot of a request type in [`SERVICES`].
+/// Slot of a request type in `SERVICES`.
 pub fn service_slot(request_type: u32) -> Option<usize> {
     SERVICES.iter().position(|&t| t == request_type)
 }
@@ -93,11 +93,13 @@ const SUBSCRIPTION_DIAGNOSTICS_ENCODING: u32 = 876;
 /// Node ids of the summary's children, in field order.
 pub const FIELD_NODES: [u32; 12] = [2276, 2277, 2278, 2279, 3705, 2281, 2282, 2285, 2286, 2284, 2287, 2288];
 
+/// Increments a diagnostics counter.
 #[inline]
 pub fn inc(c: &AtomicU32) {
     c.fetch_add(1, Ordering::Relaxed);
 }
 
+/// Decrements a diagnostics counter, never below zero.
 #[inline]
 pub fn dec(c: &AtomicU32) {
     // Never wraps below zero, even if a decrement races ahead.

@@ -25,6 +25,7 @@ pub(super) struct Unkept {
     pub(super) end: usize,
 }
 
+/// A Publish request waiting for a notification message.
 pub struct PublishRequest {
     pub request_id: u32,
     pub channel_id: u32,
@@ -67,10 +68,12 @@ impl SessionSubs {
         self.requests.len()
     }
 
+    /// Subscription `id` of the session.
     pub fn find(&mut self, id: u32) -> Option<&mut Subscription> {
         self.subs.iter_mut().find(|s| s.id == id)
     }
 
+    /// Takes subscription `id` out of the session.
     pub fn remove(&mut self, id: u32) -> Option<Subscription> {
         let i = self.subs.iter().position(|s| s.id == id)?;
         Some(self.subs.swap_remove(i))
@@ -81,10 +84,12 @@ impl SessionSubs {
         self.subs.is_empty() && self.requests.is_empty() && self.status_msgs.is_empty()
     }
 
+    /// True when StatusChangeNotifications wait for a Publish request.
     pub fn has_status_changes(&self) -> bool {
         !self.status_msgs.is_empty()
     }
 
+    /// An empty buffer for acknowledgement results, reused across requests.
     pub fn ack_buffer(&mut self) -> Vec<u32> {
         let mut v = self.ack_pool.pop().unwrap_or_default();
         v.clear();
@@ -112,6 +117,7 @@ impl SessionSubs {
         Ok(())
     }
 
+    /// Gives back a buffer from [`ack_buffer`](Self::ack_buffer).
     pub fn recycle_acks(&mut self, v: Vec<u32>) {
         if v.capacity() > 0 {
             self.ack_pool.push(v);

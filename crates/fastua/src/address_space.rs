@@ -10,6 +10,7 @@ use crate::types::*;
 use crate::value::ValueCell;
 use std::sync::Arc;
 
+/// NodeClass, with its Part 3 mask values.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u8)]
 pub enum NodeClass {
@@ -23,6 +24,7 @@ pub enum NodeClass {
     View = 128,
 }
 
+/// A reference from a node, to another node by index.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Ref {
     /// Reference type (always a namespace 0 numeric id in this server).
@@ -45,6 +47,7 @@ pub enum ValueSource {
 pub const ACCESS_READ: u8 = 0x01;
 pub const ACCESS_WRITE: u8 = 0x02;
 
+/// NodeClass-specific attributes of a node.
 pub enum NodeKind {
     Object {
         event_notifier: u8,
@@ -79,6 +82,7 @@ pub enum NodeKind {
     },
 }
 
+/// A node: common attributes, references and class-specific attributes.
 pub struct Node {
     pub id: NodeId,
     pub browse_name: QualifiedName,
@@ -89,6 +93,7 @@ pub struct Node {
 }
 
 impl Node {
+    /// The node's NodeClass.
     #[inline]
     pub fn class(&self) -> NodeClass {
         match self.kind {
@@ -169,6 +174,8 @@ impl Default for ServerInfo {
     }
 }
 
+/// All nodes, indexed by NodeId; immutable once built (a reload builds a
+/// new one).
 pub struct AddressSpace {
     pub nodes: Vec<Node>,
     index: FxHashMap<NodeId, u32>,
@@ -186,6 +193,7 @@ pub struct AddressSpace {
 }
 
 impl AddressSpace {
+    /// Index of the node with this NodeId.
     #[inline]
     pub fn find(&self, id: &NodeId) -> Option<u32> {
         if let NodeId::Numeric(ns, v) = *id {
@@ -197,20 +205,24 @@ impl AddressSpace {
         self.index.get(id).copied()
     }
 
+    /// Node at index `idx`.
     #[inline]
     pub fn node(&self, idx: u32) -> &Node {
         &self.nodes[idx as usize]
     }
 
+    /// Node with this NodeId.
     #[inline]
     pub fn get(&self, id: &NodeId) -> Option<&Node> {
         self.find(id).map(|i| self.node(i))
     }
 
+    /// Number of nodes.
     pub fn len(&self) -> usize {
         self.nodes.len()
     }
 
+    /// True when there is no node.
     pub fn is_empty(&self) -> bool {
         self.nodes.is_empty()
     }
@@ -249,6 +261,7 @@ pub fn ref_type_matches(t: u32, base: u32, include_subtypes: bool) -> bool {
     false
 }
 
+/// True for the reference types of namespace 0 the server knows.
 pub fn is_known_ref_type(t: u32) -> bool {
     t == ids::REFERENCES || ref_type_parent(t).is_some()
 }
@@ -263,10 +276,12 @@ pub struct NamespaceRegistry {
 pub const NS0_URI: &str = "http://opcfoundation.org/UA/";
 
 impl NamespaceRegistry {
+    /// Registry with namespace 0 and the server's own namespace (index 1).
     pub fn new(application_uri: &str) -> Self {
         NamespaceRegistry { uris: vec![NS0_URI.into(), application_uri.into()] }
     }
 
+    /// Index of `uri`, assigned on first use.
     pub fn index_of(&mut self, uri: &str) -> Result<u16, String> {
         if let Some(i) = self.uris.iter().position(|u| &**u == uri) {
             return Ok(i as u16);
@@ -278,6 +293,7 @@ impl NamespaceRegistry {
         Ok((self.uris.len() - 1) as u16)
     }
 
+    /// NamespaceArray: URIs by index.
     pub fn uris(&self) -> &[Arc<str>] {
         &self.uris
     }
@@ -303,7 +319,7 @@ impl Builder {
         self.nodes[dst as usize].refs.push(Ref { type_id, forward: false, target: src });
     }
 
-    fn idx(&self, ns0: u32) -> u32 {
+    fn ns0_index(&self, ns0: u32) -> u32 {
         self.index[&NodeId::ns0(ns0)]
     }
 
@@ -324,15 +340,15 @@ impl Builder {
 
     fn folder(&mut self, id: u32, name: &str, parent: u32) -> u32 {
         let n = self.ns0(id, name, NodeKind::Object { event_notifier: 0 });
-        let ft = self.idx(ids::FOLDER_TYPE);
+        let ft = self.ns0_index(ids::FOLDER_TYPE);
         self.link(n, ids::HAS_TYPE_DEFINITION, ft);
-        let p = self.idx(parent);
+        let p = self.ns0_index(parent);
         self.link(p, ids::ORGANIZES, n);
         n
     }
 
     fn subtype(&mut self, parent: u32, child: u32) {
-        let (p, c) = (self.idx(parent), self.idx(child));
+        let (p, c) = (self.ns0_index(parent), self.ns0_index(child));
         self.link(p, ids::HAS_SUBTYPE, c);
     }
 
@@ -342,24 +358,24 @@ impl Builder {
             name,
             NodeKind::Variable { data_type: NodeId::ns0(data_type), value_rank, access: ACCESS_READ, value },
         );
-        let pt = self.idx(ids::PROPERTY_TYPE);
+        let pt = self.ns0_index(ids::PROPERTY_TYPE);
         self.link(n, ids::HAS_TYPE_DEFINITION, pt);
-        let p = self.idx(parent);
+        let p = self.ns0_index(parent);
         self.link(p, ids::HAS_PROPERTY, n);
     }
 
     fn object(&mut self, id: u32, name: &str, parent: u32, type_def: u32) -> u32 {
         let n = self.ns0(id, name, NodeKind::Object { event_notifier: 0 });
-        let td = self.idx(type_def);
+        let td = self.ns0_index(type_def);
         self.link(n, ids::HAS_TYPE_DEFINITION, td);
-        let p = self.idx(parent);
+        let p = self.ns0_index(parent);
         self.link(p, ids::HAS_COMPONENT, n);
         n
     }
 
     fn method(&mut self, id: u32, name: &str, parent: u32, inputs: &[Argument], outputs: &[Argument]) {
         let n = self.ns0(id, name, NodeKind::Method { executable: true });
-        let p = self.idx(parent);
+        let p = self.ns0_index(parent);
         self.link(p, ids::HAS_COMPONENT, n);
         for (args, name, prop) in [(inputs, "InputArguments", id + 1), (outputs, "OutputArguments", id + 2)] {
             if args.is_empty() {
@@ -377,9 +393,9 @@ impl Builder {
             name,
             NodeKind::Variable { data_type: NodeId::ns0(data_type), value_rank: -1, access: ACCESS_READ, value },
         );
-        let td = self.idx(type_def);
+        let td = self.ns0_index(type_def);
         self.link(n, ids::HAS_TYPE_DEFINITION, td);
-        let p = self.idx(parent);
+        let p = self.ns0_index(parent);
         self.link(p, ids::HAS_COMPONENT, n);
     }
 }
@@ -522,8 +538,8 @@ fn type_hierarchy(b: &mut Builder) {
     }
     b.ns0(ids::ANALOG_ITEM_TYPE, "AnalogItemType", variable_type(ids::NUMBER, -2, false));
 
-    let root = b.idx(ids::ROOT_FOLDER);
-    let ft = b.idx(ids::FOLDER_TYPE);
+    let root = b.ns0_index(ids::ROOT_FOLDER);
+    let ft = b.ns0_index(ids::FOLDER_TYPE);
     b.link(root, ids::HAS_TYPE_DEFINITION, ft);
     b.folder(ids::OBJECTS_FOLDER, "Objects", ids::ROOT_FOLDER);
     b.folder(ids::TYPES_FOLDER, "Types", ids::ROOT_FOLDER);
@@ -534,7 +550,7 @@ fn type_hierarchy(b: &mut Builder) {
     b.folder(ids::REFERENCE_TYPES_FOLDER, "ReferenceTypes", ids::TYPES_FOLDER);
 
     // Object types
-    let (otf, bot) = (b.idx(ids::OBJECT_TYPES_FOLDER), b.idx(ids::BASE_OBJECT_TYPE));
+    let (otf, bot) = (b.ns0_index(ids::OBJECT_TYPES_FOLDER), b.ns0_index(ids::BASE_OBJECT_TYPE));
     b.link(otf, ids::ORGANIZES, bot);
     b.subtype(ids::BASE_OBJECT_TYPE, ids::FOLDER_TYPE);
     b.subtype(ids::BASE_OBJECT_TYPE, ids::SERVER_TYPE);
@@ -551,7 +567,7 @@ fn type_hierarchy(b: &mut Builder) {
     }
 
     // Variable types
-    let (vtf, bvt) = (b.idx(ids::VARIABLE_TYPES_FOLDER), b.idx(ids::BASE_VARIABLE_TYPE));
+    let (vtf, bvt) = (b.ns0_index(ids::VARIABLE_TYPES_FOLDER), b.ns0_index(ids::BASE_VARIABLE_TYPE));
     b.link(vtf, ids::ORGANIZES, bvt);
     b.subtype(ids::BASE_VARIABLE_TYPE, ids::BASE_DATA_VARIABLE_TYPE);
     b.subtype(ids::BASE_VARIABLE_TYPE, ids::PROPERTY_TYPE);
@@ -567,7 +583,7 @@ fn type_hierarchy(b: &mut Builder) {
             b.subtype(parent, id);
         }
     }
-    let (dtf, bdt) = (b.idx(ids::DATA_TYPES_FOLDER), b.idx(ids::BASE_DATA_TYPE));
+    let (dtf, bdt) = (b.ns0_index(ids::DATA_TYPES_FOLDER), b.ns0_index(ids::BASE_DATA_TYPE));
     b.link(dtf, ids::ORGANIZES, bdt);
 
     // Reference types
@@ -579,7 +595,7 @@ fn type_hierarchy(b: &mut Builder) {
         );
     }
     // Their HasSubtype hierarchy comes from the nodeset (merge_nodeset).
-    let (rtf, refs) = (b.idx(ids::REFERENCE_TYPES_FOLDER), b.idx(ids::REFERENCES));
+    let (rtf, refs) = (b.ns0_index(ids::REFERENCE_TYPES_FOLDER), b.ns0_index(ids::REFERENCES));
     b.link(rtf, ids::ORGANIZES, refs);
 }
 
@@ -587,7 +603,7 @@ fn type_hierarchy(b: &mut Builder) {
 fn modelling_rules(b: &mut Builder) {
     b.ns0(ids::MODELLING_RULE_TYPE, "ModellingRuleType", NodeKind::ObjectType { is_abstract: false });
     b.subtype(ids::BASE_OBJECT_TYPE, ids::MODELLING_RULE_TYPE);
-    let mrt = b.idx(ids::MODELLING_RULE_TYPE);
+    let mrt = b.ns0_index(ids::MODELLING_RULE_TYPE);
     for (id, name) in [(ids::MODELLING_RULE_MANDATORY, "Mandatory"), (ids::MODELLING_RULE_OPTIONAL, "Optional")] {
         let n = b.ns0(id, name, NodeKind::Object { event_notifier: 0 });
         b.link(n, ids::HAS_TYPE_DEFINITION, mrt);
@@ -628,7 +644,7 @@ fn condition_types(b: &mut Builder) {
 
 /// Event types and their fields (instance declarations).
 fn event_types(b: &mut Builder) {
-    let mandatory = b.idx(ids::MODELLING_RULE_MANDATORY);
+    let mandatory = b.ns0_index(ids::MODELLING_RULE_MANDATORY);
     for t in crate::events::EVENT_TYPES {
         b.ns0(t.id, t.name, NodeKind::ObjectType { is_abstract: t.is_abstract });
         b.subtype(t.parent, t.id);
@@ -675,7 +691,7 @@ fn event_field(
     } else {
         b.property(decl, leaf, parent, data_type, rank, ValueSource::Static(Variant::Empty));
     }
-    let d = b.idx(decl);
+    let d = b.ns0_index(decl);
     // Optional parts of AlarmConditionType (Part 9 §5.8.2).
     let optional = matches!(
         name,
@@ -692,7 +708,7 @@ fn event_field(
             | "ShelvingState/LastTransition"
             | "ShelvingState/LastTransition/TransitionTime"
     );
-    let rule = if optional { b.idx(ids::MODELLING_RULE_OPTIONAL) } else { mandatory };
+    let rule = if optional { b.ns0_index(ids::MODELLING_RULE_OPTIONAL) } else { mandatory };
     b.link(d, ids::HAS_MODELLING_RULE, rule);
 }
 
@@ -724,7 +740,7 @@ fn server_object(b: &mut Builder, namespaces: &[Arc<str>], info: &ServerInfo) {
     // SubscribeToEvents, plus HistoryRead when events are recorded.
     let notifier = if info.limits.event_history > 0 { 1 | 4 } else { 1 };
     let server = b.ns0(ids::SERVER, "Server", NodeKind::Object { event_notifier: notifier });
-    let (objects, st) = (b.idx(ids::OBJECTS_FOLDER), b.idx(ids::SERVER_TYPE));
+    let (objects, st) = (b.ns0_index(ids::OBJECTS_FOLDER), b.ns0_index(ids::SERVER_TYPE));
     b.link(objects, ids::ORGANIZES, server);
     b.link(server, ids::HAS_TYPE_DEFINITION, st);
     let ns_items: Vec<Variant> = namespaces.iter().map(|u| Variant::string(u)).collect();
@@ -789,7 +805,7 @@ fn server_object(b: &mut Builder, namespaces: &[Arc<str>], info: &ServerInfo) {
 fn diagnostics_values(b: &mut Builder) {
     use crate::diagnostics::{FIELD_NODES, SUMMARY, SUMMARY_NODE};
     let mut set = |id: u32, v: ValueSource| {
-        let i = b.idx(id);
+        let i = b.ns0_index(id);
         if let NodeKind::Variable { value, .. } = &mut b.nodes[i as usize].kind {
             *value = v;
         }
@@ -1008,19 +1024,19 @@ fn capability_folders(b: &mut Builder) {
     b.folder(2997, "AggregateFunctions", ids::SERVER_SERVER_CAPABILITIES);
     // `folder` links with Organizes; capabilities hold them as components.
     for f in [2996, 2997] {
-        let (c, n) = (b.idx(caps), b.idx(f));
+        let (c, n) = (b.ns0_index(caps), b.ns0_index(f));
         let r = b.nodes[c as usize].refs.iter_mut().find(|r| r.forward && r.target == n).unwrap();
         r.type_id = ids::HAS_COMPONENT;
         let r = b.nodes[n as usize].refs.iter_mut().find(|r| !r.forward && r.target == c).unwrap();
         r.type_id = ids::HAS_COMPONENT;
     }
     for rule in [ids::MODELLING_RULE_MANDATORY, ids::MODELLING_RULE_OPTIONAL] {
-        let (f, r) = (b.idx(2996), b.idx(rule));
+        let (f, r) = (b.ns0_index(2996), b.ns0_index(rule));
         b.link(f, ids::ORGANIZES, r);
     }
     // The aggregates, listed in both AggregateFunctions folders.
-    let fn_type = b.idx(crate::aggregates::AGGREGATE_FUNCTION_TYPE);
-    let folders = [b.idx(2997), b.idx(ids::HISTORY_AGGREGATE_FUNCTIONS)];
+    let fn_type = b.ns0_index(crate::aggregates::AGGREGATE_FUNCTION_TYPE);
+    let folders = [b.ns0_index(2997), b.ns0_index(ids::HISTORY_AGGREGATE_FUNCTIONS)];
     for &(id, name) in crate::aggregates::FUNCTIONS {
         let n = b.ns0(id, name, NodeKind::Object { event_notifier: 0 });
         b.link(n, ids::HAS_TYPE_DEFINITION, fn_type);
@@ -1212,11 +1228,11 @@ impl<'p> ItemBuilder<'p> {
         ItemBuilder {
             previous,
             types: TypeNodes {
-                objects: b.idx(ids::OBJECTS_FOLDER),
-                folder: b.idx(ids::FOLDER_TYPE),
-                base_data_variable: b.idx(ids::BASE_DATA_VARIABLE_TYPE),
-                analog_item: b.idx(ids::ANALOG_ITEM_TYPE),
-                property: b.idx(ids::PROPERTY_TYPE),
+                objects: b.ns0_index(ids::OBJECTS_FOLDER),
+                folder: b.ns0_index(ids::FOLDER_TYPE),
+                base_data_variable: b.ns0_index(ids::BASE_DATA_VARIABLE_TYPE),
+                analog_item: b.ns0_index(ids::ANALOG_ITEM_TYPE),
+                property: b.ns0_index(ids::PROPERTY_TYPE),
             },
             created: now_ticks(),
             fresh: 0,
@@ -1325,13 +1341,13 @@ fn add_condition(
     };
     let name = format!("{}{}", it.name, a.suffix());
     let cond = b.add(object(id, ns, &name))?;
-    let td = b.idx(a.type_id());
+    let td = b.ns0_index(a.type_id());
     b.link(cond, ids::HAS_TYPE_DEFINITION, td);
     b.link(var, ids::HAS_CONDITION, cond);
     if !a.is_dialog() {
         let id = NodeId::String(ns, format!("__alarm/{}{}", it.node_id, crate::alarms::SHELVING_STATE_SUFFIX).into());
         let shelving = b.add(object(id, 0, "ShelvingState"))?;
-        let sst = b.idx(crate::alarms::types::SHELVED_STATE_MACHINE_TYPE);
+        let sst = b.ns0_index(crate::alarms::types::SHELVED_STATE_MACHINE_TYPE);
         b.link(cond, ids::HAS_COMPONENT, shelving);
         b.link(shelving, ids::HAS_TYPE_DEFINITION, sst);
     }

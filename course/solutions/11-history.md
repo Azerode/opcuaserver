@@ -4,7 +4,7 @@
 
 ## Solution 11.1
 
-**A sorted, bounded ring** · [`lower`](../../crates/fastua/src/history.rs#L106), [`upper`](../../crates/fastua/src/history.rs#L111), [`Store::insert`](../../crates/fastua/src/history.rs#L116)
+**A sorted, bounded ring** · [`lower`](../../crates/fastua/src/history.rs#L108), [`upper`](../../crates/fastua/src/history.rs#L113), [`Store::insert`](../../crates/fastua/src/history.rs#L118)
 
 **Approach, step by step:**
 
@@ -46,7 +46,7 @@ How it works:
 
 ## Solution 11.2
 
-**Staging and draining** · [`History::stage`](../../crates/fastua/src/history.rs#L440), [`History::drain`](../../crates/fastua/src/history.rs#L392)
+**Staging and draining** · [`History::stage`](../../crates/fastua/src/history.rs#L443), [`History::drain`](../../crates/fastua/src/history.rs#L395)
 
 **Approach, step by step:**
 
@@ -125,7 +125,7 @@ How it works:
 
 ## Solution 11.3
 
-**Raw reads with bounds and paging** · [`History::read_raw_with`](../../crates/fastua/src/history.rs#L554), [`Direction::of`](../../crates/fastua/src/history.rs#L185), [`Rows::new`](../../crates/fastua/src/history.rs#L209), [`Rows::sample`](../../crates/fastua/src/history.rs#L230), [`Rows::modification`](../../crates/fastua/src/history.rs#L245), [`Rows::partition_point`](../../crates/fastua/src/history.rs#L254), [`Rows::index_range`](../../crates/fastua/src/history.rs#L270), [`Rows::start_bound`](../../crates/fastua/src/history.rs#L290), [`Page::emit`](../../crates/fastua/src/history.rs#L327)
+**Raw reads with bounds and paging** · [`History::read_raw_with`](../../crates/fastua/src/history.rs#L561), [`Direction::of`](../../crates/fastua/src/history.rs#L187), [`Rows::new`](../../crates/fastua/src/history.rs#L211), [`Rows::sample`](../../crates/fastua/src/history.rs#L232), [`Rows::modification`](../../crates/fastua/src/history.rs#L247), [`Rows::partition_point`](../../crates/fastua/src/history.rs#L256), [`Rows::index_range`](../../crates/fastua/src/history.rs#L272), [`Rows::start_bound`](../../crates/fastua/src/history.rs#L292), [`Page::emit`](../../crates/fastua/src/history.rs#L329)
 
 **Approach, step by step:**
 
@@ -309,7 +309,7 @@ How it works:
 
 ## Solution 11.4
 
-**Values at given times** · [`History::read_at_time`](../../crates/fastua/src/history.rs#L597)
+**Values at given times** · [`History::read_at_time`](../../crates/fastua/src/history.rs#L604)
 
 **Approach, step by step:**
 
@@ -370,7 +370,7 @@ How it works:
 
 ## Solution 11.5
 
-**Updates, deletes and the modification log** · [`Store::log`](../../crates/fastua/src/history.rs#L136), [`History::update`](../../crates/fastua/src/history.rs#L665), [`History::delete_raw`](../../crates/fastua/src/history.rs#L688), [`History::delete_at`](../../crates/fastua/src/history.rs#L708)
+**Updates, deletes and the modification log** · [`Store::log`](../../crates/fastua/src/history.rs#L138), [`History::update`](../../crates/fastua/src/history.rs#L672), [`History::delete_raw`](../../crates/fastua/src/history.rs#L695), [`History::delete_at`](../../crates/fastua/src/history.rs#L715)
 
 **Approach, step by step:**
 
@@ -457,7 +457,7 @@ How it works:
 
 ## Solution 11.6
 
-**Stateless continuation points** · [`cp_encode`](../../crates/fastua/src/history.rs#L726), [`cp_decode`](../../crates/fastua/src/history.rs#L736)
+**Stateless continuation points** · [`cp_encode`](../../crates/fastua/src/history.rs#L733), [`cp_decode`](../../crates/fastua/src/history.rs#L743)
 
 **Approach, step by step:**
 
@@ -500,7 +500,7 @@ How it works:
 
 ## Solution 11.7
 
-**History files** · [`read_file`](../../crates/fastua/src/persist.rs#L165), [`Persistence::write`](../../crates/fastua/src/persist.rs#L72)
+**History files** · [`read_file`](../../crates/fastua/src/persist.rs#L166), [`Persistence::write`](../../crates/fastua/src/persist.rs#L73)
 
 **Approach, step by step:**
 

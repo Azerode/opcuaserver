@@ -4,7 +4,7 @@
 
 ## Solution 4.1
 
-**Values as 64 bits** · [`to_bits`](../../crates/fastua/src/value.rs#L101), [`from_bits`](../../crates/fastua/src/value.rs#L120), [`inline_size`](../../crates/fastua/src/value.rs#L140)
+**Values as 64 bits** · [`to_bits`](../../crates/fastua/src/value.rs#L103), [`from_bits`](../../crates/fastua/src/value.rs#L122), [`inline_size`](../../crates/fastua/src/value.rs#L142)
 
 **Approach, step by step:**
 
@@ -45,7 +45,7 @@ How it works:
 
 ## Solution 4.2
 
-**A DataValue in a few stores** · [`encode_raw`](../../crates/fastua/src/value.rs#L160)
+**A DataValue in a few stores** · [`encode_raw`](../../crates/fastua/src/value.rs#L162)
 
 **Approach, step by step:**
 
@@ -85,7 +85,7 @@ How it works:
 
 ## Solution 4.3
 
-**The seqlock reader** · [`ValueCell::raw`](../../crates/fastua/src/value.rs#L407), [`ValueCell::read`](../../crates/fastua/src/value.rs#L428)
+**The seqlock reader** · [`ValueCell::raw`](../../crates/fastua/src/value.rs#L410), [`ValueCell::read`](../../crates/fastua/src/value.rs#L431)
 
 **Approach, step by step:**
 
@@ -124,7 +124,7 @@ How it works:
 
 ## Solution 4.4
 
-**The seqlock writer** · [`ValueCell::write`](../../crates/fastua/src/value.rs#L457)
+**The seqlock writer** · [`ValueCell::write`](../../crates/fastua/src/value.rs#L460)
 
 The inline path:
 
@@ -178,7 +178,7 @@ How it works:
 
 ## Solution 4.5
 
-**Extras, allocated once** · [`ValueCell::extras`](../../crates/fastua/src/value.rs#L310), [`ValueCell::set_history`](../../crates/fastua/src/value.rs#L276)
+**Extras, allocated once** · [`ValueCell::extras`](../../crates/fastua/src/value.rs#L312), [`ValueCell::set_history`](../../crates/fastua/src/value.rs#L278)
 
 **Approach, step by step:**
 
@@ -226,7 +226,7 @@ How it works:
 
 ## Solution 4.6
 
-**Reload and the per-connection cache** · [`Store::reload`](../../crates/fastua/src/reload.rs#L73), [`Store::cached`](../../crates/fastua/src/reload.rs#L55)
+**Reload and the per-connection cache** · [`Store::reload`](../../crates/fastua/src/reload.rs#L77), [`Store::cached`](../../crates/fastua/src/reload.rs#L57)
 
 **Approach, step by step:**
 

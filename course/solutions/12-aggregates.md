@@ -4,7 +4,7 @@
 
 ## Solution 12.1
 
-**Processing intervals** · [`intervals`](../../crates/fastua/src/aggregates.rs#L199), [`interval_count`](../../crates/fastua/src/aggregates.rs#L220)
+**Processing intervals** · [`intervals`](../../crates/fastua/src/aggregates.rs#L201), [`interval_count`](../../crates/fastua/src/aggregates.rs#L222)
 
 **Approach, step by step:**
 
@@ -100,7 +100,7 @@ How it works:
 
 ## Solution 12.3
 
-**The value at a time** · [`Calc::at`](../../crates/fastua/src/aggregates.rs#L644)
+**The value at a time** · [`Calc::at`](../../crates/fastua/src/aggregates.rs#L646)
 
 **Approach, step by step:**
 
@@ -188,7 +188,7 @@ How it works:
 
 ## Solution 12.4
 
-**Time-weighted area** · [`Calc::area`](../../crates/fastua/src/aggregates.rs#L710)
+**Time-weighted area** · [`Calc::area`](../../crates/fastua/src/aggregates.rs#L712)
 
 **Approach, step by step:**
 
@@ -257,7 +257,7 @@ How it works:
 
 ## Solution 12.5
 
-**Quality and state durations** · [`Calc::share_status`](../../crates/fastua/src/aggregates.rs#L626), [`Calc::quality_durations`](../../crates/fastua/src/aggregates.rs#L757), [`Calc::state_duration`](../../crates/fastua/src/aggregates.rs#L775)
+**Quality and state durations** · [`Calc::share_status`](../../crates/fastua/src/aggregates.rs#L628), [`Calc::quality_durations`](../../crates/fastua/src/aggregates.rs#L759), [`Calc::state_duration`](../../crates/fastua/src/aggregates.rs#L777)
 
 **Approach, step by step:**
 
@@ -335,7 +335,7 @@ How it works:
 
 ## Solution 12.6
 
-**The dispatch** · [`compute`](../../crates/fastua/src/aggregates.rs#L243), [`Calc::average`](../../crates/fastua/src/aggregates.rs#L323), [`Calc::time_average_or_total`](../../crates/fastua/src/aggregates.rs#L333), [`Calc::minimum_maximum_range`](../../crates/fastua/src/aggregates.rs#L348), [`Calc::count`](../../crates/fastua/src/aggregates.rs#L362), [`Calc::duration_in_state`](../../crates/fastua/src/aggregates.rs#L367), [`Calc::number_of_transitions`](../../crates/fastua/src/aggregates.rs#L375), [`Calc::start_or_end`](../../crates/fastua/src/aggregates.rs#L388), [`Calc::delta`](../../crates/fastua/src/aggregates.rs#L402), [`Calc::delta_bounds`](../../crates/fastua/src/aggregates.rs#L414), [`Calc::quality_duration`](../../crates/fastua/src/aggregates.rs#L425), [`Calc::worst_quality`](../../crates/fastua/src/aggregates.rs#L439), [`Calc::statistics`](../../crates/fastua/src/aggregates.rs#L455), [`Calc::extreme`](../../crates/fastua/src/aggregates.rs#L515), [`Calc::points_with_bounds`](../../crates/fastua/src/aggregates.rs#L567)
+**The dispatch** · [`compute`](../../crates/fastua/src/aggregates.rs#L245), [`Calc::average`](../../crates/fastua/src/aggregates.rs#L325), [`Calc::time_average_or_total`](../../crates/fastua/src/aggregates.rs#L335), [`Calc::minimum_maximum_range`](../../crates/fastua/src/aggregates.rs#L350), [`Calc::count`](../../crates/fastua/src/aggregates.rs#L364), [`Calc::duration_in_state`](../../crates/fastua/src/aggregates.rs#L369), [`Calc::number_of_transitions`](../../crates/fastua/src/aggregates.rs#L377), [`Calc::start_or_end`](../../crates/fastua/src/aggregates.rs#L390), [`Calc::delta`](../../crates/fastua/src/aggregates.rs#L404), [`Calc::delta_bounds`](../../crates/fastua/src/aggregates.rs#L416), [`Calc::quality_duration`](../../crates/fastua/src/aggregates.rs#L427), [`Calc::worst_quality`](../../crates/fastua/src/aggregates.rs#L441), [`Calc::statistics`](../../crates/fastua/src/aggregates.rs#L457), [`Calc::extreme`](../../crates/fastua/src/aggregates.rs#L517), [`Calc::points_with_bounds`](../../crates/fastua/src/aggregates.rs#L569)
 
 **Approach, step by step:**
 
@@ -600,7 +600,7 @@ How it works:
 
 ## Solution 12.7
 
-**Aggregate items** · [`Subscription::aggregate_state`](../../crates/fastua/src/subscription/mod.rs#L467)
+**Aggregate items** · [`Subscription::aggregate_state`](../../crates/fastua/src/subscription/mod.rs#L475)
 
 **Approach, step by step:**
 

@@ -115,6 +115,8 @@ pub struct AlarmConfig {
 }
 
 impl AlarmConfig {
+    /// Event type of the condition (ExclusiveLimitAlarm, OffNormalAlarm or
+    /// DialogCondition).
     pub fn type_id(&self) -> u32 {
         match self.kind {
             AlarmKind::Limit { .. } => EXCLUSIVE_LIMIT_ALARM_TYPE,
@@ -123,6 +125,7 @@ impl AlarmConfig {
         }
     }
 
+    /// True for a DialogCondition.
     pub fn is_dialog(&self) -> bool {
         matches!(self.kind, AlarmKind::Dialog { .. })
     }
@@ -277,6 +280,7 @@ impl State {
     }
 }
 
+/// A condition instance (alarm or dialog) of one source variable.
 pub struct Condition {
     pub id: NodeId,
     pub source: NodeId,
@@ -426,6 +430,7 @@ fn text(s: &str) -> Variant {
 }
 
 impl Condition {
+    /// A condition in its initial state: enabled, normal, acknowledged.
     pub fn new(id: NodeId, source: NodeId, source_name: &str, cfg: AlarmConfig, bus: Arc<EventBus>) -> Condition {
         let now = now_ticks();
         let st = State {
@@ -471,6 +476,7 @@ impl Condition {
         *self.cfg.lock().unwrap_or_else(|e| e.into_inner()) = cfg;
     }
 
+    /// Event type of the condition.
     pub fn type_id(&self) -> u32 {
         self.config().type_id()
     }
@@ -841,6 +847,8 @@ impl Condition {
         }
     }
 
+    /// Enable / Disable methods: Bad_ConditionAlreadyEnabled/Disabled when
+    /// already in that state.
     pub fn enable(&self, on: bool, user: &str) -> Result<(), u32> {
         let cfg = self.config();
         let mut st = self.lock();
@@ -863,6 +871,7 @@ impl Condition {
         Ok(())
     }
 
+    /// AddComment method on the event `event_id` refers to.
     pub fn add_comment(&self, event_id: &[u8], comment: &str, user: &str) -> Result<(), u32> {
         self.on_event(event_id, user, |st| {
             st.comment = comment.to_string();
@@ -871,6 +880,7 @@ impl Condition {
         })
     }
 
+    /// Acknowledge method; Bad_ConditionBranchAlreadyAcked if already acknowledged.
     pub fn acknowledge(&self, event_id: &[u8], comment: &str, user: &str) -> Result<(), u32> {
         self.on_event(event_id, user, |st| {
             if st.acked {
@@ -886,6 +896,7 @@ impl Condition {
         })
     }
 
+    /// Confirm method; Bad_ConditionBranchAlreadyConfirmed if already confirmed.
     pub fn confirm(&self, event_id: &[u8], comment: &str, user: &str) -> Result<(), u32> {
         self.on_event(event_id, user, |st| {
             if st.confirmed {
@@ -958,6 +969,7 @@ impl Alarms {
         self.lock().retain(|id, _| keep.contains(id));
     }
 
+    /// Condition with this NodeId.
     pub fn get(&self, id: &NodeId) -> Option<Arc<Condition>> {
         self.lock().get(id).cloned()
     }

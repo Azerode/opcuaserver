@@ -4,7 +4,7 @@
 
 ## Solution 8.1
 
-**Ephemeral key agreement** · [`Ephemeral::generate`](../../crates/fastua/src/ecc.rs#L243), [`Ephemeral::agree`](../../crates/fastua/src/ecc.rs#L252)
+**Ephemeral key agreement** · [`Ephemeral::generate`](../../crates/fastua/src/ecc.rs#L251), [`Ephemeral::agree`](../../crates/fastua/src/ecc.rs#L260)
 
 **Approach, step by step:**
 
@@ -48,7 +48,7 @@ How it works:
 
 ## Solution 8.2
 
-**HKDF as Part 6 lays it out** · [`derive`](../../crates/fastua/src/ecc.rs#L287)
+**HKDF as Part 6 lays it out** · [`derive`](../../crates/fastua/src/ecc.rs#L295)
 
 **Approach, step by step:**
 
@@ -90,7 +90,7 @@ How it works:
 
 ## Solution 8.3
 
-**Channel keys with IKM chaining** · [`EccKeys::derive`](../../crates/fastua/src/ecc.rs#L365), [`LegacyKeys::derive`](../../crates/fastua/src/ecc.rs#L488)
+**Channel keys with IKM chaining** · [`EccKeys::derive`](../../crates/fastua/src/ecc.rs#L373), [`LegacyKeys::derive`](../../crates/fastua/src/ecc.rs#L500)
 
 **Approach, step by step:**
 
@@ -139,7 +139,7 @@ How it works:
 
 ## Solution 8.4
 
-**Per-message nonce, seal and open** · [`AeadKeys::nonce`](../../crates/fastua/src/ecc.rs#L326), [`AeadKeys::seal`](../../crates/fastua/src/ecc.rs#L340), [`AeadKeys::open`](../../crates/fastua/src/ecc.rs#L347)
+**Per-message nonce, seal and open** · [`AeadKeys::nonce`](../../crates/fastua/src/ecc.rs#L334), [`AeadKeys::seal`](../../crates/fastua/src/ecc.rs#L348), [`AeadKeys::open`](../../crates/fastua/src/ecc.rs#L355)
 
 **Approach, step by step:**
 
@@ -184,7 +184,7 @@ How it works:
 
 ## Solution 8.5
 
-**Checking an ECC OpenSecureChannel** · [`Connection::unprotect_ecc`](../../crates/fastua/src/channel.rs#L579)
+**Checking an ECC OpenSecureChannel** · [`Connection::unprotect_ecc`](../../crates/fastua/src/channel.rs#L582)
 
 **Approach, step by step:**
 
@@ -368,7 +368,7 @@ How it works:
 
 ## Solution 8.8
 
-**Opening and renewing a secure channel** · [`Connection::open_channel_inner`](../../crates/fastua/src/channel.rs#L619), [`Connection::unprotect_open`](../../crates/fastua/src/channel.rs#L643), [`Connection::derive_keys`](../../crates/fastua/src/channel.rs#L717), [`Connection::issue_token`](../../crates/fastua/src/channel.rs#L759), [`Connection::send_open_response`](../../crates/fastua/src/channel.rs#L808), [`sign_open_ecc`](../../crates/fastua/src/channel.rs#L1231), [`sign_and_encrypt_open_rsa`](../../crates/fastua/src/channel.rs#L1264)
+**Opening and renewing a secure channel** · [`Connection::open_channel_inner`](../../crates/fastua/src/channel.rs#L622), [`Connection::unprotect_open`](../../crates/fastua/src/channel.rs#L646), [`Connection::derive_keys`](../../crates/fastua/src/channel.rs#L720), [`Connection::issue_token`](../../crates/fastua/src/channel.rs#L762), [`Connection::send_open_response`](../../crates/fastua/src/channel.rs#L811), [`sign_open_ecc`](../../crates/fastua/src/channel.rs#L1234), [`sign_and_encrypt_open_rsa`](../../crates/fastua/src/channel.rs#L1267)
 
 **Approach, step by step:**
 
@@ -741,7 +741,7 @@ How it works:
 
 ## Solution 8.9
 
-**Checking and decrypting a MSG chunk** · [`Connection::unprotect`](../../crates/fastua/src/channel.rs#L852)
+**Checking and decrypting a MSG chunk** · [`Connection::unprotect`](../../crates/fastua/src/channel.rs#L855)
 
 **Approach, step by step:**
 

@@ -4,7 +4,7 @@
 
 ## Solution 3.1
 
-**Type names** · [`parse_type`](../../crates/fastua/src/config.rs#L161)
+**Type names** · [`parse_type`](../../crates/fastua/src/config.rs#L164)
 
 **Approach, step by step:**
 
@@ -50,7 +50,7 @@ How it works:
 
 ## Solution 3.2
 
-**Validating a namespace file** · [`parse_file`](../../crates/fastua/src/config.rs#L185)
+**Validating a namespace file** · [`parse_file`](../../crates/fastua/src/config.rs#L190)
 
 **Approach, step by step:**
 
@@ -123,7 +123,7 @@ Error messages carry the file path and the item name because they are shown to a
 
 ## Solution 3.3
 
-**Loading a directory** · [`list_files`](../../crates/fastua/src/config.rs#L330), [`load_dir`](../../crates/fastua/src/config.rs#L351)
+**Loading a directory** · [`list_files`](../../crates/fastua/src/config.rs#L335), [`load_dir`](../../crates/fastua/src/config.rs#L356)
 
 **Approach, step by step:**
 
@@ -165,7 +165,7 @@ How it works:
 
 ## Solution 3.4
 
-**Stable namespace indexes** · [`NamespaceRegistry::index_of`](../../crates/fastua/src/address_space.rs#L270)
+**Stable namespace indexes** · [`NamespaceRegistry::index_of`](../../crates/fastua/src/address_space.rs#L285)
 
 **Approach, step by step:**
 
@@ -197,7 +197,7 @@ How it works:
 
 ## Solution 3.5
 
-**Direct lookup tables** · [`AddressSpace::find`](../../crates/fastua/src/address_space.rs#L190), [`dense_tables`](../../crates/fastua/src/address_space.rs#L1368)
+**Direct lookup tables** · [`AddressSpace::find`](../../crates/fastua/src/address_space.rs#L198), [`dense_tables`](../../crates/fastua/src/address_space.rs#L1384)
 
 **Approach, step by step:**
 
@@ -249,7 +249,7 @@ How it works:
 
 ## Solution 3.6
 
-**Reference type hierarchy** · [`ref_type_parent`](../../crates/fastua/src/ns0.rs#L97), [`ref_type_matches`](../../crates/fastua/src/address_space.rs#L235)
+**Reference type hierarchy** · [`ref_type_parent`](../../crates/fastua/src/ns0.rs#L97), [`ref_type_matches`](../../crates/fastua/src/address_space.rs#L247)
 
 **Approach, step by step:**
 
@@ -339,7 +339,7 @@ How it works:
 
 ## Solution 3.8
 
-**Merging namespace 0** · [`merge_nodeset`](../../crates/fastua/src/address_space.rs#L818)
+**Merging namespace 0** · [`merge_nodeset`](../../crates/fastua/src/address_space.rs#L834)
 
 **Approach, step by step:**
 

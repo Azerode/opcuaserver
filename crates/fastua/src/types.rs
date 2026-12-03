@@ -39,11 +39,13 @@ impl std::hash::Hash for NodeId {
 impl NodeId {
     pub const NULL: NodeId = NodeId::Numeric(0, 0);
 
+    /// Numeric NodeId in namespace 0.
     #[inline(always)]
     pub const fn ns0(id: u32) -> NodeId {
         NodeId::Numeric(0, id)
     }
 
+    /// Namespace index.
     #[inline(always)]
     pub fn namespace(&self) -> u16 {
         match self {
@@ -51,6 +53,7 @@ impl NodeId {
         }
     }
 
+    /// The same identifier in namespace `ns`.
     pub fn with_namespace(self, ns: u16) -> NodeId {
         match self {
             NodeId::Numeric(_, v) => NodeId::Numeric(ns, v),
@@ -60,6 +63,7 @@ impl NodeId {
         }
     }
 
+    /// True for a null NodeId of any identifier type (Part 3 §8.2.4).
     #[inline(always)]
     pub fn is_null(&self) -> bool {
         match self {
@@ -151,6 +155,7 @@ pub fn parse_guid(text: &str) -> Option<[u8; 16]> {
     Some(out)
 }
 
+/// Guid in its text form (first three fields little-endian on the wire).
 pub fn format_guid(g: &[u8; 16]) -> String {
     format!(
         "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
@@ -158,6 +163,7 @@ pub fn format_guid(g: &[u8; 16]) -> String {
     )
 }
 
+/// Standard Base64 to bytes (padding optional); `None` on an invalid character.
 pub fn decode_base64(text: &str) -> Option<Vec<u8>> {
     fn val(c: u8) -> Option<u32> {
         Some(match c {
@@ -248,15 +254,19 @@ impl Hasher for FxHasher {
     }
 }
 
+/// Hasher builder of [`FxHashMap`].
 pub type FxBuild = BuildHasherDefault<FxHasher>;
+/// HashMap with the fast, non-randomized Fx hash.
 pub type FxHashMap<K, V> = std::collections::HashMap<K, V, FxBuild>;
 
+/// QualifiedName: namespace index and name.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct QualifiedName {
     pub ns: u16,
     pub name: Box<str>,
 }
 
+/// LocalizedText: optional locale and text.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct LocalizedText {
     pub locale: Option<Box<str>>,
@@ -264,6 +274,7 @@ pub struct LocalizedText {
 }
 
 impl LocalizedText {
+    /// Text without a locale.
     pub fn new(text: &str) -> Self {
         LocalizedText { locale: None, text: Some(text.into()) }
     }
@@ -307,6 +318,7 @@ pub mod builtin {
     pub const DIAGNOSTICINFO: u8 = 25;
 }
 
+/// A value of one of the built-in types (Part 6 §5.1.2), or an array.
 #[derive(Clone, PartialEq, Debug, Default)]
 pub enum Variant {
     #[default]
@@ -336,6 +348,8 @@ pub enum Variant {
     Array(Box<VariantArray>),
 }
 
+/// Array Variant: element built-in type, elements and optional dimensions
+/// of a matrix.
 #[derive(Clone, PartialEq, Debug)]
 pub struct VariantArray {
     pub type_id: u8,
@@ -343,6 +357,7 @@ pub struct VariantArray {
     pub dims: Option<Vec<i32>>,
 }
 
+/// ExpandedNodeId: a NodeId, optionally with a namespace URI and server index.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct ExpandedNodeId {
     pub node_id: NodeId,
@@ -382,10 +397,12 @@ impl Variant {
         }
     }
 
+    /// Non-null String.
     pub fn string(s: &str) -> Variant {
         Variant::String(Some(s.into()))
     }
 
+    /// Array of Strings.
     pub fn string_array(items: &[&str]) -> Variant {
         Variant::Array(Box::new(VariantArray {
             type_id: builtin::STRING,
@@ -395,6 +412,7 @@ impl Variant {
     }
 }
 
+/// DataValue: value, status and timestamps, each optional (Part 4 §7.11).
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct DataValue {
     pub value: Option<Variant>,
@@ -406,6 +424,7 @@ pub struct DataValue {
 }
 
 impl DataValue {
+    /// A DataValue with only a value (status Good is implied).
     pub fn value(v: Variant) -> Self {
         DataValue { value: Some(v), ..Default::default() }
     }

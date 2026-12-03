@@ -18,6 +18,8 @@ use std::time::Duration;
 /// `cp` often write a file in several steps.
 pub const DEBOUNCE: Duration = Duration::from_millis(50);
 
+/// The current address space snapshot and what is needed to rebuild it
+/// when the configuration directory changes.
 pub struct Store {
     space: ArcSwap<AddressSpace>,
     registry: Mutex<NamespaceRegistry>,
@@ -60,11 +62,13 @@ impl Store {
         cache.as_ref().unwrap()
     }
 
+    /// The current snapshot.
     #[inline]
     pub fn load_full(&self) -> Arc<AddressSpace> {
         self.space.load_full()
     }
 
+    /// Server-wide state kept across reloads (status, diagnostics).
     pub fn info(&self) -> &Arc<ServerInfo> {
         &self.info
     }
@@ -127,6 +131,7 @@ mod imp {
     use std::path::{Path, PathBuf};
     use std::time::Duration;
 
+    /// Watches the configuration directory with inotify.
     pub struct Watcher {
         dir: PathBuf,
         fd: i32,
@@ -142,6 +147,7 @@ mod imp {
         | libc::IN_MODIFY;
 
     impl Watcher {
+        /// A watcher of `dir`; a missing directory is retried later.
         pub fn new(dir: &Path) -> Self {
             let mut w = Watcher { dir: dir.to_path_buf(), fd: -1 };
             w.arm();
@@ -192,6 +198,7 @@ mod imp {
             unsafe { libc::read(self.fd, buf.as_mut_ptr().cast(), buf.len()) };
         }
 
+        /// Blocks until a file of the directory changes.
         pub fn wait_for_change(&mut self) {
             loop {
                 if self.fd < 0 {

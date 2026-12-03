@@ -22,6 +22,7 @@ pub enum Access {
 }
 
 impl Access {
+    /// True for read-write access.
     pub fn can_write(self) -> bool {
         self == Access::ReadWrite
     }
@@ -48,6 +49,7 @@ struct User {
     access: Access,
 }
 
+/// User name accounts, from the users file.
 #[derive(Default)]
 pub struct Users {
     users: Vec<User>,
@@ -80,6 +82,7 @@ pub fn hash_password(password: &str) -> String {
 }
 
 impl Users {
+    /// Loads the users file; passwords must be PBKDF2-SHA256 hashes.
     pub fn load(path: &Path) -> Result<Users, String> {
         let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let raw: RawFile = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -102,6 +105,7 @@ impl Users {
         Ok(Users { users })
     }
 
+    /// True when no account is configured.
     pub fn is_empty(&self) -> bool {
         self.users.is_empty()
     }

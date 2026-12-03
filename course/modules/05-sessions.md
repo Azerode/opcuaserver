@@ -42,7 +42,7 @@ Requests that need a session and come without a valid token get `BadSessionIdInv
 
 ### 2.1 Dispatch
 
-`channel.rs` calls [`dispatch`](../../crates/fastua/src/services/mod.rs#L166) with a `Ctx` (server, channel id and security, the connection's cached session and snapshot, the connection state) and the request body:
+`channel.rs` calls [`dispatch`](../../crates/fastua/src/services/mod.rs#L174) with a `Ctx` (server, channel id and security, the connection's cached session and snapshot, the connection state) and the request body:
 
 1. decode the type NodeId and the RequestHeader; if that fails, answer `ServiceFault(BadDecodingError)`;
 2. `match` the type id to a handler `fn(&mut Ctx, &RequestHeader, &mut Reader, &mut Writer) -> SResult` (`SResult = Result<(), u32>`);
@@ -52,20 +52,20 @@ Handlers write their response directly into the send buffer, starting with `begi
 
 ### 2.2 The RequestHeader fast path
 
-fastua issues authentication tokens as Guid NodeIds (16 random bytes): decoding one needs no heap allocation, unlike a ByteString token. Nearly every request therefore has a 46-byte header with a fixed layout: Guid token (19 bytes), timestamp, handle, return diagnostics, null AuditEntryId (`FF FF FF FF`), timeout hint, null AdditionalHeader (`00 00 00`). [`RequestHeader::decode`](../../crates/fastua/src/services/mod.rs#L77) recognises it with one `peek::<46>()` and three comparisons, and falls back to the field-by-field decoder otherwise. It also takes the ResponseHeader timestamp from the **coarse** clock (`CLOCK_REALTIME_COARSE`, 1-4 ms resolution, a few nanoseconds to read): reading the precise clock cost 24 to 31 ns, a third of a Read at the time.
+fastua issues authentication tokens as Guid NodeIds (16 random bytes): decoding one needs no heap allocation, unlike a ByteString token. Nearly every request therefore has a 46-byte header with a fixed layout: Guid token (19 bytes), timestamp, handle, return diagnostics, null AuditEntryId (`FF FF FF FF`), timeout hint, null AdditionalHeader (`00 00 00`). [`RequestHeader::decode`](../../crates/fastua/src/services/mod.rs#L83) recognises it with one `peek::<46>()` and three comparisons, and falls back to the field-by-field decoder otherwise. It also takes the ResponseHeader timestamp from the **coarse** clock (`CLOCK_REALTIME_COARSE`, 1-4 ms resolution, a few nanoseconds to read): reading the precise clock cost 24 to 31 ns, a third of a Read at the time.
 
 ### 2.3 The session on every request
 
-[`session_ref`](../../crates/fastua/src/services/mod.rs#L254) resolves the session of a request:
+[`session_ref`](../../crates/fastua/src/services/mod.rs#L262) resolves the session of a request:
 
 - the connection keeps the last session it used (`ctx.session`); if its token matches, no lookup at all. Otherwise one lookup in the server's table (a mutex-protected `FxHashMap<NodeId, Arc<Session>>`), and the result is cached;
 - a session marked `closed` (closed or expired by another thread) is refused and dropped from the cache;
 - for services that need an active session, `activated` must be set and the session must be bound to this channel;
-- finally, `touched` is set: a plain store of `true`. There is **no clock read** on the request path. The `fastua-sessions` thread wakes every second, turns `touched` into a `last_seen` timestamp and expires sessions idle for longer than their timeout ([`Server::expire_sessions`](../../crates/fastua/src/server.rs#L642)). A session therefore expires up to one second late, which the specification allows.
+- finally, `touched` is set: a plain store of `true`. There is **no clock read** on the request path. The `fastua-sessions` thread wakes every second, turns `touched` into a `last_seen` timestamp and expires sessions idle for longer than their timeout ([`Server::expire_sessions`](../../crates/fastua/src/server.rs#L660)). A session therefore expires up to one second late, which the specification allows.
 
 ### 2.4 Creating and activating
 
-`create_session` decodes the request, checks what the channel imposes (on a secure channel: the session certificate must be the channel's, its ApplicationUri must match the certificate, the client nonce must be at least 32 bytes), clamps the timeout to `[min_session_timeout_ms, max_session_timeout_ms]`, signs the client certificate and nonce with the server key, and registers the session ([`Server::create_session`](../../crates/fastua/src/server.rs#L591)). The endpoints are not re-encoded: they were encoded once at startup (`endpoints_encoded`) and are copied.
+`create_session` decodes the request, checks what the channel imposes (on a secure channel: the session certificate must be the channel's, its ApplicationUri must match the certificate, the client nonce must be at least 32 bytes), clamps the timeout to `[min_session_timeout_ms, max_session_timeout_ms]`, signs the client certificate and nonce with the server key, and registers the session ([`Server::create_session`](../../crates/fastua/src/server.rs#L607)). The endpoints are not re-encoded: they were encoded once at startup (`endpoints_encoded`) and are copied.
 
 `activate_session_inner` checks that the calling channel has the same policy, mode and certificate as the session's, verifies the client signature, then the user token:
 

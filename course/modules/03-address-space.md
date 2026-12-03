@@ -60,7 +60,7 @@ A file of the configuration directory looks like this ([Configuration](../../doc
 
 ### 2.2 The snapshot
 
-[`AddressSpace`](../../crates/fastua/src/address_space.rs#L172) is built once per (re)load and then only read:
+[`AddressSpace`](../../crates/fastua/src/address_space.rs#L179) is built once per (re)load and then only read:
 
 ```rust
 pub struct AddressSpace {

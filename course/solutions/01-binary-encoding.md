@@ -4,7 +4,7 @@
 
 ## Solution 1.1
 
-**NodeId from text** · [`NodeId::parse`](../../crates/fastua/src/types.rs#L85)
+**NodeId from text** · [`NodeId::parse`](../../crates/fastua/src/types.rs#L89)
 
 **Approach, step by step:**
 
@@ -37,7 +37,7 @@ How it works:
 
 - `split_once(';')` splits on the **first** `;` only, and `split_once('=')` on the first `=`: a string identifier such as `s=a=b;c` keeps everything after `s=`. A hand-written loop over the characters would easily cut it.
 - `n.parse::<u16>()` rejects `ns=x`, negative numbers and anything above 65 535 for free.
-- The Guid text is big-endian for its first three groups, but fastua stores a Guid in its **wire** layout (Data1, Data2, Data3 little-endian). [`parse_guid`](../../crates/fastua/src/types.rs#L136) swaps the bytes once at parse time, so encoding a Guid is a plain 16-byte copy, and [`format_guid`](../../crates/fastua/src/types.rs#L154) swaps them back for display. The test checks the round trip `parse` → `to_string`.
+- The Guid text is big-endian for its first three groups, but fastua stores a Guid in its **wire** layout (Data1, Data2, Data3 little-endian). [`parse_guid`](../../crates/fastua/src/types.rs#L140) swaps the bytes once at parse time, so encoding a Guid is a plain 16-byte copy, and [`format_guid`](../../crates/fastua/src/types.rs#L159) swaps them back for display. The test checks the round trip `parse` → `to_string`.
 - An empty string identifier is refused: `s=` is the null NodeId's string form in some stacks and would silently alias it.
 
 Where it is used: [`config.rs`](../../crates/fastua/src/config.rs) parses each `NodeId` of a namespace file with it; the `ns=` part is then ignored, because the server assigns namespace indexes itself (module 3).
@@ -49,7 +49,7 @@ Where it is used: [`config.rs`](../../crates/fastua/src/config.rs) parses each `
 
 ## Solution 1.2
 
-**Lengths, strings and the hostile client** · [`Reader::length`](../../crates/fastua/src/codec.rs#L142), [`Reader::bytes`](../../crates/fastua/src/codec.rs#L155), [`Reader::str`](../../crates/fastua/src/codec.rs#L163)
+**Lengths, strings and the hostile client** · [`Reader::length`](../../crates/fastua/src/codec.rs#L156), [`Reader::bytes`](../../crates/fastua/src/codec.rs#L170), [`Reader::str`](../../crates/fastua/src/codec.rs#L179)
 
 **Approach, step by step:**
 
@@ -102,7 +102,7 @@ The test `hostile_lengths_rejected` covers the three attacks: a string claiming 
 
 ## Solution 1.3
 
-**The six forms of a NodeId** · [`Writer::node_id_flags`](../../crates/fastua/src/codec.rs#L556), [`Reader::node_id_body`](../../crates/fastua/src/codec.rs#L213)
+**The six forms of a NodeId** · [`Writer::node_id_flags`](../../crates/fastua/src/codec.rs#L597), [`Reader::node_id_body`](../../crates/fastua/src/codec.rs#L231)
 
 **Approach, step by step:**
 
@@ -127,8 +127,8 @@ fn node_id_flags(&mut self, id: &NodeId, flags: u8) {
 How it works:
 
 - The match arms are ordered from the most to the least specific: Rust tries them in order, so `Numeric(0, 85)` takes the two-byte form, `Numeric(5, 1000)` the four-byte form, and `Numeric(300, 1)` (namespace above 255) or `Numeric(1, 70000)` (id above 65 535) the full numeric form. The test checks the four sizes 2, 4, 7, 7.
-- `flags` lets [`Writer::expanded_node_id`](../../crates/fastua/src/codec.rs#L590) reuse the same code: an ExpandedNodeId is a NodeId whose first byte also carries 0x80 / 0x40.
-- On the decoding side, `node_id_body` is the generic `match enc { 0x00 => …, 0x05 => …, _ => Err }`. Its caller masks the flags (`enc & 0x3F`). It is only reached through the cold path [`Reader::node_id_slow`](../../crates/fastua/src/codec.rs#L208) or from `expanded_node_id`: the hot path [`Reader::node_id`](../../crates/fastua/src/codec.rs#L181) decodes the numeric and Guid forms with slice patterns before that.
+- `flags` lets [`Writer::expanded_node_id`](../../crates/fastua/src/codec.rs#L632) reuse the same code: an ExpandedNodeId is a NodeId whose first byte also carries 0x80 / 0x40.
+- On the decoding side, `node_id_body` is the generic `match enc { 0x00 => …, 0x05 => …, _ => Err }`. Its caller masks the flags (`enc & 0x3F`). It is only reached through the cold path [`Reader::node_id_slow`](../../crates/fastua/src/codec.rs#L226) or from `expanded_node_id`: the hot path [`Reader::node_id`](../../crates/fastua/src/codec.rs#L199) decodes the numeric and Guid forms with slice patterns before that.
 - The Guid form is in the hot path because session authentication tokens are Guids: every request of every session carries one in its RequestHeader.
 
 **Common mistakes:**
@@ -137,7 +137,7 @@ How it works:
 
 ## Solution 1.4
 
-**Variant, scalars and arrays** · [`Reader::variant_depth`](../../crates/fastua/src/codec.rs#L319), [`Reader::scalar`](../../crates/fastua/src/codec.rs#L358), [`Writer::variant`](../../crates/fastua/src/codec.rs#L672)
+**Variant, scalars and arrays** · [`Reader::variant_depth`](../../crates/fastua/src/codec.rs#L344), [`Reader::scalar`](../../crates/fastua/src/codec.rs#L383), [`Writer::variant`](../../crates/fastua/src/codec.rs#L722)
 
 The decoder:
 
@@ -207,7 +207,7 @@ _ => { self.u8(v.type_id()); self.scalar(v); }
 
 ## Solution 1.5
 
-**DataValue** · [`Reader::data_value`](../../crates/fastua/src/codec.rs#L391), [`Writer::data_value`](../../crates/fastua/src/codec.rs#L731)
+**DataValue** · [`Reader::data_value`](../../crates/fastua/src/codec.rs#L417), [`Writer::data_value`](../../crates/fastua/src/codec.rs#L782)
 
 **Approach, step by step:**
 
@@ -288,7 +288,7 @@ Both functions follow the mask table. The two points that the test checks:
 - the read order is Value, Status, SourceTimestamp, **SourcePicoseconds (0x10)**, ServerTimestamp (0x08), ServerPicoseconds (0x20). A decoder that reads the fields in bit order decodes `server_timestamp` from the source picoseconds bytes;
 - the writer sets bit 0x02 only for a non-Good status (`dv.status.is_some_and(|s| s != 0)`): a Good status is never sent, which saves 4 bytes on nearly every value.
 
-In the server, most DataValues are not encoded through this function: a variable's value is encoded straight from its storage cell by [`encode_raw`](../../crates/fastua/src/value.rs#L160) (module 4), which produces the same bytes. The test `value::tests::encode_matches_generic_encoder` checks that both encoders agree.
+In the server, most DataValues are not encoded through this function: a variable's value is encoded straight from its storage cell by [`encode_raw`](../../crates/fastua/src/value.rs#L162) (module 4), which produces the same bytes. The test `value::tests::encode_matches_generic_encoder` checks that both encoders agree.
 
 **Common mistakes:**
 
@@ -296,7 +296,7 @@ In the server, most DataValues are not encoded through this function: a variable
 
 ## Solution 1.6
 
-**The ReadValueId fast path** · [`Reader::numeric_value_id`](../../crates/fastua/src/codec.rs#L79)
+**The ReadValueId fast path** · [`Reader::numeric_value_id`](../../crates/fastua/src/codec.rs#L89)
 
 **Approach, step by step:**
 
@@ -334,7 +334,7 @@ How it works:
 - `self.pos` only moves at the very end. Every `return None` leaves the reader untouched, which is what the test's "nothing consumed on fallback" assertion checks; the caller can then decode the same bytes with the generic decoder.
 - The slice patterns (`[0x01, ns, lo, hi, ..]`) compile to a length check and direct loads: no loop, no call.
 
-The gain is measured, not guessed: with this path and the RequestHeader fast path (module 5), a one-value Read costs about 36 ns in the service layer on x86_64 CI ([Performance](../../docs/performance.md)). The caller is the Read handler, [`read`](../../crates/fastua/src/services/attribute.rs#L322).
+The gain is measured, not guessed: with this path and the RequestHeader fast path (module 5), a one-value Read costs about 36 ns in the service layer on x86_64 CI ([Performance](../../docs/performance.md)). The caller is the Read handler, [`read`](../../crates/fastua/src/services/attribute.rs#L323).
 
 **Common mistakes:**
 

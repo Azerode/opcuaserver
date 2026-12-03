@@ -4,7 +4,7 @@
 
 ## Solution R.1
 
-**Enums and match: what a NodeId is** · [`NodeId::namespace`](../../crates/fastua/src/types.rs#L48), [`NodeId::is_null`](../../crates/fastua/src/types.rs#L64), [`NodeId::as_ns0`](../../crates/fastua/src/types.rs#L76)
+**Enums and match: what a NodeId is** · [`NodeId::namespace`](../../crates/fastua/src/types.rs#L50), [`NodeId::is_null`](../../crates/fastua/src/types.rs#L68), [`NodeId::as_ns0`](../../crates/fastua/src/types.rs#L80)
 
 **Approach, step by step:**
 
@@ -53,7 +53,7 @@ How it works:
 
 ## Solution R.2
 
-**Moving a value: with_namespace** · [`NodeId::with_namespace`](../../crates/fastua/src/types.rs#L54)
+**Moving a value: with_namespace** · [`NodeId::with_namespace`](../../crates/fastua/src/types.rs#L57)
 
 **Approach, step by step:**
 
@@ -85,7 +85,7 @@ How it works:
 
 ## Solution R.3
 
-**Option and string matching: security modes and policies** · [`Mode::from_u32`](../../crates/fastua/src/crypto.rs#L52), [`Policy::from_uri`](../../crates/fastua/src/crypto.rs#L76), [`Policy::uri`](../../crates/fastua/src/crypto.rs#L97)
+**Option and string matching: security modes and policies** · [`Mode::from_u32`](../../crates/fastua/src/crypto.rs#L54), [`Policy::from_uri`](../../crates/fastua/src/crypto.rs#L81), [`Policy::uri`](../../crates/fastua/src/crypto.rs#L105)
 
 **Approach, step by step:**
 
@@ -139,7 +139,7 @@ How it works:
 
 ## Solution R.4
 
-**Result and the ? operator** · [`Config::decode`](../../crates/fastua/src/aggregates.rs#L167), [`Config::encode`](../../crates/fastua/src/aggregates.rs#L177)
+**Result and the ? operator** · [`Config::decode`](../../crates/fastua/src/aggregates.rs#L168), [`Config::encode`](../../crates/fastua/src/aggregates.rs#L179)
 
 **Approach, step by step:**
 
@@ -180,7 +180,7 @@ How it works:
 
 ## Solution R.5
 
-**Implementing a trait: Display for NodeId** · [`NodeId::fmt`](../../crates/fastua/src/types.rs#L120)
+**Implementing a trait: Display for NodeId** · [`NodeId::fmt`](../../crates/fastua/src/types.rs#L124)
 
 **Approach, step by step:**
 
@@ -217,7 +217,7 @@ How it works:
 
 ## Solution R.6
 
-**Generics and closures: decoding an array** · [`Reader::array`](../../crates/fastua/src/codec.rs#L416)
+**Generics and closures: decoding an array** · [`Reader::array`](../../crates/fastua/src/codec.rs#L442)
 
 **Approach, step by step:**
 
@@ -251,7 +251,7 @@ How it works:
 
 ## Solution R.7
 
-**Iterators and lifetimes: finding a property** · [`Node::property`](../../crates/fastua/src/address_space.rs#L106)
+**Iterators and lifetimes: finding a property** · [`Node::property`](../../crates/fastua/src/address_space.rs#L111)
 
 **Approach, step by step:**
 
@@ -283,7 +283,7 @@ How it works:
 
 ## Solution R.8
 
-**Sharing between threads: a Mutex that survives a panic** · [`History::lock`](../../crates/fastua/src/history.rs#L385)
+**Sharing between threads: a Mutex that survives a panic** · [`History::lock`](../../crates/fastua/src/history.rs#L388)
 
 **Approach, step by step:**
 
@@ -312,7 +312,7 @@ How it works:
 
 ## Solution R.9
 
-**Collections and Arc: the table of conditions** · [`Alarms::upsert`](../../crates/fastua/src/alarms.rs#L935), [`Alarms::retain`](../../crates/fastua/src/alarms.rs#L956), [`Alarms::get`](../../crates/fastua/src/alarms.rs#L961)
+**Collections and Arc: the table of conditions** · [`Alarms::upsert`](../../crates/fastua/src/alarms.rs#L946), [`Alarms::retain`](../../crates/fastua/src/alarms.rs#L967), [`Alarms::get`](../../crates/fastua/src/alarms.rs#L973)
 
 **Approach, step by step:**
 
@@ -364,7 +364,7 @@ How it works:
 
 ## Solution R.10
 
-**Atomics: ids and counters without a lock** · [`Server::next_channel_id`](../../crates/fastua/src/server.rs#L582), [`Server::next_subscription_id`](../../crates/fastua/src/server.rs#L712), [`count_request`](../../crates/fastua/src/services/mod.rs#L223)
+**Atomics: ids and counters without a lock** · [`Server::next_channel_id`](../../crates/fastua/src/server.rs#L597), [`Server::next_subscription_id`](../../crates/fastua/src/server.rs#L731), [`count_request`](../../crates/fastua/src/services/mod.rs#L231)
 
 **Approach, step by step:**
 
@@ -431,7 +431,7 @@ How it works:
 
 ## Solution R.11
 
-**Writing a test** · [`tests::count_and_transitions_on_strings`](../../crates/fastua/src/aggregates.rs#L892)
+**Writing a test** · [`tests::count_and_transitions_on_strings`](../../crates/fastua/src/aggregates.rs#L894)
 
 **Approach, step by step:**
 

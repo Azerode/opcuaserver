@@ -10,6 +10,7 @@ use crate::types::{builtin, ids, now_ticks, status, DataValue, NodeId, Variant, 
 use crate::value::ValueCell;
 use std::sync::atomic::Ordering;
 
+/// AttributeIds (Part 6 §A.1).
 pub mod attr {
     pub const NODE_ID: u32 = 1;
     pub const NODE_CLASS: u32 = 2;

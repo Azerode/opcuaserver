@@ -179,6 +179,7 @@ impl MonitorSpec {
         }
     }
 
+    /// Value attribute in Reporting mode, fastest sampling, queue of one.
     pub fn value(node: NodeId, handle: u32) -> MonitorSpec {
         MonitorSpec {
             node,
@@ -273,6 +274,7 @@ pub struct Message {
 }
 
 impl Message {
+    /// True for a keep-alive (no notification at all).
     pub fn is_keep_alive(&self) -> bool {
         self.data.is_empty() && self.status_change.is_none() && self.events.is_empty()
     }
@@ -459,6 +461,7 @@ impl Client {
         self.parse_read_response()
     }
 
+    /// Write of whole Value attributes; returns one status per item.
     pub fn write(&mut self, items: &[(NodeId, Variant)]) -> io::Result<Vec<u32>> {
         let items: Vec<_> = items.iter().map(|(id, v)| (id.clone(), None, v.clone())).collect();
         self.write_ranges(&items)
@@ -570,6 +573,8 @@ impl Client {
         parse_browse_results(&body)
     }
 
+    /// BrowseNext from continuation point `cp`: status, next continuation
+    /// point and target NodeIds.
     pub fn browse_next(&mut self, cp: &[u8]) -> io::Result<(u32, Option<Vec<u8>>, Vec<NodeId>)> {
         let (ty, body) = self.call(ids::BROWSE_NEXT_REQUEST, |w| {
             w.bool(false);
