@@ -810,13 +810,22 @@ fn runnable_threads(file: &std::fs::File, buf: &mut [u8; 128]) -> Option<usize> 
 }
 
 /// CLOCK_MONOTONIC_COARSE in milliseconds: read from the vDSO without touching
-/// the TSC, ~6x cheaper than `Instant::now()`.
+/// the TSC, ~6x cheaper than `Instant::now()` (on Linux; see below for others).
 #[cfg(unix)]
 #[inline]
 fn coarse_ms() -> u64 {
+    // The cheapest monotonic clock of each system: Linux's COARSE clock and
+    // macOS's APPROX one skip the hardware counter; other Unix fall back to
+    // CLOCK_MONOTONIC.
+    #[cfg(target_os = "linux")]
+    const CLOCK: libc::clockid_t = libc::CLOCK_MONOTONIC_COARSE;
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    const CLOCK: libc::clockid_t = libc::CLOCK_MONOTONIC_RAW_APPROX;
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "ios")))]
+    const CLOCK: libc::clockid_t = libc::CLOCK_MONOTONIC;
     let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
-    // SAFETY: valid pointer; CLOCK_MONOTONIC_COARSE exists on every Linux.
-    unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC_COARSE, &mut t) };
+    // SAFETY: valid pointer; CLOCK is a monotonic clock of this system.
+    unsafe { libc::clock_gettime(CLOCK, &mut t) };
     t.tv_sec as u64 * 1000 + t.tv_nsec as u64 / 1_000_000
 }
 

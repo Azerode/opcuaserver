@@ -4,12 +4,12 @@
 
 ## Solution 15.1
 
-**Non-blocking receive and precise waits** · [`unix::recv_flags`](../../crates/fastua/src/net.rs#L39), [`unix::wait_readable`](../../crates/fastua/src/net.rs#L74)
+**Non-blocking receive and precise waits** · [`unix::recv_flags`](../../crates/fastua/src/net.rs#L40), [`unix::wait_readable`](../../crates/fastua/src/net.rs#L82)
 
 **Approach, step by step:**
 
 1. `recv_flags`: loop on `libc::recv(fd, buf, len, flags)`; `>= 0` is the byte count; on `-1`, retry on `Interrupted`, return `Ok(None)` on `WouldBlock`, else the error.
-2. `wait_readable`: build a `pollfd` for `POLLIN` and a `timespec`; loop on `ppoll` retrying on `Interrupted`; return whether the socket became readable.
+2. `wait_readable`: build a `pollfd` for `POLLIN` and a `timespec`; loop on `ppoll` retrying on `Interrupted`; return whether the socket became readable. `ppoll` is Linux only: on macOS and the BSDs the same loop calls `poll` with the timeout rounded up to the millisecond (a `cfg(target_os = "linux")` on each line that differs).
 
 ```rust
 fn recv_flags(stream: &TcpStream, buf: &mut [u8], flags: libc::c_int) -> io::Result<Option<usize>> {
@@ -30,13 +30,20 @@ fn recv_flags(stream: &TcpStream, buf: &mut [u8], flags: libc::c_int) -> io::Res
 
 pub fn wait_readable(stream: &TcpStream, timeout_ns: u64) -> io::Result<bool> {
     let mut fd = libc::pollfd { fd: stream.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+    #[cfg(target_os = "linux")]
     let ts = libc::timespec {
         tv_sec: (timeout_ns / 1_000_000_000) as libc::time_t,
         tv_nsec: (timeout_ns % 1_000_000_000) as libc::c_long,
     };
+    #[cfg(not(target_os = "linux"))]
+    let ms = timeout_ns.div_ceil(1_000_000).min(i32::MAX as u64) as libc::c_int;
     loop {
         // SAFETY: one valid pollfd, valid timespec, no signal mask change.
+        #[cfg(target_os = "linux")]
         let n = unsafe { libc::ppoll(&mut fd, 1, &ts, std::ptr::null()) };
+        // SAFETY: one valid pollfd.
+        #[cfg(not(target_os = "linux"))]
+        let n = unsafe { libc::poll(&mut fd, 1, ms) };
         if n >= 0 {
             return Ok(n > 0);
         }

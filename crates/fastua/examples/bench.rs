@@ -36,9 +36,14 @@ use fastua::types::coarse_now_ticks as coarse_ticks;
 
 #[cfg(unix)]
 fn coarse_ticks() -> i64 {
+    // Only Linux has a coarse real-time clock.
+    #[cfg(target_os = "linux")]
+    const CLOCK: libc::clockid_t = libc::CLOCK_REALTIME_COARSE;
+    #[cfg(not(target_os = "linux"))]
+    const CLOCK: libc::clockid_t = libc::CLOCK_REALTIME;
     let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
     // SAFETY: valid pointer.
-    unsafe { libc::clock_gettime(libc::CLOCK_REALTIME_COARSE, &mut t) };
+    unsafe { libc::clock_gettime(CLOCK, &mut t) };
     t.tv_sec * 10_000_000 + t.tv_nsec / 100
 }
 

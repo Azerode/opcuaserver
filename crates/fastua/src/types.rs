@@ -451,9 +451,14 @@ pub fn now_ticks() -> i64 {
 #[allow(clippy::unnecessary_cast)] // time_t / c_long are not i64 on every target
 pub fn coarse_now_ticks() -> i64 {
     const EPOCH_DIFF_SECS: i64 = 11_644_473_600;
+    // Only Linux has a coarse real-time clock; elsewhere the precise one.
+    #[cfg(target_os = "linux")]
+    const CLOCK: libc::clockid_t = libc::CLOCK_REALTIME_COARSE;
+    #[cfg(not(target_os = "linux"))]
+    const CLOCK: libc::clockid_t = libc::CLOCK_REALTIME;
     let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
-    // SAFETY: valid pointer; CLOCK_REALTIME_COARSE exists on every Linux.
-    unsafe { libc::clock_gettime(libc::CLOCK_REALTIME_COARSE, &mut t) };
+    // SAFETY: valid pointer; CLOCK is a real-time clock of this system.
+    unsafe { libc::clock_gettime(CLOCK, &mut t) };
     (t.tv_sec as i64 + EPOCH_DIFF_SECS) * 10_000_000 + t.tv_nsec as i64 / 100
 }
 

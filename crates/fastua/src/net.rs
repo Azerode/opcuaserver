@@ -1,6 +1,7 @@
 //! Socket helpers for the latency-sensitive receive path.
 //!
-//! Linux (and other Unix) use `recv(MSG_DONTWAIT)` and `ppoll`; Windows has
+//! Unix use `recv(MSG_DONTWAIT)`, and `ppoll` on Linux (`poll` on macOS and
+//! the BSDs, which have no `ppoll`); Windows has
 //! its own implementation below with the same contract, so the Unix code is
 //! untouched by the Windows port.
 
@@ -55,6 +56,7 @@ mod unix {
     /// Asks the kernel to busy-poll the NIC queue of this socket (SO_BUSY_POLL).
     /// Only real network devices with NAPI benefit; raising it above
     /// `net.core.busy_read` needs CAP_NET_ADMIN, so failure is ignored.
+    #[cfg(target_os = "linux")]
     pub fn set_kernel_busy_poll(stream: &TcpStream, spin: Duration) {
         let us = spin.as_micros().min(i32::MAX as u128) as libc::c_int;
         // SAFETY: valid fd and option pointer/length.
@@ -69,17 +71,30 @@ mod unix {
         }
     }
 
-    /// Waits until the socket is readable or `timeout_ns` elapsed (nanosecond
-    /// precision with `ppoll`). Returns true when readable.
+    /// SO_BUSY_POLL is Linux only: nothing to do elsewhere.
+    #[cfg(not(target_os = "linux"))]
+    pub fn set_kernel_busy_poll(_stream: &TcpStream, _spin: Duration) {}
+
+    /// Waits until the socket is readable or `timeout_ns` elapsed. Returns
+    /// true when readable. Linux has `ppoll` (nanosecond precision); macOS
+    /// and the BSDs only `poll`, which counts in milliseconds: the timeout is
+    /// rounded up there, so a deadline is never reported early.
     pub fn wait_readable(stream: &TcpStream, timeout_ns: u64) -> io::Result<bool> {
         let mut fd = libc::pollfd { fd: stream.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+        #[cfg(target_os = "linux")]
         let ts = libc::timespec {
             tv_sec: (timeout_ns / 1_000_000_000) as libc::time_t,
             tv_nsec: (timeout_ns % 1_000_000_000) as libc::c_long,
         };
+        #[cfg(not(target_os = "linux"))]
+        let ms = timeout_ns.div_ceil(1_000_000).min(i32::MAX as u64) as libc::c_int;
         loop {
             // SAFETY: one valid pollfd, valid timespec, no signal mask change.
+            #[cfg(target_os = "linux")]
             let n = unsafe { libc::ppoll(&mut fd, 1, &ts, std::ptr::null()) };
+            // SAFETY: one valid pollfd.
+            #[cfg(not(target_os = "linux"))]
+            let n = unsafe { libc::poll(&mut fd, 1, ms) };
             if n >= 0 {
                 return Ok(n > 0);
             }
