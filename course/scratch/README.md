@@ -3,7 +3,7 @@
 The [main course](../README.md) works inside the fastua repository: each exercise blanks a function of the real server and you write it again. This course is the other way round. You start from an **empty Cargo project** and build your own server, one feature at a time, in eight parts:
 
 - **Part 1, miniua** (steps 1 to 12): a complete but simple server. After every step you have a server that runs, that a real client can talk to, and that passes the tests of every step so far. Twelve steps later it browses, reads, writes, publishes subscriptions, encrypts with Basic256Sha256 and checks passwords. miniua is small on purpose (about 3 600 lines with comments): one thread per connection, single-chunk messages, one security policy, a fixed demo address space.
-- **Parts 2 to 8, up to fastua** (steps 13 to 41, being written): you keep the same project, replace each simple layer of miniua with the design of fastua (zero-copy decoding, lock-free values, one `recv` per request, chunking, PKI, ECC...), then add everything fastua has and miniua has not (events, history, aggregates, alarms, HTTPS and JSON, operations). At the last step your project is fastua, and fastua's whole test suite passes on it.
+- **Parts 2 to 8, up to fastua** (steps 13 to 41; steps 13 to 17 are written, the rest is coming one part at a time): you keep the same project, replace each simple layer of miniua with the design of fastua (zero-copy decoding, lock-free values, one `recv` per request, chunking, PKI, ECC...), then add everything fastua has and miniua has not (events, history, aggregates, alarms, HTTPS and JSON, operations). At the last step your project is fastua, and fastua's whole test suite passes on it.
 
 Each step of part 1 ends with a section **Toward fastua** that shows what the real server does differently and why; [Toward fastua](toward-fastua.md) maps what the next parts cover.
 
@@ -28,9 +28,10 @@ cargo course scratch solution 5     # where the solution of step 5 is
 - `new [DIR]` creates the crate `miniua` in `DIR` (default: `miniua` next to this repository, so that your work is a project of its own; `git init` it if you like). It has no dependency yet, and fastua as a dev-dependency: the tests use its client.
 - `check N [DIR]` copies the test files of steps 1 to N from [`tests/`](tests/) into `DIR/tests/` and runs them. They are the same files CI runs against the reference solution. Do not edit the copies: the next `check` overwrites them. Add your own tests in other files.
 - Every step lists the **public items** the tests use (a few per step: the encoder, `Config`, `Server`). Everything else, the module layout, the private functions and types, is yours to choose. The statements suggest the layout of the reference solution, which follows fastua's.
-- The tests of step N also run the tests of the steps before it: a refactoring that breaks an earlier step shows up at once.
+- The tests of step N also run the tests of the steps before it: a refactoring that breaks an earlier step shows up at once. From step 13, `check` runs the tests of part 2 so far plus the network tests of steps 4 to 12 (part 2 replaces the codec and types those of steps 1 to 3 test).
+- From step 13, `bench N [DIR]` times your code against fastua's on the operations of step N (release build), and `bench net [ADDR] [DIR]` times your running server through the network, keeping each run so that the next one prints before and after.
 
-The reference solution is the crate [`reference/`](reference/) (package `miniua`, a member of this workspace: `cargo test -p miniua` runs every step against it). Each solution page explains it function by function.
+The reference solution of part 1 is the crate [`reference/`](reference/) (package `miniua`, a member of this workspace: `cargo test -p miniua` runs every step against it). From step 13 the reference solution is fastua itself: the package [`fast/`](fast/Cargo.toml) (`miniua-fast`) compiles fastua's sources under your crate's name, so that `cargo test -p miniua-fast` runs the step tests against fastua. Each solution page explains the reference function by function.
 
 ## Reading a step
 
@@ -42,6 +43,8 @@ Every step page has the same parts:
 4. **the public items** the tests call;
 5. **tasks**, in the order to write them. Each task has **Why it matters**, **Before you start**, the work itself, **Pitfalls** and, at the end of the step, **Validate** and **When you are done** (something to try by hand);
 6. **toward fastua**: how the real server does the same thing, and what it adds.
+
+From step 13 the pages follow the three goals of the course: after the learning goals, a section on **the OPC UA protocol** the step implements, one on **the Rust you need**, one on **performance** (what costs, with numbers measured on fastua), then the public items and the tasks, and after **Validate** a **Measure** section: the benchmark of the step, and the network benchmark before and after.
 
 Every solution page gives the reference code of the step with links to it, then:
 
@@ -71,6 +74,20 @@ If you are stuck, read the Approach of the solution first, then try again before
 
 Steps 1 and 2 are a library; from step 3 on, `cargo run` in your crate starts a server. From step 5 a generic client such as UaExpert can connect, from step 7 it can browse, from step 8 read.
 
+## Part 2: the fast core
+
+Before step 13, read its section "Before you start: setting up part 2": commit your part 1 and measure it with `cargo course scratch bench net`, your baseline for the whole part.
+
+| # | Step | You add | Tests | Statement | Solution |
+|---|---|---|---|---|---|
+| 13 | Compact types, status codes and fast clocks | `types` rewritten: null strings, every built-in type, FxHash, `ids`, `status`, clocks per OS; the release profile | 12 | [statement](steps/13-compact-types.md) | [solution](solutions/13-compact-types.md) |
+| 14 | The codec on the hot path | `codec` rewritten: fast paths, bounded lengths, borrowed results, matrices | 16 | [statement](steps/14-hot-path-codec.md) | [solution](solutions/14-hot-path-codec.md) |
+| 15 | Values without locks | `value`: seqlock cells that encode themselves | 12 | [statement](steps/15-seqlock-values.md) | [solution](solutions/15-seqlock-values.md) |
+| 16 | Namespace 0 from the compiled NodeSet | the node model, `ns0`: 5 477 standard nodes | 8 | [statement](steps/16-namespace-zero.md) | [solution](solutions/16-namespace-zero.md) |
+| 17 | The indexed address space | `build`: namespace 0 merged, references by index, dense lookup tables | 10 | [statement](steps/17-indexed-address-space.md) | [solution](solutions/17-indexed-address-space.md) |
+
+Steps 18 to 22 (configuration file, network, full channel, server sessions and diagnostics, complete services) come next.
+
 ## Parts 2 to 8: up to fastua
 
 Being written, one part per pull request. You keep the same project; each step replaces a simple layer with fastua's design or adds a feature, and ends with a server that runs and passes its tests. At the last step your project *is* fastua: the same modules, the same public API, and the whole fastua test suite passes on it. Every file of `crates/fastua/src` is built by at least one step. The reference solution of these parts is fastua's own code.
@@ -79,7 +96,7 @@ Each step of these parts works on the three goals of the course: **the OPC UA pr
 
 | Part | Steps | What you build | fastua code |
 |---|---|---|---|
-| 2. The fast core | 13-22 | zero-copy codec; every built-in type and status code; seqlock values; namespace 0 from the NodeSet; the indexed address space; the configuration file; one `recv` per request and precise waits; multi-chunk messages and token renewal; server-owned sessions and diagnostics; the complete View, Attribute and Discovery services | `codec.rs`, `types.rs`, `value.rs`, `ns0.rs`, `address_space.rs`, `config.rs`, `net.rs`, `channel.rs`, `server.rs`, `diagnostics.rs`, `services/` |
+| 2. The fast core | 13-22 | every built-in type, status code and fast clocks; the hot-path codec; seqlock values; namespace 0 from the NodeSet; the indexed address space; the configuration file; one `recv` per request and precise waits; multi-chunk messages and token renewal; server-owned sessions and diagnostics; the complete View, Attribute and Discovery services | `types.rs`, `codec.rs`, `value.rs`, `ns0.rs`, `address_space.rs`, `config.rs`, `net.rs`, `channel.rs`, `server.rs`, `diagnostics.rs`, `services/` |
 | 3. Complete security | 23-26 | every RSA policy; the PKI; the ECC policies; users file, PBKDF2 and X.509 users | `crypto.rs`, `pki.rs`, `ecc.rs`, `users.rs` |
 | 4. Complete subscriptions | 27-29 | sampling intervals, queues, deadband; Republish, Transfer, triggering; Call and Cancel | `subscription/`, `services/subscription.rs` |
 | 5. Advanced information model | 30-33 | events; history and persistence; aggregates; alarms and conditions | `events.rs`, `history.rs`, `persist.rs`, `aggregates.rs`, `alarms.rs` |
@@ -99,6 +116,6 @@ The 126 exercises of the main course rewrite fastua's functions inside the repos
 
 ## For maintainers
 
-[`steps.json`](steps.json) lists the steps: number, title, statement, solution and test file. Each test file is also a `[[test]]` of [`reference/Cargo.toml`](reference/Cargo.toml), so `cargo test` (CI) runs every step against the reference solution. `cargo course verify` checks that the pages and tests exist and that each test is declared in the reference crate. The code links of the solution pages (a link whose text is an item name in backquotes and whose target is a source file with a `#L` line) are kept up to date by `cargo course links`, like those of the main course.
+[`steps.json`](steps.json) lists the steps: number, title, statement, solution, test file, and from step 13 `runs` (the steps whose tests `check` runs) and `bench` (the benchmark). Each test file is also a `[[test]]` of [`reference/Cargo.toml`](reference/Cargo.toml) (steps 1 to 12) or of [`fast/Cargo.toml`](fast/Cargo.toml) (from step 13), and each benchmark an `[[example]]` of `fast/Cargo.toml`, so `cargo test` and `cargo clippy --all-targets` (CI) run every step against its reference solution and compile every benchmark. The benchmarks live in [`bench/`](bench/), with their shared harness in `bench/common/` and the network benchmark `bench/net.rs` (an example of the part 1 reference, so CI builds it). `cargo course verify` checks that the pages, tests and benchmarks exist and are declared. `fast/Cargo.toml` repeats fastua's dependencies: keep them in sync with `crates/fastua/Cargo.toml`. The code links of the solution pages (a link whose text is an item name in backquotes and whose target is a source file with a `#L` line) are kept up to date by `cargo course links`, like those of the main course.
 
 When you change the reference crate, keep the public items each step lists, and run `cargo course links` then `cargo course verify`.

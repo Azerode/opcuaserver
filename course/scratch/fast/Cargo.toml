@@ -1,0 +1,92 @@
+[package]
+name = "miniua-fast"
+version = "0.1.0"
+description = "Reference solution of parts 2 to 8 of the build-from-scratch track: fastua's own sources, built under the learner's crate name"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+# From step 13 on, the reference solution is fastua itself. This package
+# compiles fastua's sources under the library name `miniua`, the name of
+# the learner's crate, so the step tests (`use miniua::...`) run unchanged
+# against the reference here and against the learner's crate there. The
+# unit tests of those sources already run in the fastua package.
+[lib]
+name = "miniua"
+path = "../../../crates/fastua/src/lib.rs"
+test = false
+doctest = false
+
+# Same dependencies as crates/fastua/Cargo.toml (keep them in sync).
+[dependencies]
+arc-swap = "1"
+aws-lc-rs = "1.19.0"
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = { version = "0.10", features = ["compress"] }
+time = "0.3.44"
+x509-parser = { version = "0.18", default-features = false }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Media",
+    "Win32_Networking_WinSock",
+    "Win32_Security",
+    "Win32_System_IO",
+    "Win32_System_JobObjects",
+    "Win32_System_Performance",
+    "Win32_System_ProcessStatus",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+] }
+windows-service = "0.8"
+
+[target.'cfg(all(target_arch = "aarch64", not(target_env = "msvc")))'.dependencies]
+sha2 = { version = "0.10", features = ["compress", "asm"] }
+
+# The network tests of every step use fastua's test client.
+[dev-dependencies]
+fastua = { path = "../../../crates/fastua" }
+
+# The tests live next to the step statements: the learner's crate gets the
+# same files from `cargo course scratch check`.
+[[test]]
+name = "step13"
+path = "../tests/step13.rs"
+[[test]]
+name = "step14"
+path = "../tests/step14.rs"
+[[test]]
+name = "step15"
+path = "../tests/step15.rs"
+[[test]]
+name = "step16"
+path = "../tests/step16.rs"
+[[test]]
+name = "step17"
+path = "../tests/step17.rs"
+
+# The benchmarks of the steps (`cargo course scratch bench N`): built here
+# so that CI compiles them; run here they time fastua against itself.
+[[example]]
+name = "step13"
+path = "../bench/step13.rs"
+[[example]]
+name = "step14"
+path = "../bench/step14.rs"
+[[example]]
+name = "step15"
+path = "../bench/step15.rs"
+[[example]]
+name = "step16"
+path = "../bench/step16.rs"
+[[example]]
+name = "step17"
+path = "../bench/step17.rs"
