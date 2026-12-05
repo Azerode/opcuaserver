@@ -75,6 +75,8 @@ Steps 1 and 2 are a library; from step 3 on, `cargo run` in your crate starts a 
 
 Being written, one part per pull request. You keep the same project; each step replaces a simple layer with fastua's design or adds a feature, and ends with a server that runs and passes its tests. At the last step your project *is* fastua: the same modules, the same public API, and the whole fastua test suite passes on it. Every file of `crates/fastua/src` is built by at least one step. The reference solution of these parts is fastua's own code.
 
+Each step of these parts works on the three goals of the course: **the OPC UA protocol** (the part of the specification it implements), **Rust** (the features it needs: lifetimes and borrowed data, justified `unsafe`, atomics and memory ordering, generics and inlining, `cfg` per operating system...) and **network and memory performance**: what costs (copies, allocations, system calls, locks, cache misses), and a measurement **before and after** on your own server with the benchmark harness of step 13, against a target taken from fastua.
+
 | Part | Steps | What you build | fastua code |
 |---|---|---|---|
 | 2. The fast core | 13-22 | zero-copy codec; every built-in type and status code; seqlock values; namespace 0 from the NodeSet; the indexed address space; the configuration file; one `recv` per request and precise waits; multi-chunk messages and token renewal; server-owned sessions and diagnostics; the complete View, Attribute and Discovery services | `codec.rs`, `types.rs`, `value.rs`, `ns0.rs`, `address_space.rs`, `config.rs`, `net.rs`, `channel.rs`, `server.rs`, `diagnostics.rs`, `services/` |
