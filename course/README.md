@@ -6,7 +6,7 @@ This course turns the fastua repository into a guided rebuild of an OPC UA serve
 - **Statements and solutions are separate**: each module has a statement page in [`modules/`](modules/) and a solution page in [`solutions/`](solutions/), with the reference code, a detailed explanation, and links to the code.
 - **Everything is checked**: every exercise names the tests that validate it, and CI checks that the exercise list, the targets and the code links stay in line with the code.
 
-**Prefer to start from an empty project?** [Build an OPC UA server from scratch](scratch/README.md) is the other way round, in two parts: part 1 goes from `cargo new` to miniua, a simple server with subscriptions, Basic256Sha256 and user logins (12 steps); part 2 turns the same project into fastua, step by step. Each step ends with a server that runs and passes its tests (`cargo course scratch`), and links the modules of this course that cover the same code.
+**Prefer to start from an empty project?** [Build an OPC UA server from scratch](scratch/README.md) is the other way round: part 1 goes from `cargo new` to miniua, a simple server with subscriptions, Basic256Sha256 and user logins (12 steps); parts 2 to 8 turn the same project into the whole of fastua, step by step. Each step ends with a server that runs and passes its tests (`cargo course scratch`), and links the modules of this course that cover the same code.
 
 ## Before you start
 
