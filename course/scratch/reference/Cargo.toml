@@ -1,0 +1,58 @@
+[package]
+name = "miniua"
+version = "0.1.0"
+description = "Reference solution of the build-from-scratch track of the fastua course"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+# Step 11 (security) is the only step that needs crates: RSA, AES and HMAC
+# from aws-lc-rs, the certificate parser from x509-parser. Same versions as
+# fastua.
+[dependencies]
+aws-lc-rs = "1.19.0"
+x509-parser = { version = "0.18", default-features = false }
+
+# The tests of every step talk to miniua with the test client of fastua.
+[dev-dependencies]
+fastua = { path = "../../../crates/fastua" }
+
+# The tests live next to the step statements: the learner's crate gets the
+# same files from `cargo course scratch check`.
+[[test]]
+name = "step01"
+path = "../tests/step01.rs"
+[[test]]
+name = "step02"
+path = "../tests/step02.rs"
+[[test]]
+name = "step03"
+path = "../tests/step03.rs"
+[[test]]
+name = "step04"
+path = "../tests/step04.rs"
+[[test]]
+name = "step05"
+path = "../tests/step05.rs"
+[[test]]
+name = "step06"
+path = "../tests/step06.rs"
+[[test]]
+name = "step07"
+path = "../tests/step07.rs"
+[[test]]
+name = "step08"
+path = "../tests/step08.rs"
+[[test]]
+name = "step09"
+path = "../tests/step09.rs"
+[[test]]
+name = "step10"
+path = "../tests/step10.rs"
+[[test]]
+name = "step11"
+path = "../tests/step11.rs"
+[[test]]
+name = "step12"
+path = "../tests/step12.rs"

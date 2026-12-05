@@ -15,6 +15,7 @@ fastua is an OPC UA server written from scratch in Rust, built for the lowest po
 | See the performance numbers and where they come from | [Performance](performance.md) |
 | Measure over a real network, over hours, or with limited CPU and memory | [Load testing](load-testing.md) |
 | Learn by rebuilding the server, with exercises checked by the tests | [Course](../course/README.md) |
+| Build your own OPC UA server from an empty project, step by step | [From scratch](../course/scratch/README.md) |
 
 ## Contents
 

@@ -17,12 +17,14 @@ use std::process::{exit, Command};
 mod exercise;
 mod links;
 mod scan;
+mod scratch;
 
 use exercise::{blank, cmd_check, cmd_list, cmd_reset, cmd_solution, cmd_start, load, read, Exercise};
 use links::cmd_links;
 use scan::{find_fn, parse_target};
+use scratch::{check_steps, cmd_scratch};
 
-const USAGE: &str = "\
+pub(crate) const USAGE: &str = "\
 Exercise runner of the fastua course.
 
     cargo course list [MODULE]    exercises (all, or of one module)
@@ -34,6 +36,16 @@ Exercise runner of the fastua course.
     cargo course links [--check]  update (or check) the line numbers of the
                                   code links of the course
     cargo course verify           check the manifest and links (used by CI)
+
+Build-from-scratch track (course/scratch): your own server in your own crate.
+
+    cargo course scratch list               the steps
+    cargo course scratch new [DIR]          create the empty crate miniua
+                                            (default: ../miniua, next to
+                                            the repository)
+    cargo course scratch check N [DIR]      copy the tests of steps 1 to N
+                                            into the crate and run them
+    cargo course scratch solution N         where the solution of step N is
 
 Run it from anywhere inside the repository. It only touches the files named
 by the exercise: `start` keeps a copy of each file in target/course-backup and
@@ -68,7 +80,7 @@ fn fail(msg: impl std::fmt::Display) -> ! {
 // length) so that braces and keywords can be found by plain scanning.
 
 fn cmd_verify(ex: &[Exercise]) {
-    let errors = check_exercises(ex) + check_tests_exist(ex);
+    let errors = check_exercises(ex) + check_tests_exist(ex) + check_steps();
     if errors > 0 {
         fail(format!("{errors} error(s)"));
     }
@@ -164,6 +176,7 @@ fn main() {
         ["links"] => cmd_links(false),
         ["links", "--check"] => cmd_links(true),
         ["verify"] => cmd_verify(&ex),
+        ["scratch", rest @ ..] => cmd_scratch(rest),
         [] | ["help" | "-h" | "--help"] => println!("{USAGE}"),
         _ => {
             eprintln!("{USAGE}");
