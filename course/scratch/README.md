@@ -1,8 +1,11 @@
 # Build an OPC UA server from scratch
 
-The [main course](../README.md) works inside the fastua repository: each exercise blanks a function of the real server and you write it again. This track is the other way round. You start from an **empty Cargo project** and build your own server, **miniua**, one feature at a time. After every step you have a server that runs, that a real client can talk to, and that passes the tests of every step so far. Twelve steps later it browses, reads, writes, publishes subscriptions, encrypts with Basic256Sha256 and checks passwords.
+The [main course](../README.md) works inside the fastua repository: each exercise blanks a function of the real server and you write it again. This course is the other way round. You start from an **empty Cargo project** and build your own server, one feature at a time, in two parts:
 
-miniua is small on purpose (about 3 600 lines with comments, against some 25 000 for fastua): one thread per connection, single-chunk messages, one security policy, a fixed demo address space. Each step ends with a section **Toward fastua** that shows what the real server does differently and why, with links to its code and to the module of the main course that covers it. When you finish, [Toward fastua](toward-fastua.md) maps the rest of the road.
+- **Part 1, miniua** (steps 1 to 12): a complete but simple server. After every step you have a server that runs, that a real client can talk to, and that passes the tests of every step so far. Twelve steps later it browses, reads, writes, publishes subscriptions, encrypts with Basic256Sha256 and checks passwords. miniua is small on purpose (about 3 600 lines with comments): one thread per connection, single-chunk messages, one security policy, a fixed demo address space.
+- **Part 2, toward fastua** (steps 13 to 27, being written): you keep the same project and replace each simple layer of miniua with the design of fastua (zero-copy decoding, lock-free values, one `recv` per request, chunking, PKI, ECC...), then add what fastua has and miniua has not (events, history, aggregates, alarms, HTTPS and JSON). The reference solution of part 2 is fastua itself: at the last step your project has its architecture, and fastua's integration tests pass on it.
+
+Each step of part 1 ends with a section **Toward fastua** that shows what the real server does differently and why; [Toward fastua](toward-fastua.md) maps what part 2 covers.
 
 ## What you need
 
@@ -48,7 +51,7 @@ Every solution page gives the reference code of the step with links to it, then:
 
 If you are stuck, read the Approach of the solution first, then try again before reading the code.
 
-## The steps
+## Part 1: miniua
 
 | # | Step | You add | Tests | Statement | Solution |
 |---|---|---|---|---|---|
@@ -64,17 +67,39 @@ If you are stuck, read the Approach of the solution first, then try again before
 | 10 | Subscriptions | monitored items, Publish, keep-alives | 10 | [statement](steps/10-subscriptions.md) | [solution](solutions/10-subscriptions.md) |
 | 11 | Security | Basic256Sha256: certificates, RSA, AES, HMAC | 7 | [statement](steps/11-security.md) | [solution](solutions/11-security.md) |
 | 12 | Users | user names and passwords, access rights | 7 | [statement](steps/12-users.md) | [solution](solutions/12-users.md) |
-| | [Toward fastua](toward-fastua.md) | what miniua leaves out, and where fastua does it | | | |
+| | [Toward fastua](toward-fastua.md) | what miniua leaves out, and where fastua does it: the map of part 2 | | | |
 
 Steps 1 and 2 are a library; from step 3 on, `cargo run` in your crate starts a server. From step 5 a generic client such as UaExpert can connect, from step 7 it can browse, from step 8 read.
 
-## The two tracks together
+## Part 2: toward fastua
 
-The tracks share the specification and the vocabulary, not the code. Some ways to combine them:
+Being written, one group of steps per pull request. Each step starts from your part 1 project, and its solution page explains the code of fastua it converges to.
 
-- **This track first**, then the main course: you know every layer from the inside, and the main course shows how fastua makes each one fast (zero-copy decoding, a single `recv` per request, seqlocks, busy polling...).
-- **Side by side**: after step N here, do the matching module of the main course (step 1-2 with module 1, 3-4 with module 2, 5-6 with module 5, 7-9 with modules 3, 4 and 6, 10 with module 9, 11 with module 7).
-- **Only this track**, if you want to understand OPC UA by building it: the Toward fastua sections are enough to see the rest.
+| # | Step | fastua code |
+|---|---|---|
+| 13 | Zero-copy decoding: a `Reader` that borrows the receive buffer | `codec.rs`, `types.rs` |
+| 14 | The complete address space: namespace 0 from the NodeSet, integer indexes, a configuration file | `address_space.rs`, `ns0.rs`, `config.rs` |
+| 15 | Values without locks: seqlocks, hot reload | `value.rs`, `reload.rs` |
+| 16 | A fast transport: one `recv` per request, reused buffers, multi-chunk messages | `channel.rs`, `net.rs` |
+| 17 | Sessions owned by the server: timeouts, reconnection, diagnostics | `server.rs`, `diagnostics.rs` |
+| 18 | PKI and every RSA policy | `pki.rs`, `crypto.rs` |
+| 19 | ECC policies | `ecc.rs` |
+| 20 | Users: a users file, PBKDF2, X.509 users | `users.rs` |
+| 21 | Complete subscriptions: queues, sampling intervals, deadband, Republish, Transfer | `subscription/` |
+| 22 | Events and methods | `events.rs` |
+| 23 | Historical access | `history.rs`, `persist.rs` |
+| 24 | Aggregates | `aggregates.rs` |
+| 25 | Alarms and conditions | `alarms.rs` |
+| 26 | HTTPS and JSON | `https.rs`, `json.rs` |
+| 27 | Operations and performance: CLI, logging, Windows service, Docker, busy polling, benchmarks | `cli.rs`, `logging.rs`, `winservice.rs` |
+
+## With the main course
+
+The 126 exercises of the main course rewrite fastua's functions inside the repository. They go deeper on each function than a step can, so they serve as optional exercises alongside this course:
+
+- **Part 1, then part 2**, with the main course as extra practice: each step names the modules that cover the same code.
+- **Side by side**: after step N of part 1, do the matching module of the main course (step 1-2 with module 1, 3-4 with module 2, 5-6 with module 5, 7-9 with modules 3, 4 and 6, 10 with module 9, 11 with module 7).
+- **Only part 1**, if you want to understand OPC UA by building it: the Toward fastua sections are enough to see the rest.
 
 ## For maintainers
 

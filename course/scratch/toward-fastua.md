@@ -45,6 +45,6 @@ The repository measures all of this: `cargo run --release --example bench`, and 
 
 ## 4. Where to go from here
 
-- Take any row of the tables above and add it to miniua: Republish (Part 4 §5.13.6) and index ranges are good first ones, multi-chunk messages a harder one. The tests of fastua (`crates/fastua/tests/`) show what each feature must do.
-- Do the main course: each exercise blanks a function of fastua and asks you to write it again, so you meet the production version of what you built here.
+- [Part 2](README.md#part-2-toward-fastua) of this course takes these rows one group at a time, in your own project, until it has the architecture of fastua.
+- The main course rewrites each function of fastua in the repository: do its modules as extra practice for the matching steps.
 - Run the interoperability suites of the repository against your server (see [docs/conformance.md](../../docs/conformance.md)): third-party stacks find what twelve steps of tests do not.
