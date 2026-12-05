@@ -645,7 +645,10 @@ mod tests {
 #[test]
 fn cell_size() {
     // Hooks live behind one pointer: a bigger cell costs every write.
-    assert!(std::mem::size_of::<ValueCell>() <= 88, "{}", std::mem::size_of::<ValueCell>());
+    // std's Mutex is a 4-byte futex word on Linux and Windows; its macOS
+    // implementation is bigger, which makes the cell 96 bytes there.
+    let limit = if cfg!(any(target_os = "macos", target_os = "ios")) { 96 } else { 88 };
+    assert!(std::mem::size_of::<ValueCell>() <= limit, "{}", std::mem::size_of::<ValueCell>());
 }
 
 #[cfg(test)]

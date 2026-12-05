@@ -133,7 +133,10 @@ fn services_over_https() {
     assert_eq!(v[0].value, Some(Variant::Double(4.5)));
 
     // Publish holds its response until a notification is due.
-    let (sub, ..) = c.create_subscription(10.0, 300, 10).unwrap();
+    // Keep-alive after 10 s: these waits are about data changes, and a slow
+    // runner (macOS CI, debug build) can take more than 10 cycles to connect
+    // and write from another client.
+    let (sub, ..) = c.create_subscription(10.0, 3000, 1000).unwrap();
     assert_eq!(c.monitor(sub, &[MonitorSpec::value(FORCE, 7)]).unwrap()[0].0, status::GOOD);
     let p = c.publish(&[]).unwrap();
     assert_eq!(p.message.data.len(), 1);
@@ -164,7 +167,8 @@ fn session_over_several_connections() {
     assert_eq!(b.write(&[(FORCE, Variant::Double(1.0))]).unwrap(), vec![status::GOOD]);
     assert_eq!(a.read(&[(FORCE, 13)]).unwrap()[0].value, Some(Variant::Double(1.0)));
 
-    let (sub, ..) = a.create_subscription(10.0, 300, 10).unwrap();
+    // Keep-alive after 10 s (see services_over_https).
+    let (sub, ..) = a.create_subscription(10.0, 3000, 1000).unwrap();
     assert_eq!(b.monitor(sub, &[MonitorSpec::value(FORCE, 7)]).unwrap()[0].0, status::GOOD);
     let first = a.publish(&[]).unwrap();
     assert_eq!(first.message.data[0].1.value, Some(Variant::Double(1.0)));
