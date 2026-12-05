@@ -1,6 +1,7 @@
 //! Socket helpers for the latency-sensitive receive path.
 //!
-//! Linux (and other Unix) use `recv(MSG_DONTWAIT)` and `ppoll`; Windows has
+//! Unix use `recv(MSG_DONTWAIT)`, and `ppoll` on Linux (`poll` on macOS and
+//! the BSDs, which have no `ppoll`); Windows has
 //! its own implementation below with the same contract, so the Unix code is
 //! untouched by the Windows port.
 
@@ -55,6 +56,7 @@ mod unix {
     /// Asks the kernel to busy-poll the NIC queue of this socket (SO_BUSY_POLL).
     /// Only real network devices with NAPI benefit; raising it above
     /// `net.core.busy_read` needs CAP_NET_ADMIN, so failure is ignored.
+    #[cfg(target_os = "linux")]
     pub fn set_kernel_busy_poll(stream: &TcpStream, spin: Duration) {
         let us = spin.as_micros().min(i32::MAX as u128) as libc::c_int;
         // SAFETY: valid fd and option pointer/length.
@@ -69,8 +71,13 @@ mod unix {
         }
     }
 
+    /// SO_BUSY_POLL is Linux only: nothing to do elsewhere.
+    #[cfg(not(target_os = "linux"))]
+    pub fn set_kernel_busy_poll(_stream: &TcpStream, _spin: Duration) {}
+
     /// Waits until the socket is readable or `timeout_ns` elapsed (nanosecond
     /// precision with `ppoll`). Returns true when readable.
+    #[cfg(target_os = "linux")]
     pub fn wait_readable(stream: &TcpStream, timeout_ns: u64) -> io::Result<bool> {
         let mut fd = libc::pollfd { fd: stream.as_raw_fd(), events: libc::POLLIN, revents: 0 };
         let ts = libc::timespec {
@@ -80,6 +87,26 @@ mod unix {
         loop {
             // SAFETY: one valid pollfd, valid timespec, no signal mask change.
             let n = unsafe { libc::ppoll(&mut fd, 1, &ts, std::ptr::null()) };
+            if n >= 0 {
+                return Ok(n > 0);
+            }
+            let e = io::Error::last_os_error();
+            if e.kind() != io::ErrorKind::Interrupted {
+                return Err(e);
+            }
+        }
+    }
+
+    /// Other Unix (macOS, BSD) have no `ppoll`: `poll` counts in
+    /// milliseconds, so the timeout is rounded up and a deadline is never
+    /// reported early.
+    #[cfg(not(target_os = "linux"))]
+    pub fn wait_readable(stream: &TcpStream, timeout_ns: u64) -> io::Result<bool> {
+        let ms = timeout_ns.div_ceil(1_000_000).min(i32::MAX as u64) as libc::c_int;
+        let mut fd = libc::pollfd { fd: stream.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+        loop {
+            // SAFETY: one valid pollfd.
+            let n = unsafe { libc::poll(&mut fd, 1, ms) };
             if n >= 0 {
                 return Ok(n > 0);
             }

@@ -191,6 +191,38 @@ jobs:
             python3 crates/fastua/tools/bench_ab.py "$RUNNER_TEMP/base-bin/bench" "$RUNNER_TEMP/head/bench" --rounds 5
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
+  macos:
+    # macOS has no CLOCK_*_COARSE, ppoll or SO_BUSY_POLL: this job keeps the
+    # non-Linux fallbacks building and tested.
+    name: macos-${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: aarch64
+            runner: macos-15
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: macos-${{ matrix.arch }}
+      - run: cargo clippy --all-targets --locked
+      - name: Test
+        run: cargo test --locked --no-fail-fast
+      - name: Build release
+        run: cargo build --release --locked
+      - name: Benchmark
+        run: |
+          cargo run --release --locked --example bench 2>/dev/null | tee bench.txt
+          { echo "### Benchmark, macOS ${{ matrix.arch }} (${{ matrix.runner }})"; echo '```text'
+            grep -v '^\[' bench.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fastua-macos-${{ matrix.arch }}
+          path: target/release/fastua
+
   windows:
     name: windows-${{ matrix.arch }}
     strategy:
