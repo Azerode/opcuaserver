@@ -10,8 +10,11 @@ ARG TARGET_CPU=
 WORKDIR /src
 COPY Cargo.toml Cargo.lock rustfmt.toml ./
 COPY crates ./crates
-# Workspace member (the course's exercise runner): needed for the manifest only.
+# Workspace members of the course (exercise runner, from-scratch reference
+# server): needed for the manifests only.
 COPY course/tool ./course/tool
+COPY course/scratch/reference ./course/scratch/reference
+COPY course/scratch/tests ./course/scratch/tests
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
     if [ -n "$TARGET_CPU" ]; then export RUSTFLAGS="-C target-cpu=$TARGET_CPU"; fi \
