@@ -1,0 +1,89 @@
+{
+  "_comment": "Steps of the build-from-scratch track: `cargo course scratch list|new|check|solution`. Each test file is also a [[test]] of reference/Cargo.toml, so CI runs it against the reference solution.",
+  "steps": [
+    {
+      "step": 1,
+      "title": "UA Binary encoding: the primitive types",
+      "statement": "steps/01-binary-encoding.md",
+      "solution": "solutions/01-binary-encoding.md",
+      "test": "tests/step01.rs"
+    },
+    {
+      "step": 2,
+      "title": "Built-in types: NodeId, Variant, DataValue",
+      "statement": "steps/02-built-in-types.md",
+      "solution": "solutions/02-built-in-types.md",
+      "test": "tests/step02.rs"
+    },
+    {
+      "step": 3,
+      "title": "UA TCP: listen, Hello and Acknowledge",
+      "statement": "steps/03-ua-tcp.md",
+      "solution": "solutions/03-ua-tcp.md",
+      "test": "tests/step03.rs"
+    },
+    {
+      "step": 4,
+      "title": "The secure channel (SecurityPolicy None)",
+      "statement": "steps/04-secure-channel.md",
+      "solution": "solutions/04-secure-channel.md",
+      "test": "tests/step04.rs"
+    },
+    {
+      "step": 5,
+      "title": "Discovery: GetEndpoints and FindServers",
+      "statement": "steps/05-discovery.md",
+      "solution": "solutions/05-discovery.md",
+      "test": "tests/step05.rs"
+    },
+    {
+      "step": 6,
+      "title": "Sessions: CreateSession, ActivateSession, CloseSession",
+      "statement": "steps/06-sessions.md",
+      "solution": "solutions/06-sessions.md",
+      "test": "tests/step06.rs"
+    },
+    {
+      "step": 7,
+      "title": "The address space and Browse",
+      "statement": "steps/07-address-space-and-browse.md",
+      "solution": "solutions/07-address-space-and-browse.md",
+      "test": "tests/step07.rs"
+    },
+    {
+      "step": 8,
+      "title": "The Read service",
+      "statement": "steps/08-read.md",
+      "solution": "solutions/08-read.md",
+      "test": "tests/step08.rs"
+    },
+    {
+      "step": 9,
+      "title": "The Write service",
+      "statement": "steps/09-write.md",
+      "solution": "solutions/09-write.md",
+      "test": "tests/step09.rs"
+    },
+    {
+      "step": 10,
+      "title": "Subscriptions and Publish",
+      "statement": "steps/10-subscriptions.md",
+      "solution": "solutions/10-subscriptions.md",
+      "test": "tests/step10.rs"
+    },
+    {
+      "step": 11,
+      "title": "Security: Basic256Sha256",
+      "statement": "steps/11-security.md",
+      "solution": "solutions/11-security.md",
+      "test": "tests/step11.rs"
+    },
+    {
+      "step": 12,
+      "title": "Users and passwords",
+      "statement": "steps/12-users.md",
+      "solution": "solutions/12-users.md",
+      "test": "tests/step12.rs"
+    }
+  ]
+}

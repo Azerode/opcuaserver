@@ -38,7 +38,8 @@ pub(crate) fn parse_link(text: &str, at: usize) -> Option<Link> {
     while text[i..].starts_with("../") {
         i += 3;
     }
-    if i == up_start || !text[i..].starts_with("crates/fastua/") {
+    let known = ["crates/fastua/", "course/scratch/reference/"];
+    if i == up_start || !known.iter().any(|k| text[i..].starts_with(k)) {
         return None;
     }
     let up = &text[up_start..i];
