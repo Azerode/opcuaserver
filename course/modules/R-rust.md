@@ -57,7 +57,7 @@ pub fn is_good(code: u32) -> bool {
 }
 ```
 
-That is [`is_good`](../../crates/fastua/src/types.rs#L674) from `types.rs`. `if` is an expression too: `let x = if a { 1 } else { 2 };`.
+That is [`is_good`](../../crates/fastua/src/types.rs#L679) from `types.rs`. `if` is an expression too: `let x = if a { 1 } else { 2 };`.
 
 Rust Book: "Common Programming Concepts".
 

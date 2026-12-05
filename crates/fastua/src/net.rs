@@ -75,37 +75,25 @@ mod unix {
     #[cfg(not(target_os = "linux"))]
     pub fn set_kernel_busy_poll(_stream: &TcpStream, _spin: Duration) {}
 
-    /// Waits until the socket is readable or `timeout_ns` elapsed (nanosecond
-    /// precision with `ppoll`). Returns true when readable.
-    #[cfg(target_os = "linux")]
+    /// Waits until the socket is readable or `timeout_ns` elapsed. Returns
+    /// true when readable. Linux has `ppoll` (nanosecond precision); macOS
+    /// and the BSDs only `poll`, which counts in milliseconds: the timeout is
+    /// rounded up there, so a deadline is never reported early.
     pub fn wait_readable(stream: &TcpStream, timeout_ns: u64) -> io::Result<bool> {
         let mut fd = libc::pollfd { fd: stream.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+        #[cfg(target_os = "linux")]
         let ts = libc::timespec {
             tv_sec: (timeout_ns / 1_000_000_000) as libc::time_t,
             tv_nsec: (timeout_ns % 1_000_000_000) as libc::c_long,
         };
+        #[cfg(not(target_os = "linux"))]
+        let ms = timeout_ns.div_ceil(1_000_000).min(i32::MAX as u64) as libc::c_int;
         loop {
             // SAFETY: one valid pollfd, valid timespec, no signal mask change.
+            #[cfg(target_os = "linux")]
             let n = unsafe { libc::ppoll(&mut fd, 1, &ts, std::ptr::null()) };
-            if n >= 0 {
-                return Ok(n > 0);
-            }
-            let e = io::Error::last_os_error();
-            if e.kind() != io::ErrorKind::Interrupted {
-                return Err(e);
-            }
-        }
-    }
-
-    /// Other Unix (macOS, BSD) have no `ppoll`: `poll` counts in
-    /// milliseconds, so the timeout is rounded up and a deadline is never
-    /// reported early.
-    #[cfg(not(target_os = "linux"))]
-    pub fn wait_readable(stream: &TcpStream, timeout_ns: u64) -> io::Result<bool> {
-        let ms = timeout_ns.div_ceil(1_000_000).min(i32::MAX as u64) as libc::c_int;
-        let mut fd = libc::pollfd { fd: stream.as_raw_fd(), events: libc::POLLIN, revents: 0 };
-        loop {
             // SAFETY: one valid pollfd.
+            #[cfg(not(target_os = "linux"))]
             let n = unsafe { libc::poll(&mut fd, 1, ms) };
             if n >= 0 {
                 return Ok(n > 0);
