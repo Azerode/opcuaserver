@@ -5,7 +5,7 @@ Since step 22 your part 1 session code has stayed behind the new dispatcher: it 
 | | |
 |---|---|
 | **Specification** | [Part 4 §5.6.2](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.6.2) (CreateSession), [§5.6.3](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.6.3) (ActivateSession), [§5.6.4](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.6.4) (CloseSession), [§7.41](https://reference.opcfoundation.org/Core/Part4/v105/docs/7.41) (user identity tokens, encrypted secrets), [Part 6 §6.8](https://reference.opcfoundation.org/Core/Part6/v105/docs/6.8) (ECC: channel-bound signatures, EccEncryptedSecret), [Part 2 §5](https://reference.opcfoundation.org/Core/Part2/v105/docs/5) (security threats the session handshake answers) |
-| **You write** | `src/services/session.rs` complete except the audit events (step 30) and the subscriptions that follow a session (part 4); `RequestHeader::ecdh` and `requests_ecdh` in `src/services/mod.rs`; `Session::ecdh` in `src/server.rs` |
+| **You write** | `src/services/session.rs` complete except the audit events (step 30) and the subscriptions that follow a session (step 29); `RequestHeader::ecdh` and `requests_ecdh` in `src/services/mod.rs`; `Session::ecdh` in `src/server.rs` |
 | **Tests** | [`tests/step26.rs`](../tests/step26.rs) · `cargo course scratch check 26` |
 | **Benchmark** | [`bench/step26.rs`](../bench/step26.rs) · `cargo course scratch bench 26` |
 | **Solution** | [solutions/26-session-services.md](../solutions/26-session-services.md) · reference code: fastua's [`services/session.rs`](../../../crates/fastua/src/services/session.rs) |
@@ -150,7 +150,7 @@ pub const CERTIFICATE_POLICY_ID: &str = "certificate";
 
 ### Task 26.5 — CloseSession ★☆☆
 
-**How to proceed:** read `deleteSubscriptions`, refuse another channel, `server.remove_session(&token)`, clear the connection's current session, answer. Keeping the subscriptions for TransferSubscriptions comes with part 4; the audit events of CreateSession, ActivateSession and CloseSession with step 30.
+**How to proceed:** read `deleteSubscriptions`, refuse another channel, `server.remove_session(&token)`, clear the connection's current session, answer. Keeping the subscriptions for TransferSubscriptions comes with step 29; the audit events of CreateSession, ActivateSession and CloseSession with step 30.
 
 ### Validate
 
@@ -168,4 +168,4 @@ Without the ChannelThumbprint in the ECC signatures, what could an attacker who 
 
 ## 6. Next
 
-Part 4, steps 27 to 29: the complete subscriptions of fastua (sampling intervals, queues and deadband; Republish, TransferSubscriptions and triggering; Call and Cancel). A session's subscriptions then follow it when it moves to another channel.
+Part 4, steps 27 to 29: the complete subscriptions of fastua: the engine (step 27), its services over the network (step 28), and subscriptions that outlive a session or a channel (step 29). A session's subscriptions then follow it when it moves to another channel.

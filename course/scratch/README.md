@@ -3,7 +3,7 @@
 The [main course](../README.md) works inside the fastua repository: each exercise blanks a function of the real server and you write it again. This course is the other way round. You start from an **empty Cargo project** and build your own server, one feature at a time, in eight parts:
 
 - **Part 1, miniua** (steps 1 to 12): a complete but simple server. After every step you have a server that runs, that a real client can talk to, and that passes the tests of every step so far. Twelve steps later it browses, reads, writes, publishes subscriptions, encrypts with Basic256Sha256 and checks passwords. miniua is small on purpose (about 3 600 lines with comments): one thread per connection, single-chunk messages, one security policy, a fixed demo address space.
-- **Parts 2 to 8, up to fastua** (steps 13 to 41; steps 13 to 26 are written, the rest is coming one part at a time): you keep the same project, replace each simple layer of miniua with the design of fastua (zero-copy decoding, lock-free values, one `recv` per request, chunking, PKI, ECC...), then add everything fastua has and miniua has not (events, history, aggregates, alarms, HTTPS and JSON, operations). At the last step your project is fastua, and fastua's whole test suite passes on it.
+- **Parts 2 to 8, up to fastua** (steps 13 to 41; steps 13 to 29 are written, the rest is coming one part at a time): you keep the same project, replace each simple layer of miniua with the design of fastua (zero-copy decoding, lock-free values, one `recv` per request, chunking, PKI, ECC...), then add everything fastua has and miniua has not (events, history, aggregates, alarms, HTTPS and JSON, operations). At the last step your project is fastua, and fastua's whole test suite passes on it.
 
 Each step of part 1 ends with a section **Toward fastua** that shows what the real server does differently and why; [Toward fastua](toward-fastua.md) maps what the next parts cover.
 
@@ -99,6 +99,14 @@ Before step 13, read its section "Before you start: setting up part 2": commit y
 | 24 | The PKI: whom the server trusts | `pki`: trusted, issuers and rejected stores, chain building, validity, key usage, revocation lists, the user store | 9 | [statement](steps/24-pki.md) | [solution](solutions/24-pki.md) |
 | 25 | The ECC security policies | `ecc`: ECDH and X25519 nonces, HKDF with IKM chaining, AES-GCM and ChaCha20-Poly1305 with a masked IV, the deprecated AES-CBC policies, one certificate per curve | 9 | [statement](steps/25-ecc-policies.md) | [solution](solutions/25-ecc-policies.md) |
 | 26 | The session services over every policy | `services/session.rs`: CreateSession and ActivateSession signatures (RSA, channel-bound ECC), user names (clear, RSA-encrypted, EccEncryptedSecret), X.509 users, sessions moving between channels | 6 | [statement](steps/26-session-services.md) | [solution](solutions/26-session-services.md) |
+
+## Part 4: complete subscriptions
+
+| # | Step | You add | Tests | Statement | Solution |
+|---|---|---|---|---|---|
+| 27 | The subscription engine | `subscription/`: sampling groups and change stamps, inline queues and overflow, triggers and deadbands on raw bits, the publishing timer, NotificationMessages encoded in place, priorities and the retransmission queue, tested with a fake clock | 9 | [statement](steps/27-subscription-engine.md) | [solution](solutions/27-subscription-engine.md) |
+| 28 | The subscription services | `services/subscription.rs`: the Subscription and MonitoredItem service sets with filters, index ranges and timestamps from the wire; Publish answered later, by the connection thread; Republish without a copy | 6 | [statement](steps/28-subscription-services.md) | [solution](solutions/28-subscription-services.md) |
+| 29 | Subscriptions across sessions and channels | TransferSubscriptions, orphans of closed sessions, subscriptions following their session to a new channel, Cancel, GetMonitoredItems and ResendData, subscription diagnostics | 6 | [statement](steps/29-subscriptions-across-sessions.md) | [solution](solutions/29-subscriptions-across-sessions.md) |
 
 ## Parts 2 to 8: up to fastua
 

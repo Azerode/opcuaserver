@@ -157,7 +157,7 @@ fn send_error(&mut self, code: u32, reason: &str) -> io::Result<()> {
 - The two `From` impls are what make `?` work everywhere: a short read is `Fatal::Io`, a malformed field is `Fatal::Protocol(Bad_DecodingError)`, and neither needs a `map_err` at the call site.
 - `run` decides what the client sees: `Closed` and a clean end of stream are not errors; a protocol error sends `ERRF` and closes (dropping `c` closes the socket); an I/O error just closes (there is nobody to tell).
 - The negotiation is crossed: the client's **receive** buffer bounds our **send** buffer, and the other way round. The Acknowledge answers with the revised values, so both sides agree on the chunk sizes from then on.
-- `max_response` is not sent anywhere: it tells the subscription code of part 4 how large a NotificationMessage may grow before it is split across Publish responses. The 4 KB headroom leaves room for the PublishResponse fields around it.
+- `max_response` is not sent anywhere: it tells the subscription code of step 28 how large a NotificationMessage may grow before it is split across Publish responses. The 4 KB headroom leaves room for the PublishResponse fields around it.
 - `send_error` allocates: it runs once, just before the connection closes.
 
 **Common mistakes:** answering `ACKF` with our own buffer sizes; leaving the 10-second Hello timeout on the socket (an idle client is dropped); treating `UnexpectedEof` as an error and logging every normal disconnection; sending an Error with the details of a failed crypto check (`checks_failed` says only "security checks failed" on purpose: a precise reason helps an attacker).
@@ -655,4 +655,4 @@ After a renewal, the server has the new keys as soon as it sends the OpenSecureC
 
 - Main course: [module 2](../../modules/02-ua-tcp.md) (chunking and the Hello limits), [module 8](../../modules/08-security-ecc.md) exercises 8.8 (OpenSecureChannel) and 8.9 (unprotect) on the same functions with the ECC branches.
 - Run `bench/step21.rs` with a client receive buffer of 8 192 (the minimum): how many chunks does the 3 000-value Read take, and what does the extra copy into `out` cost per byte?
-- Read `sent_intact` in fastua's `channel.rs`: part 4 uses it to keep an encoded NotificationMessage for Republish without copying it, when `send_response` is known to leave the body unchanged.
+- Read `sent_intact` in fastua's `channel.rs`: step 28 uses it to keep an encoded NotificationMessage for Republish without copying it, when `send_response` is known to leave the body unchanged.
