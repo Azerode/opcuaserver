@@ -4,7 +4,7 @@
 
 ## Solution 34.1 — The type table
 
-[`Types::parse`](../../../crates/fastua/src/json.rs#L1) · [`Types::get`](../../../crates/fastua/src/json.rs#L1) · [`Types::builtin`](../../../crates/fastua/src/json.rs#L1)
+[`Types::parse`](../../../crates/fastua/src/json.rs#L132) · [`Types::get`](../../../crates/fastua/src/json.rs#L127) · [`Types::builtin`](../../../crates/fastua/src/json.rs#L165)
 
 **Approach, step by step:**
 
@@ -94,7 +94,7 @@ pub fn builtin(&self, mut id: u32) -> u32 {
 
 ## Solution 34.2 — JSON to binary
 
-[`Transcoder::message_to_binary`](../../../crates/fastua/src/json.rs#L1) · [`Transcoder::write_structure`](../../../crates/fastua/src/json.rs#L1) · [`Transcoder::write_builtin`](../../../crates/fastua/src/json.rs#L1) · [`Transcoder::write_variant`](../../../crates/fastua/src/json.rs#L1)
+[`Transcoder::message_to_binary`](../../../crates/fastua/src/json.rs#L218) · [`Transcoder::write_structure`](../../../crates/fastua/src/json.rs#L279) · [`Transcoder::write_builtin`](../../../crates/fastua/src/json.rs#L333) · [`Transcoder::write_variant`](../../../crates/fastua/src/json.rs#L432)
 
 **Approach, step by step:**
 
@@ -346,7 +346,7 @@ fn write_variant(&self, v: Option<&Value>, w: &mut Writer, depth: u32) -> JResul
 
 ## Solution 34.3 — Binary to JSON
 
-[`Transcoder::message_to_json`](../../../crates/fastua/src/json.rs#L1) · [`Transcoder::read_structure`](../../../crates/fastua/src/json.rs#L1) · [`Transcoder::read_builtin`](../../../crates/fastua/src/json.rs#L1) · [`encode_base64`](../../../crates/fastua/src/json.rs#L1)
+[`Transcoder::message_to_json`](../../../crates/fastua/src/json.rs#L626) · [`Transcoder::read_structure`](../../../crates/fastua/src/json.rs#L679) · [`Transcoder::read_builtin`](../../../crates/fastua/src/json.rs#L721) · [`encode_base64`](../../../crates/fastua/src/json.rs#L1105)
 
 ```rust
 pub fn message_to_json(&self, binary: &[u8]) -> JResult<Vec<u8>> {

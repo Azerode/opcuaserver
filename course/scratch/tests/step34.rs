@@ -181,9 +181,8 @@ fn json_and_binary_agree() {
 fn namespaces_and_base64() {
     let ns = namespaces();
     let t = Transcoder::new(&ns);
-    let write = |id: &str| {
-        format!(r#"{{"TypeId":"i=629","Body":{{"NodesToRead":[{{"NodeId":"{id}","AttributeId":13}}]}}}}"#)
-    };
+    let write =
+        |id: &str| format!(r#"{{"TypeId":"i=629","Body":{{"NodesToRead":[{{"NodeId":"{id}","AttributeId":13}}]}}}}"#);
     // ns= is accepted, and comes back as a URI.
     let out = round_trip(&t, &write("ns=2;s=Temp"));
     assert_eq!(out["Body"]["NodesToRead"][0]["NodeId"], "nsu=urn:b;s=Temp");
@@ -220,7 +219,9 @@ fn errors() {
     fails(r#"{"TypeId":"i=1","Body":{}}"#);
     fails(r#"{"TypeId":"i=629","Body":{"MaxAge":"x"}}"#);
     fails(r#"{"TypeId":"i=629","Body":{"TimestampsToReturn":"Sometimes"}}"#);
-    fails(r#"{"TypeId":"i=671","Body":{"NodesToWrite":[{"NodeId":"i=1","AttributeId":13,"Value":{"UaType":3,"Value":300}}]}}"#);
+    fails(
+        r#"{"TypeId":"i=671","Body":{"NodesToWrite":[{"NodeId":"i=1","AttributeId":13,"Value":{"UaType":3,"Value":300}}]}}"#,
+    );
     // Nesting is bounded: a DiagnosticInfo 200 levels deep is refused,
     // without exhausting the stack.
     let mut deep = String::from(r#"{"AdditionalInfo":"x"}"#);
