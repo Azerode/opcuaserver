@@ -1,0 +1,31 @@
+# cargo-deny: checks of the dependency tree (Cargo.lock), run by the CI job `security`.
+# https://embarkstudios.github.io/cargo-deny/
+
+[graph]
+all-features = true
+
+[advisories]
+# RustSec advisory database: known vulnerabilities, unmaintained or yanked crates.
+yanked = "deny"
+unmaintained = "workspace"
+ignore = []
+
+[licenses]
+# Licenses compatible with distributing fastua under MIT.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+]
+confidence-threshold = 0.9
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

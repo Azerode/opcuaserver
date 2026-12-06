@@ -1,0 +1,95 @@
+name: Security
+
+# Dependency audit, fuzzing and Miri. Separate builds: the server binary is
+# not affected. Tools and third-party actions are pinned (version / commit).
+# See docs/quality.md.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Nightly: longer fuzzing, and new RustSec advisories against main.
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # Nightly is needed by cargo-fuzz (sanitizers) and Miri; pinned by date.
+  NIGHTLY: nightly-2026-12-05
+
+jobs:
+  deny:
+    # Known vulnerabilities (RustSec), yanked crates, licenses, sources.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: deny
+      - name: Install cargo-deny (pinned)
+        run: cargo install cargo-deny --locked --version 0.22.3
+      - run: cargo deny --locked check
+
+  miri:
+    # Undefined behaviour and data races in the code around `unsafe`: the
+    # value cell (seqlock, extras pointer), history staging, codec writer.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Install ${{ env.NIGHTLY }} with Miri
+        run: rustup toolchain install "$NIGHTLY" --profile minimal --component miri,rust-src
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: miri
+      - name: Miri on the value, history and codec tests
+        # Change stamps are leaked on purpose (they live as long as the process).
+        env:
+          MIRIFLAGS: -Zmiri-ignore-leaks
+        run: cargo "+$NIGHTLY" miri test -p fastua --lib --locked -- value:: codec:: history::
+
+  fuzz:
+    # libFuzzer + AddressSanitizer. 2 minutes per target on pushes and pull
+    # requests, 20 minutes every night. The corpus is kept between runs.
+    name: fuzz-${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [decode, json, server, service]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Install ${{ env.NIGHTLY }}
+        run: rustup toolchain install "$NIGHTLY" --profile minimal --component rust-src
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: crates/fastua/fuzz
+          key: fuzz
+      - name: Install cargo-fuzz (pinned)
+        run: cargo install cargo-fuzz --locked --version 0.13.2
+      - name: Restore the corpus
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: crates/fastua/fuzz/corpus/${{ matrix.target }}
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
+          restore-keys: fuzz-corpus-${{ matrix.target }}-
+      - name: Fuzz ${{ matrix.target }}
+        working-directory: crates/fastua/fuzz
+        run: |
+          seconds=120
+          if [ "${{ github.event_name }}" = schedule ]; then seconds=1200; fi
+          mkdir -p "corpus/${{ matrix.target }}"
+          # server/service keep a live server and its connection threads at
+          # exit: leak detection would report them.
+          cargo "+$NIGHTLY" fuzz run -O "${{ matrix.target }}" \
+            "corpus/${{ matrix.target }}" "seeds/${{ matrix.target }}" -- \
+            -max_total_time=$seconds -timeout=10 -detect_leaks=0
+      - name: Keep the crashing input
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: fuzz-crash-${{ matrix.target }}
+          path: crates/fastua/fuzz/artifacts/

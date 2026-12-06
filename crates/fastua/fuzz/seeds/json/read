@@ -1,0 +1,1 @@
+{"TypeId":"i=629","Body":{"RequestHeader":{"Timestamp":"2026-01-01T00:00:00Z","RequestHandle":7},"MaxAge":0,"TimestampsToReturn":2,"NodesToRead":[{"NodeId":"nsu=urn:fuzz;i=1","AttributeId":13},{"NodeId":"i=2258","AttributeId":13}]}}

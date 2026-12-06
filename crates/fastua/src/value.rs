@@ -610,12 +610,14 @@ mod tests {
 
     #[test]
     fn readers_never_see_torn_values() {
+        // Miri checks every interleaving it runs for data races: fewer rounds.
+        const ROUNDS: i64 = if cfg!(miri) { 2_000 } else { 200_000 };
         let c = Arc::new(ValueCell::new(builtin::INT64, 0));
         let writers: Vec<_> = (0..2)
             .map(|w| {
                 let c = c.clone();
                 std::thread::spawn(move || {
-                    for i in 0..200_000i64 {
+                    for i in 0..ROUNDS {
                         let v = i * 2 + w;
                         c.write(&Variant::Int64(v), 0, v, v);
                     }
@@ -625,7 +627,7 @@ mod tests {
         let reader = {
             let c = c.clone();
             std::thread::spawn(move || {
-                for _ in 0..200_000 {
+                for _ in 0..ROUNDS {
                     let s = c.read();
                     if let Variant::Int64(v) = s.value {
                         assert_eq!(v, s.source_ts);
@@ -659,13 +661,15 @@ mod staging_tests {
     /// recorded once, in timestamp order, whatever the interleaving.
     #[test]
     fn concurrent_history_writes() {
+        // Several staging batches per writer even under Miri.
+        const WRITES: i64 = if cfg!(miri) { 300 } else { 20_000 };
         let cell = std::sync::Arc::new(ValueCell::new(builtin::INT64, 0));
         cell.set_history(Some(1_000_000));
         let writers: Vec<_> = (0..4)
             .map(|t| {
                 let cell = cell.clone();
                 std::thread::spawn(move || {
-                    for i in 0..20_000i64 {
+                    for i in 0..WRITES {
                         let v = t * 1_000_000 + i;
                         cell.write(&Variant::Int64(v), status::GOOD, v, v);
                     }
@@ -688,9 +692,9 @@ mod staging_tests {
         }
         reader.join().unwrap();
         let h = cell.history().unwrap();
-        assert_eq!(h.len(), 80_000);
+        assert_eq!(h.len(), 4 * WRITES as usize);
         let (_, values, _) = h.window(0, i64::MAX);
-        assert_eq!(values.len(), 80_000);
+        assert_eq!(values.len(), 4 * WRITES as usize);
         assert!(values.windows(2).all(|w| w[0].source_ts <= w[1].source_ts));
         assert!(values.iter().all(|s| s.value == Variant::Int64(s.source_ts)));
     }
