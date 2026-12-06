@@ -153,7 +153,7 @@ pub fn attribute_value(node: &Node, attribute: u32, can_write: bool) -> Option<V
 pub mod attr { pub const NODE_ID: u32 = 1; /* ... */ pub const ACCESS_LEVEL_EX: u32 = 27; }
 ```
 
-`RequestHeader::ecdh` is set by the slow path when the AdditionalHeader asks for an ECDH key (step 25); until then, leave it false.
+`RequestHeader::ecdh` is set by the slow path when the AdditionalHeader asks for an ECDH key (step 26); until then, leave it false.
 
 ## 5. Tasks
 
