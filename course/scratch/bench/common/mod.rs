@@ -41,9 +41,16 @@ pub fn report(title: &str, rows: &[Row]) {
     println!("\n{title}\n");
     println!("{:<44} {:>12} {:>12} {:>8}", "", "yours", "fastua", "ratio");
     for r in rows {
-        let ratio = if r.fastua > 0.0 { r.yours / r.fastua } else { 1.0 };
-        let mark = if ratio > 1.25 { "  <- above the target" } else { "" };
-        println!("{:<44} {:>9.1} {:<2} {:>9.1} {:<2} {:>7.2}x{mark}", r.what, r.yours, r.unit, r.fastua, r.unit, ratio);
+        // A target of zero (no allocation, for example) has no ratio: any
+        // count above it is marked.
+        let (ratio, above) = if r.fastua > 0.0 {
+            let ratio = r.yours / r.fastua;
+            (format!("{ratio:.2}x"), ratio > 1.25)
+        } else {
+            ("-".to_string(), r.yours > 0.0)
+        };
+        let mark = if above { "  <- above the target" } else { "" };
+        println!("{:<44} {:>9.1} {:<2} {:>9.1} {:<2} {:>8}{mark}", r.what, r.yours, r.unit, r.fastua, r.unit, ratio);
     }
     println!("\nRelease build, best of 7 rounds. Run it twice: a difference under ~10 % is noise.");
 }

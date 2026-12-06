@@ -26,3 +26,6 @@ crates/fastua/tests/interop/dotnet/obj/
 
 # Python
 __pycache__/
+
+# fastua test suite copied by `cargo course scratch final course/scratch/fast` (CI)
+course/scratch/fast/tests/

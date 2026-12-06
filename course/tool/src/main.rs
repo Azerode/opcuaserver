@@ -53,6 +53,8 @@ Build-from-scratch track (course/scratch): your own server in your own crate.
                                             the network (default
                                             127.0.0.1:4840) and compare with
                                             the previous run: before / after
+    cargo course scratch final [DIR]        step 39: run fastua's own test
+                                            suite on your crate
     cargo course scratch solution N         where the solution of step N is
 
 Run it from anywhere inside the repository. It only touches the files named

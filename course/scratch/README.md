@@ -124,6 +124,15 @@ Before step 13, read its section "Before you start: setting up part 2": commit y
 | 34 | The JSON encoding | `json.rs`: the data type table of namespace 0, a transcoder between the JSON compact encoding and UA Binary for every type and service, namespace URIs, nesting limits | 6 | [statement](steps/34-json-encoding.md) | [solution](solutions/34-json-encoding.md) |
 | 35 | The HTTPS transport | `https.rs`: TLS with rustls, an HTTP/1.1 loop in front of the same services, binary and JSON bodies, virtual secure channels across connections, Publish held as a long poll, TLS client certificates | 5 | [statement](steps/35-https.md) | [solution](solutions/35-https.md) |
 
+## Part 7: operations and performance
+
+| # | Step | You add | Tests | Statement | Solution |
+|---|---|---|---|---|---|
+| 36 | Hot reload | `reload.rs`: an inotify watcher on Linux and polling elsewhere, debounce, an atomic swap of the address space that keeps values and subscriptions, reload events | 5 | [statement](steps/36-hot-reload.md) | [solution](solutions/36-hot-reload.md) |
+| 37 | The command line and logging | `main.rs`, `cli.rs`, `logging.rs`: the binary, its options, `hash-password`, start-up that fails clearly, a log file with rotation | 5 | [statement](steps/37-command-line-and-logging.md) | [solution](solutions/37-command-line-and-logging.md) |
+| 38 | Running as a service | `winservice.rs`, a Dockerfile, a systemd unit: paths, a stable identity and history across restarts, restart policies | 2 (+2 on Windows) | [statement](steps/38-running-as-a-service.md) | [solution](solutions/38-running-as-a-service.md) |
+| 39 | Measuring and proving | `lib.rs`; zero heap allocations on the hot paths, fastua's whole test suite on your crate (`cargo course scratch final`), interop with other stacks, A/B benchmarks, identical machine code, load tests, CI on three systems | 3 + fastua's suite | [statement](steps/39-measuring-and-proving.md) | [solution](solutions/39-measuring-and-proving.md) |
+
 ## Parts 2 to 8: up to fastua
 
 Being written, one part per pull request. You keep the same project; each step replaces a simple layer with fastua's design or adds a feature, and ends with a server that runs and passes its tests. At the last step your project *is* fastua: the same modules, the same public API, and the whole fastua test suite passes on it. Every file of `crates/fastua/src` is built by at least one step. The reference solution of these parts is fastua's own code.
@@ -137,7 +146,7 @@ Each step of these parts works on the three goals of the course: **the OPC UA pr
 | 4. Complete subscriptions | 27-29 | sampling intervals, queues, deadband; Republish, Transfer, triggering; Call and Cancel | `subscription/`, `services/subscription.rs` |
 | 5. Advanced information model | 30-33 | events; history and persistence; aggregates; alarms and conditions | `events.rs`, `history.rs`, `persist.rs`, `aggregates.rs`, `alarms.rs` |
 | 6. Other transports | 34-35 | the JSON encoding; HTTPS | `json.rs`, `https.rs` |
-| 7. Operations and performance | 36-39 | hot reload; CLI and logging; Windows service, Docker, systemd; benchmarks, load tests, interop, CI on Linux, macOS and Windows | `reload.rs`, `cli.rs`, `logging.rs`, `main.rs`, `winservice.rs` |
+| 7. Operations and performance | 36-39 | hot reload; CLI and logging; Windows service, Docker, systemd; benchmarks, load tests, interop, CI on Linux, macOS and Windows | `reload.rs`, `cli.rs`, `logging.rs`, `main.rs`, `winservice.rs`, `lib.rs` |
 | 8. The test client (optional) | 40-41 | the client the tests have used since step 3 | `client/` |
 
 Every step builds and passes its tests on Linux, macOS and Windows; where the operating systems differ (`libc` clocks, `ppoll`, busy polling, inotify), the step explains it.

@@ -84,6 +84,8 @@ pub(crate) fn cmd_scratch(args: &[&str]) {
         ["new", dir] => cmd_new(&crate_dir(Some(dir))),
         ["check", n] => cmd_check(&steps, get(&steps, n), &crate_dir(None)),
         ["check", n, dir] => cmd_check(&steps, get(&steps, n), &crate_dir(Some(dir))),
+        ["final"] => cmd_final(&crate_dir(None)),
+        ["final", dir] => cmd_final(&crate_dir(Some(dir))),
         ["bench", "net"] => cmd_bench_net(None, &crate_dir(None)),
         ["bench", "net", addr] => cmd_bench_net(Some(addr), &crate_dir(None)),
         ["bench", "net", addr, dir] => cmd_bench_net(Some(addr), &crate_dir(Some(dir))),
@@ -179,6 +181,53 @@ fn cmd_check(steps: &[Step], n: u32, dir: &Path) {
     exit(if ok { 0 } else { 1 });
 }
 
+/// The final check of step 39: fastua's own integration tests
+/// (`crates/fastua/tests/*.rs`), rewritten for your crate, copied to
+/// `tests/fastua_<name>.rs` and run. They use the test client too: your
+/// crate needs a `client` module (fastua's, copied at step 39, or yours
+/// after part 8).
+fn cmd_final(dir: &Path) {
+    need_crate(dir);
+    let src = root().join("crates").join("fastua").join("tests");
+    let entries = fs::read_dir(&src).unwrap_or_else(|e| fail(format!("{}: {e}", src.display())));
+    let mut files: Vec<PathBuf> =
+        entries.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.extension().is_some_and(|x| x == "rs")).collect();
+    files.sort();
+    let mut args = vec!["test".to_string(), "--manifest-path".into(), dir.join("Cargo.toml").display().to_string()];
+    for f in &files {
+        let text = fs::read_to_string(f).unwrap_or_else(|e| fail(format!("{}: {e}", f.display())));
+        let name = format!("fastua_{}", f.file_stem().unwrap().to_string_lossy());
+        let dst = dir.join("tests").join(format!("{name}.rs"));
+        if let Some(parent) = dst.parent() {
+            fs::create_dir_all(parent).unwrap_or_else(|e| fail(format!("{}: {e}", parent.display())));
+        }
+        fs::write(&dst, for_your_crate(&text)).unwrap_or_else(|e| fail(format!("{}: {e}", dst.display())));
+        args.push("--test".into());
+        args.push(name);
+    }
+    println!("$ cargo {}", args.join(" "));
+    let ok = Command::new("cargo").args(&args).status().is_ok_and(|s| s.success());
+    let verdict = if ok { "PASSED" } else { "not yet" };
+    println!("\nfastua's test suite ({} files) on your crate: {verdict}", files.len());
+    exit(if ok { 0 } else { 1 });
+}
+
+/// fastua's test code with the crate paths renamed: every `fastua::` that
+/// starts a path becomes `miniua::`. Strings such as `urn:fastua:test-client`
+/// or `fastua.der` (names the server chooses, not Rust paths) stay.
+pub(crate) fn for_your_crate(src: &str) -> String {
+    let mut out = String::with_capacity(src.len());
+    let mut rest = src;
+    while let Some(i) = rest.find("fastua::") {
+        let starts_path = !rest[..i].ends_with(|c: char| c.is_alphanumeric() || c == '_');
+        out.push_str(&rest[..i]);
+        out.push_str(if starts_path { "miniua::" } else { "fastua::" });
+        rest = &rest[i + "fastua::".len()..];
+    }
+    out.push_str(rest);
+    out
+}
+
 /// Copies the benchmark of step `n` (and the shared harness) into the
 /// crate's examples and runs it in release mode.
 fn cmd_bench(steps: &[Step], n: u32, dir: &Path) {
@@ -263,4 +312,21 @@ pub(crate) fn check_steps() -> usize {
         }
     }
     errors
+}
+
+#[cfg(test)]
+mod tests {
+    use super::for_your_crate;
+
+    #[test]
+    fn renames_paths_only() {
+        let src = "use fastua::client::Client;\nlet r = fastua::codec::Reader::new(b);\n\
+                   let uri = \"urn:fastua:test-client\"; my_fastua::x; f(\"pki/fastua.der\");";
+        let out = for_your_crate(src);
+        assert_eq!(
+            out,
+            "use miniua::client::Client;\nlet r = miniua::codec::Reader::new(b);\n\
+             let uri = \"urn:fastua:test-client\"; my_fastua::x; f(\"pki/fastua.der\");"
+        );
+    }
 }
