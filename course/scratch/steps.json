@@ -284,6 +284,27 @@
         22
       ],
       "bench": "bench/step22.rs"
+    },
+    {
+      "step": 23,
+      "title": "Every RSA security policy",
+      "statement": "steps/23-rsa-policies.md",
+      "solution": "solutions/23-rsa-policies.md",
+      "test": "tests/step23.rs",
+      "runs": [
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23
+      ],
+      "bench": "bench/step23.rs"
     }
   ]
 }
