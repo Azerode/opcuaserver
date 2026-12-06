@@ -3,7 +3,7 @@
 The [main course](../README.md) works inside the fastua repository: each exercise blanks a function of the real server and you write it again. This course is the other way round. You start from an **empty Cargo project** and build your own server, one feature at a time, in eight parts:
 
 - **Part 1, miniua** (steps 1 to 12): a complete but simple server. After every step you have a server that runs, that a real client can talk to, and that passes the tests of every step so far. Twelve steps later it browses, reads, writes, publishes subscriptions, encrypts with Basic256Sha256 and checks passwords. miniua is small on purpose (about 3 600 lines with comments): one thread per connection, single-chunk messages, one security policy, a fixed demo address space.
-- **Parts 2 to 8, up to fastua** (steps 13 to 41; steps 13 to 17 are written, the rest is coming one part at a time): you keep the same project, replace each simple layer of miniua with the design of fastua (zero-copy decoding, lock-free values, one `recv` per request, chunking, PKI, ECC...), then add everything fastua has and miniua has not (events, history, aggregates, alarms, HTTPS and JSON, operations). At the last step your project is fastua, and fastua's whole test suite passes on it.
+- **Parts 2 to 8, up to fastua** (steps 13 to 41; steps 13 to 26 are written, the rest is coming one part at a time): you keep the same project, replace each simple layer of miniua with the design of fastua (zero-copy decoding, lock-free values, one `recv` per request, chunking, PKI, ECC...), then add everything fastua has and miniua has not (events, history, aggregates, alarms, HTTPS and JSON, operations). At the last step your project is fastua, and fastua's whole test suite passes on it.
 
 Each step of part 1 ends with a section **Toward fastua** that shows what the real server does differently and why; [Toward fastua](toward-fastua.md) maps what the next parts cover.
 
@@ -90,6 +90,15 @@ Before step 13, read its section "Before you start: setting up part 2": commit y
 | 20 | The receive path | `net`: one `recv` per request, non-blocking reads, precise waits per OS; busy polling with permits and a load sampler | 9 | [statement](steps/20-receive-path.md) | [solution](solutions/20-receive-path.md) |
 | 21 | The complete secure channel | `channel`: negotiated limits, multi-chunk messages and abort, sequence numbers, token renewal, responses secured in place | 14 | [statement](steps/21-secure-channel.md) | [solution](solutions/21-secure-channel.md) |
 | 22 | The services | `services`: the dispatcher and its fast paths, every attribute, index ranges, continuation points, TranslateBrowsePaths, RegisterNodes, discovery filters, session counters | 13 | [statement](steps/22-services.md) | [solution](solutions/22-services.md) |
+
+## Part 3: complete security
+
+| # | Step | You add | Tests | Statement | Solution |
+|---|---|---|---|---|---|
+| 23 | Every RSA security policy | `crypto`: Basic256Sha256, Aes128_Sha256_RsaOaep, Aes256_Sha256_RsaPss as one table; HMAC with precomputed states; RSA keys up to 4 096 bits and ExtraPaddingSize | 10 | [statement](steps/23-rsa-policies.md) | [solution](solutions/23-rsa-policies.md) |
+| 24 | The PKI: whom the server trusts | `pki`: trusted, issuers and rejected stores, chain building, validity, key usage, revocation lists, the user store | 9 | [statement](steps/24-pki.md) | [solution](solutions/24-pki.md) |
+| 25 | The ECC security policies | `ecc`: ECDH and X25519 nonces, HKDF with IKM chaining, AES-GCM and ChaCha20-Poly1305 with a masked IV, the deprecated AES-CBC policies, one certificate per curve | 9 | [statement](steps/25-ecc-policies.md) | [solution](solutions/25-ecc-policies.md) |
+| 26 | The session services over every policy | `services/session.rs`: CreateSession and ActivateSession signatures (RSA, channel-bound ECC), user names (clear, RSA-encrypted, EccEncryptedSecret), X.509 users, sessions moving between channels | 6 | [statement](steps/26-session-services.md) | [solution](solutions/26-session-services.md) |
 
 ## Parts 2 to 8: up to fastua
 

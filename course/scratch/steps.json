@@ -350,6 +350,30 @@
         25
       ],
       "bench": "bench/step25.rs"
+    },
+    {
+      "step": 26,
+      "title": "The session services over every policy",
+      "statement": "steps/26-session-services.md",
+      "solution": "solutions/26-session-services.md",
+      "test": "tests/step26.rs",
+      "runs": [
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26
+      ],
+      "bench": "bench/step26.rs"
     }
   ]
 }

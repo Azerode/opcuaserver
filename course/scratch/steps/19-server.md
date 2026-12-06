@@ -161,7 +161,7 @@ pub struct Session { pub id: NodeId, pub token: NodeId, pub name: String, pub ti
     pub can_write: AtomicBool, pub identity: Mutex<Arc<str>>, pub diag: SessionDiag,
     pub continuation_points: Mutex<Vec<ContinuationPoint>>,   // your part 1 Browse continuation points
     pub subs: Mutex<...>,                                     // your part 1 subscriptions until part 4
-    // fastua also has: ecdh (step 25)
+    // fastua also has: ecdh (step 26)
 }
 pub struct SessionDiag { .. }   impl SessionDiag { pub fn new(client_description: &[u8], server_uri: Option<String>, endpoint_url: Option<String>, max_response: u32) -> SessionDiag; }
 pub struct NewSession { pub name: String, pub channel_id: u32, pub timeout_ms: f64, pub security: Security,
