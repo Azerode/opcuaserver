@@ -264,6 +264,26 @@
         21
       ],
       "bench": "bench/step21.rs"
+    },
+    {
+      "step": 22,
+      "title": "The services: dispatch, every attribute, index ranges, Browse, paths, discovery",
+      "statement": "steps/22-services.md",
+      "solution": "solutions/22-services.md",
+      "test": "tests/step22.rs",
+      "runs": [
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22
+      ],
+      "bench": "bench/step22.rs"
     }
   ]
 }

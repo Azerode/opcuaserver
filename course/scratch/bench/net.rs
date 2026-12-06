@@ -64,6 +64,7 @@ fn main() {
     results.push(("Read x100 round trip p50", "us", percentile(&mut t, 0.50)));
 
     let writable = writes.into_iter().find(|w| c.write(&[(w.clone(), Variant::Double(1.0))]).is_ok_and(|s| s == [0]));
+    let written = writable.as_ref().map_or_else(|| "none".to_string(), |w| w.to_string());
     if let Some(write) = writable {
         let mut i = 0.0;
         let mut t = round_trips(2000, || {
@@ -92,7 +93,7 @@ fn main() {
     let _ = c.close();
 
     let previous = history.as_deref().map(load).unwrap_or_default();
-    println!("\nNetwork benchmark of {addr} (read {read}, write {write})\n");
+    println!("\nNetwork benchmark of {addr} (read {read}, write {written})\n");
     println!("{:<34} {:>18} {:>18} {:>8}", "", "previous run", "this run", "change");
     for (what, unit, v) in &results {
         match previous.get(*what) {

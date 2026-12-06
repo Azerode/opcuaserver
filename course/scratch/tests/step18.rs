@@ -317,7 +317,7 @@ fn indexes_are_stable_and_values_survive() {
     cell(&s1, &y).write(&Variant::Double(4.5), 0, 11, 12);
 
     // urn:a disappears: urn:b keeps index 3 and its value (the same cell).
-    let s2 = build_with(&[b.clone()], &mut reg, Some(&s1));
+    let s2 = build_with(std::slice::from_ref(&b), &mut reg, Some(&s1));
     assert!(s2.get(&NodeId::Numeric(2, 1)).is_none());
     assert_eq!(s2.namespaces.len(), 4, "the registry never forgets a URI");
     assert!(Arc::ptr_eq(cell(&s1, &y), cell(&s2, &y)));
