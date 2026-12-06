@@ -266,3 +266,19 @@ path = "../tests/step39.rs"
 [[example]]
 name = "step39"
 path = "../bench/step39.rs"
+
+[[test]]
+name = "step40"
+path = "../tests/step40.rs"
+
+[[test]]
+name = "step41"
+path = "../tests/step41.rs"
+
+[[example]]
+name = "step40"
+path = "../bench/step40.rs"
+
+[[example]]
+name = "step41"
+path = "../bench/step41.rs"
