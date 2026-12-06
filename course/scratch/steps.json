@@ -327,6 +327,29 @@
         24
       ],
       "bench": "bench/step24.rs"
+    },
+    {
+      "step": 25,
+      "title": "The ECC security policies",
+      "statement": "steps/25-ecc-policies.md",
+      "solution": "solutions/25-ecc-policies.md",
+      "test": "tests/step25.rs",
+      "runs": [
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25
+      ],
+      "bench": "bench/step25.rs"
     }
   ]
 }
