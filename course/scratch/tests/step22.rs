@@ -651,7 +651,8 @@ fn continuation_points() {
     let demo_folder = folder("Demo");
     let (_, cp, first) = browse_raw(&mut c, &NodeId::NULL, 1, &[children(demo_folder.clone())]).unwrap().remove(0);
     assert_eq!(targets(&first), [folder("Demo/Process")]);
-    let text = std::fs::read_to_string(dir.join("demo.json")).unwrap();
+    // Git may check the file out with CRLF line ends (Windows).
+    let text = std::fs::read_to_string(dir.join("demo.json")).unwrap().replace("\r\n", "\n");
     let start = text.find(",\n    {\n      \"Name\": \"Line\"").expect("the Line group");
     let end = text.rfind("]\n}").unwrap();
     std::fs::write(dir.join("demo.json"), format!("{}\n  {}", &text[..start], &text[end..])).unwrap();

@@ -201,7 +201,9 @@ fn readers_never_see_a_torn_value() {
             let c = cell.clone();
             std::thread::spawn(move || {
                 let mut reads = 0u64;
-                while Instant::now() < stop {
+                // At least one batch, even if this thread starts after
+                // `stop` (two spinning writers on a two-core runner).
+                loop {
                     for _ in 0..1000 {
                         let s = c.read();
                         let Variant::Int64(v) = s.value else { panic!("{:?}", s.value) };
@@ -209,6 +211,9 @@ fn readers_never_see_a_torn_value() {
                         let r = c.raw();
                         assert_eq!(r.bits as i64, r.source_ts, "torn raw read");
                         reads += 1;
+                    }
+                    if Instant::now() >= stop {
+                        break;
                     }
                 }
                 reads
