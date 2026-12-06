@@ -509,6 +509,36 @@
         31
       ],
       "bench": "bench/step31.rs"
+    },
+    {
+      "step": 32,
+      "title": "Aggregates",
+      "statement": "steps/32-aggregates.md",
+      "solution": "solutions/32-aggregates.md",
+      "test": "tests/step32.rs",
+      "runs": [
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28,
+        29,
+        30,
+        31,
+        32
+      ],
+      "bench": "bench/step32.rs"
     }
   ]
 }
