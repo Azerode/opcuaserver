@@ -93,6 +93,10 @@ path = "../tests/step22.rs"
 name = "step23"
 path = "../tests/step23.rs"
 
+[[test]]
+name = "step24"
+path = "../tests/step24.rs"
+
 # The benchmarks of the steps (`cargo course scratch bench N`): built here
 # so that CI compiles them; run here they time fastua against itself.
 [[example]]
@@ -130,3 +134,7 @@ path = "../bench/step22.rs"
 [[example]]
 name = "step23"
 path = "../bench/step23.rs"
+
+[[example]]
+name = "step24"
+path = "../bench/step24.rs"
