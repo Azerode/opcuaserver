@@ -36,6 +36,38 @@ jobs:
           python3 crates/fastua/tools/gen_types.py /tmp/Opc.Ua.NodeSet2.Services.xml
           git diff --exit-code crates/fastua/data crates/fastua/src/ns0_ref_types.rs
 
+  coverage:
+    # Line, function and region coverage of the fastua test suite. The tests run
+    # in a separate instrumented build: the release binary is not affected.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools-preview
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: coverage
+      - name: Install cargo-llvm-cov (pinned)
+        run: cargo install cargo-llvm-cov --locked --version 0.9.4
+      - name: Tests with coverage
+        run: cargo llvm-cov -p fastua --locked --no-report
+      - name: Report
+        run: |
+          cargo llvm-cov report --html --output-dir coverage
+          cargo llvm-cov report --lcov --output-path coverage/lcov.info
+          { echo "### Coverage of fastua (tests of crates/fastua)"
+            echo '```'
+            cargo llvm-cov report --summary-only
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Line coverage must not drop under the floor
+        run: cargo llvm-cov report --summary-only --fail-under-lines 85
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fastua-coverage
+          path: coverage/
+
   build:
     name: build-${{ matrix.arch }}
     strategy:

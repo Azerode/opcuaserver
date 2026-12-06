@@ -12,6 +12,7 @@ fastua is an OPC UA server written from scratch in Rust, built for the lowest po
 | Understand how the server is built | [Architecture](architecture.md) |
 | Secure the traffic, manage certificates and users | [Security](security.md) |
 | Know what fastua implements of the specification | [Conformance and tests](conformance.md) and the map below |
+| See what the CI checks besides the tests (coverage, security, performance) | [Quality checks](quality.md) |
 | See the performance numbers and where they come from | [Performance](performance.md) |
 | Measure over a real network, over hours, or with limited CPU and memory | [Load testing](load-testing.md) |
 | Learn by rebuilding the server, with exercises checked by the tests | [Course](../course/README.md) |
@@ -34,6 +35,7 @@ fastua is an OPC UA server written from scratch in Rust, built for the lowest po
 13. [Performance](performance.md): measurements, techniques, rejected experiments
     - [Load testing](load-testing.md): two-machine network benchmark, endurance (soak), constrained CPU and memory
 14. [Conformance and tests](conformance.md): profiles, interoperability tests, what is not covered
+15. [Quality checks](quality.md): code coverage, security checks, performance regressions
 
 ## Map of the specification
 
