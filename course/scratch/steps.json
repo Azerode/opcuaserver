@@ -194,6 +194,39 @@
         17
       ],
       "bench": "bench/step17.rs"
+    },
+    {
+      "step": 18,
+      "title": "The configuration directory and the snapshot store",
+      "statement": "steps/18-configuration.md",
+      "solution": "solutions/18-configuration.md",
+      "test": "tests/step18.rs",
+      "runs": [
+        13,
+        14,
+        15,
+        16,
+        17,
+        18
+      ],
+      "bench": "bench/step18.rs"
+    },
+    {
+      "step": 19,
+      "title": "The server: sessions, users, certificate and diagnostics",
+      "statement": "steps/19-server.md",
+      "solution": "solutions/19-server.md",
+      "test": "tests/step19.rs",
+      "runs": [
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19
+      ],
+      "bench": "bench/step19.rs"
     }
   ]
 }

@@ -1,0 +1,23 @@
+{
+  "Name": "Demo",
+  "Namespace": "urn:miniua:demo",
+  "Subscriptions": [
+    {
+      "Name": "Process",
+      "Items": [
+        { "Name": "Setpoint", "NodeId": "s=Demo.Setpoint", "Type": "Double", "EURange": { "Low": 0, "High": 100 } },
+        { "Name": "Count", "NodeId": "s=Demo.Count", "Type": "Int32" },
+        { "Name": "Message", "NodeId": "s=Demo.Message", "Type": "String" },
+        { "Name": "SerialNumber", "NodeId": "s=Demo.SerialNumber", "Type": "String", "Writable": false }
+      ]
+    },
+    {
+      "Name": "Line",
+      "Items": [
+        { "Name": "Speed", "NodeId": "i=1", "Type": "Double", "EURange": [0, 120] },
+        { "Name": "Pieces", "NodeId": "i=2", "Type": "UInt32" },
+        { "Name": "Running", "NodeId": "i=3", "Type": "Boolean" }
+      ]
+    }
+  ]
+}
