@@ -67,7 +67,7 @@ pub fn wait_readable(stream: &TcpStream, timeout_ns: u64) -> io::Result<bool> {
 
 ## Solution 20.2 — `net` on Windows
 
-[`available`](../../../crates/fastua/src/net.rs#L174) · [`try_peek`](../../../crates/fastua/src/net.rs#L150)
+[`available`](../../../crates/fastua/src/net.rs#L174) · [`try_peek`](../../../crates/fastua/src/net.rs#L28)
 
 ```rust
 #[inline]
@@ -222,7 +222,7 @@ fn recv_plain(&mut self) -> io::Result<usize> {
 
 ## Solution 20.5 — The load sampler
 
-[`Server::sample_load`](../../../crates/fastua/src/server.rs#L435) · [`runnable_threads`](../../../crates/fastua/src/server.rs#L806)
+[`sample_load`](../../../crates/fastua/src/server.rs#L435) · [`runnable_threads`](../../../crates/fastua/src/server.rs#L806)
 
 ```rust
 #[cfg(not(windows))]

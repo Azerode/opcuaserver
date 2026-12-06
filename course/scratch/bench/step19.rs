@@ -70,8 +70,7 @@ fn main() {
     std::fs::write(&users_file, format!(r#"{{"users":[{{"name":"op","password":"{hash}","write":true}}]}}"#)).unwrap();
     let (pki_a, pki_b) = (temp("pki-yours"), temp("pki-fastua"));
 
-    let (yours, fastua) =
-        (measure!(miniua, &dir, &pki_a, &users_file), measure!(fastua, &dir, &pki_b, &users_file));
+    let (yours, fastua) = (measure!(miniua, &dir, &pki_a, &users_file), measure!(fastua, &dir, &pki_b, &users_file));
     let (yours, fastua) = (
         best_of(yours, measure!(miniua, &dir, &pki_a, &users_file)),
         best_of(fastua, measure!(fastua, &dir, &pki_b, &users_file)),

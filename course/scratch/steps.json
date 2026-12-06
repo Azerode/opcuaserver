@@ -245,6 +245,25 @@
         20
       ],
       "bench": "bench/step20.rs"
+    },
+    {
+      "step": 21,
+      "title": "The complete secure channel",
+      "statement": "steps/21-secure-channel.md",
+      "solution": "solutions/21-secure-channel.md",
+      "test": "tests/step21.rs",
+      "runs": [
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21
+      ],
+      "bench": "bench/step21.rs"
     }
   ]
 }

@@ -5,12 +5,12 @@
 
 use fastua::client::{service_result, skip_response_header, Client};
 use fastua::codec::Reader;
+use fastua::types::*;
 use miniua::address_space::ServerInfo;
 use miniua::diagnostics::{self, Diagnostics};
 use miniua::pki::Pki;
 use miniua::reload::Store;
 use miniua::server::{Limits, Server, ServerConfig};
-use fastua::types::*;
 use miniua::users::{Access, Users};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
@@ -120,7 +120,10 @@ fn server_object() {
     let (addr, store) = start(&dir, Setup::default());
     let mut c = session(&addr);
     let Variant::Array(a) = ns0(&mut c, 2255) else { panic!("NamespaceArray") };
-    assert_eq!(a.items, vec![Variant::string("http://opcfoundation.org/UA/"), Variant::string(APP_URI), Variant::string("urn:press")]);
+    assert_eq!(
+        a.items,
+        vec![Variant::string("http://opcfoundation.org/UA/"), Variant::string(APP_URI), Variant::string("urn:press")]
+    );
     let Variant::Array(a) = ns0(&mut c, 2254) else { panic!("ServerArray") };
     assert_eq!(a.items, vec![Variant::string(APP_URI)]);
     assert_eq!(ns0(&mut c, ids::SERVER_SERVER_STATUS_STATE), Variant::Int32(0), "Running");
@@ -294,7 +297,8 @@ fn rights_of_anonymous_and_users() {
     let secure = || {
         use fastua::crypto::{Mode, Policy};
         static CLIENT: OnceLock<(Vec<u8>, Vec<u8>)> = OnceLock::new();
-        let (cert, key) = CLIENT.get_or_init(|| fastua::pki::generate_self_signed("urn:fastua:test-client", "localhost").unwrap());
+        let (cert, key) =
+            CLIENT.get_or_init(|| fastua::pki::generate_self_signed("urn:fastua:test-client", "localhost").unwrap());
         let url = format!("opc.tcp://{addr}");
         Client::connect_secure(&addr, &url, Policy::Basic256Sha256, Mode::SignAndEncrypt, cert, key, &pki().cert_der)
             .unwrap()

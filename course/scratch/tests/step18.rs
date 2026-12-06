@@ -37,7 +37,11 @@ fn one_item(uri: &str, item: &str) -> String {
     format!(r#"{{"Namespace":"{uri}","Subscriptions":[{{"Name":"G","Items":[{item}]}}]}}"#)
 }
 
-fn build_with(configs: &[NamespaceConfig], registry: &mut NamespaceRegistry, previous: Option<&AddressSpace>) -> AddressSpace {
+fn build_with(
+    configs: &[NamespaceConfig],
+    registry: &mut NamespaceRegistry,
+    previous: Option<&AddressSpace>,
+) -> AddressSpace {
     build(configs, registry, previous, Arc::new(ServerInfo::default()), 1).unwrap()
 }
 
@@ -165,7 +169,8 @@ fn load_dir_is_all_or_nothing() {
     assert_eq!(uris, ["urn:oven", "urn:press"], "sorted by path");
 
     // A second file with the same URI: the whole load fails.
-    std::fs::write(dir.join("zz.json"), one_item("urn:press", r#"{"Name":"T","NodeId":"i=1","Type":"Double"}"#)).unwrap();
+    std::fs::write(dir.join("zz.json"), one_item("urn:press", r#"{"Name":"T","NodeId":"i=1","Type":"Double"}"#))
+        .unwrap();
     let e = load_dir(&dir).unwrap_err();
     assert!(e.contains("urn:press") && e.contains("twice"), "{e}");
     std::fs::remove_file(dir.join("zz.json")).unwrap();
@@ -217,7 +222,13 @@ fn configured_nodes_in_the_address_space() {
     let data_vars = targets(&space, &groups[0], ids::HAS_COMPONENT);
     assert_eq!(
         data_vars,
-        [NodeId::Numeric(ns, 1), NodeId::Numeric(ns, 2), NodeId::String(ns, "Label".into()), NodeId::Numeric(ns, 3), NodeId::Numeric(ns, 4)]
+        [
+            NodeId::Numeric(ns, 1),
+            NodeId::Numeric(ns, 2),
+            NodeId::String(ns, "Label".into()),
+            NodeId::Numeric(ns, 3),
+            NodeId::Numeric(ns, 4)
+        ]
     );
 
     // A variable: browse name in its namespace, data type, access level.
@@ -297,8 +308,10 @@ fn duplicates_are_rejected() {
 #[test]
 fn indexes_are_stable_and_values_survive() {
     let mut reg = NamespaceRegistry::new("urn:t");
-    let a = parse_file(Path::new("a.json"), &one_item("urn:a", r#"{"Name":"X","NodeId":"i=1","Type":"Int32"}"#)).unwrap();
-    let b = parse_file(Path::new("b.json"), &one_item("urn:b", r#"{"Name":"Y","NodeId":"i=1","Type":"Double"}"#)).unwrap();
+    let a =
+        parse_file(Path::new("a.json"), &one_item("urn:a", r#"{"Name":"X","NodeId":"i=1","Type":"Int32"}"#)).unwrap();
+    let b =
+        parse_file(Path::new("b.json"), &one_item("urn:b", r#"{"Name":"Y","NodeId":"i=1","Type":"Double"}"#)).unwrap();
     let s1 = build_with(&[a.clone(), b.clone()], &mut reg, None);
     let y = NodeId::Numeric(3, 1);
     cell(&s1, &y).write(&Variant::Double(4.5), 0, 11, 12);
@@ -317,7 +330,8 @@ fn indexes_are_stable_and_values_survive() {
     assert_eq!(cell(&s3, &y).read().value, Variant::Double(4.5));
 
     // A type change gives a new cell with the default value.
-    let b16 = parse_file(Path::new("b.json"), &one_item("urn:b", r#"{"Name":"Y","NodeId":"i=1","Type":"Int16"}"#)).unwrap();
+    let b16 =
+        parse_file(Path::new("b.json"), &one_item("urn:b", r#"{"Name":"Y","NodeId":"i=1","Type":"Int16"}"#)).unwrap();
     let s4 = build_with(&[b16], &mut reg, Some(&s3));
     assert!(!Arc::ptr_eq(cell(&s3, &y), cell(&s4, &y)));
     assert_eq!(cell(&s4, &y).read().value, Variant::Int16(0));
