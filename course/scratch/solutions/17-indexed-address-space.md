@@ -1,6 +1,6 @@
 # Solution — Step 17, the indexed address space
 
-[Statement](../steps/17-indexed-address-space.md) · Reference code: fastua's [`address_space.rs`](../../../crates/fastua/src/address_space.rs). fastua's `build_ns0` also builds the event and condition types (steps 30 and 33), the server capabilities and diagnostics (step 21) and the Server methods (step 22); your step-17 build leaves them to the NodeSet merge, which adds them with static values.
+[Statement](../steps/17-indexed-address-space.md) · Reference code: fastua's [`address_space.rs`](../../../crates/fastua/src/address_space.rs). fastua's `build_ns0` also builds the event and condition types (steps 30 and 33), the server capabilities and diagnostics (step 19) and the Server methods (step 29, with the Call service); your step-17 build leaves them to the NodeSet merge, which adds them with static values.
 
 ## Solution 17.1 — The namespace registry
 
@@ -89,7 +89,7 @@ fn server_object(b: &mut Builder, namespaces: &[Arc<str>], info: &ServerInfo) {
 **How it works:**
 
 - The tables `DATA_TYPES` (id, name, parent, abstract) and `REF_TYPES` (id, name, inverse name, abstract, symmetric) are `const` slices: a loop creates the nodes and their HasSubtype links. They cover what the server itself refers to; the merge adds the rest.
-- The event notifier of Server is 1 (SubscribeToEvents), plus 4 (HistoryRead) when event history is on (`info.limits` arrives at step 21: write 1 for now).
+- The event notifier of Server is 1 (SubscribeToEvents), plus 4 (HistoryRead) when event history is on (`info.limits` arrives at step 19: write 1 for now).
 - `ValueSource::CurrentTime` and `ServerStatus` carry no data: the Read service computes them (step 22). ServerStatus's children StartTime and State are static: they do not change while the server runs.
 
 **Common mistakes:** building the ServerStatus structure here, once (CurrentTime inside it would then never move).

@@ -10,8 +10,10 @@
 //!
 //! Environment variables: `BENCH_READ` (the node read, default `i=2259`,
 //! Server.ServerStatus.State, which every step has), `BENCH_WRITE` (a
-//! writable Double variable, default `ns=1;s=Demo.Setpoint`; the Write line
-//! is left out if the write fails).
+//! writable Double variable, default `ns=1;s=Demo.Setpoint` (part 1's demo
+//! node) or else `ns=2;s=Demo.Setpoint` (the same variable in the course's
+//! configuration file, from step 18 on); the Write line is left out if the
+//! write fails).
 
 mod common;
 
@@ -27,7 +29,10 @@ fn main() {
     let addr = args.get(1).map(String::as_str).unwrap_or("127.0.0.1:4840");
     let history = args.get(2).cloned();
     let read = node(&std::env::var("BENCH_READ").unwrap_or_else(|_| "i=2259".into()));
-    let write = node(&std::env::var("BENCH_WRITE").unwrap_or_else(|_| "ns=1;s=Demo.Setpoint".into()));
+    let writes: Vec<NodeId> = match std::env::var("BENCH_WRITE") {
+        Ok(id) => vec![node(&id)],
+        Err(_) => vec![node("ns=1;s=Demo.Setpoint"), node("ns=2;s=Demo.Setpoint")],
+    };
     let endpoint = format!("opc.tcp://{addr}");
 
     let mut results: Vec<(&str, &str, f64)> = Vec::new();
@@ -58,7 +63,9 @@ fn main() {
     });
     results.push(("Read x100 round trip p50", "us", percentile(&mut t, 0.50)));
 
-    if c.write(&[(write.clone(), Variant::Double(1.0))]).is_ok_and(|s| s.iter().all(|&s| s == 0)) {
+    let writable = writes.into_iter().find(|w| c.write(&[(w.clone(), Variant::Double(1.0))]).is_ok_and(|s| s == [0]));
+    let written = writable.as_ref().map_or_else(|| "none".to_string(), |w| w.to_string());
+    if let Some(write) = writable {
         let mut i = 0.0;
         let mut t = round_trips(2000, || {
             i += 1.0;
@@ -86,7 +93,7 @@ fn main() {
     let _ = c.close();
 
     let previous = history.as_deref().map(load).unwrap_or_default();
-    println!("\nNetwork benchmark of {addr} (read {read}, write {write})\n");
+    println!("\nNetwork benchmark of {addr} (read {read}, write {written})\n");
     println!("{:<34} {:>18} {:>18} {:>8}", "", "previous run", "this run", "change");
     for (what, unit, v) in &results {
         match previous.get(*what) {

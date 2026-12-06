@@ -85,8 +85,11 @@ Before step 13, read its section "Before you start: setting up part 2": commit y
 | 15 | Values without locks | `value`: seqlock cells that encode themselves | 12 | [statement](steps/15-seqlock-values.md) | [solution](solutions/15-seqlock-values.md) |
 | 16 | Namespace 0 from the compiled NodeSet | the node model, `ns0`: 5 477 standard nodes | 8 | [statement](steps/16-namespace-zero.md) | [solution](solutions/16-namespace-zero.md) |
 | 17 | The indexed address space | `build`: namespace 0 merged, references by index, dense lookup tables | 10 | [statement](steps/17-indexed-address-space.md) | [solution](solutions/17-indexed-address-space.md) |
-
-Steps 18 to 22 (configuration file, network, full channel, server sessions and diagnostics, complete services) come next.
+| 18 | The configuration directory and the snapshot store | `config`: namespace files, validation, `load_dir`; `reload::Store` with lock-free snapshots; the course's `config/demo.json` replaces the demo nodes | 12 | [statement](steps/18-configuration.md) | [solution](solutions/18-configuration.md) |
+| 19 | The server: sessions, users, certificate and diagnostics | `Server::new(store, config, pki, users)`: the session table, limits and timeouts, endpoints encoded once, the users file, the own certificate, the server diagnostics | 11 | [statement](steps/19-server.md) | [solution](solutions/19-server.md) |
+| 20 | The receive path | `net`: one `recv` per request, non-blocking reads, precise waits per OS; busy polling with permits and a load sampler | 9 | [statement](steps/20-receive-path.md) | [solution](solutions/20-receive-path.md) |
+| 21 | The complete secure channel | `channel`: negotiated limits, multi-chunk messages and abort, sequence numbers, token renewal, responses secured in place | 14 | [statement](steps/21-secure-channel.md) | [solution](solutions/21-secure-channel.md) |
+| 22 | The services | `services`: the dispatcher and its fast paths, every attribute, index ranges, continuation points, TranslateBrowsePaths, RegisterNodes, discovery filters, session counters | 13 | [statement](steps/22-services.md) | [solution](solutions/22-services.md) |
 
 ## Parts 2 to 8: up to fastua
 
@@ -96,8 +99,8 @@ Each step of these parts works on the three goals of the course: **the OPC UA pr
 
 | Part | Steps | What you build | fastua code |
 |---|---|---|---|
-| 2. The fast core | 13-22 | every built-in type, status code and fast clocks; the hot-path codec; seqlock values; namespace 0 from the NodeSet; the indexed address space; the configuration file; one `recv` per request and precise waits; multi-chunk messages and token renewal; server-owned sessions and diagnostics; the complete View, Attribute and Discovery services | `types.rs`, `codec.rs`, `value.rs`, `ns0.rs`, `address_space.rs`, `config.rs`, `net.rs`, `channel.rs`, `server.rs`, `diagnostics.rs`, `services/` |
-| 3. Complete security | 23-26 | every RSA policy; the PKI; the ECC policies; users file, PBKDF2 and X.509 users | `crypto.rs`, `pki.rs`, `ecc.rs`, `users.rs` |
+| 2. The fast core | 13-22 | every built-in type, status code and fast clocks; the hot-path codec; seqlock values; namespace 0 from the NodeSet; the indexed address space; the configuration file; one `recv` per request and precise waits; multi-chunk messages and token renewal; server-owned sessions and diagnostics; the complete View, Attribute and Discovery services | `types.rs`, `codec.rs`, `value.rs`, `ns0.rs`, `address_space.rs`, `config.rs`, `net.rs`, `channel.rs`, `server.rs`, `diagnostics.rs`, `users.rs`, `services/` (but `session.rs` and `subscription.rs`) |
+| 3. Complete security | 23-26 | every RSA policy; the PKI; the ECC policies; the session services with X.509 and ECC-encrypted user tokens | `crypto.rs`, `pki.rs`, `ecc.rs`, `services/session.rs` |
 | 4. Complete subscriptions | 27-29 | sampling intervals, queues, deadband; Republish, Transfer, triggering; Call and Cancel | `subscription/`, `services/subscription.rs` |
 | 5. Advanced information model | 30-33 | events; history and persistence; aggregates; alarms and conditions | `events.rs`, `history.rs`, `persist.rs`, `aggregates.rs`, `alarms.rs` |
 | 6. Other transports | 34-35 | the JSON encoding; HTTPS | `json.rs`, `https.rs` |

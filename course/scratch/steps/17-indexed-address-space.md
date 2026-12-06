@@ -106,7 +106,7 @@ pub struct ServerInfo {                     // Clone, Debug, Default (start_time
     pub application_uri: String, pub product_uri: String, pub application_name: String,
     pub manufacturer_name: String, pub product_name: String, pub software_version: String,
     pub build_number: String, pub build_date: i64, pub start_time: i64,
-    // fastua also has: limits (step 21), diagnostics (step 21)
+    // fastua also has: limits (step 19), diagnostics (step 19)
 }
 
 pub struct AddressSpace {
@@ -171,7 +171,7 @@ pub fn range_value(low: f64, high: f64) -> Variant;           // ExtensionObject
 
 **Why it matters:** these are the nodes the server serves live values for, or that the rest of the build links to.
 
-**How to proceed:** follow fastua's `build_ns0`, without the parts that belong to later steps (conditions and events: steps 30 and 33; diagnostics and capabilities: step 21; methods: step 22):
+**How to proceed:** follow fastua's `build_ns0`, without the parts that belong to later steps (conditions and events: steps 30 and 33; diagnostics and capabilities: step 19; methods: step 29):
 
 1. `type_hierarchy`: Root (84), the base types (BaseObjectType, FolderType, ServerType, BaseVariableType, BaseDataVariableType, PropertyType, ServerStatusType, DataItemType, AnalogItemType...), the folders (Objects 85, Types 86, Views 87 and the four type folders under Types), their HasSubtype links, the data types and reference types from two constant tables (fastua's `DATA_TYPES` and `REF_TYPES`: copy them, they are data).
 2. `modelling_rules`: ModellingRuleType, Mandatory (78), Optional (80).
@@ -222,7 +222,7 @@ cargo course scratch check 17
 
 ### Measure
 
-`cargo course scratch bench 17`, then `cargo course scratch bench net` with your server in release mode: Read x1 and Browse should be within noise of step 16 or a little faster (the lookup was never the dominant cost on one client); the 64-in-flight rate should rise if your part 1 lookups hashed with SipHash. Connect UaExpert: the Types folder is now complete, and the Server object shows its capabilities and diagnostics nodes (with static values until step 21).
+`cargo course scratch bench 17`, then `cargo course scratch bench net` with your server in release mode: Read x1 and Browse should be within noise of step 16 or a little faster (the lookup was never the dominant cost on one client); the 64-in-flight rate should rise if your part 1 lookups hashed with SipHash. Connect UaExpert: the Types folder is now complete, and the Server object shows its capabilities and diagnostics nodes (with static values until step 19).
 
 ### When you are done
 

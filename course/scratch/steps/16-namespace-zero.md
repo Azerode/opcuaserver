@@ -132,7 +132,7 @@ pub enum ValueSource {
     Cell(Arc<ValueCell>),
     CurrentTime,        // computed when read (step 17)
     ServerStatus,       // computed when read (step 17)
-    Diagnostics(u8),    // step 21
+    Diagnostics(u8),    // step 19
 }
 pub const ACCESS_READ: u8 = 0x01;
 pub const ACCESS_WRITE: u8 = 0x02;
