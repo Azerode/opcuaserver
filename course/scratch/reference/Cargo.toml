@@ -56,3 +56,9 @@ path = "../tests/step11.rs"
 [[test]]
 name = "step12"
 path = "../tests/step12.rs"
+
+# The network benchmark of the course (`cargo course scratch bench net`):
+# built here so that CI compiles it.
+[[example]]
+name = "net"
+path = "../bench/net.rs"

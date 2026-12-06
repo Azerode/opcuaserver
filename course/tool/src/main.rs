@@ -43,8 +43,16 @@ Build-from-scratch track (course/scratch): your own server in your own crate.
     cargo course scratch new [DIR]          create the empty crate miniua
                                             (default: ../miniua, next to
                                             the repository)
-    cargo course scratch check N [DIR]      copy the tests of steps 1 to N
-                                            into the crate and run them
+    cargo course scratch check N [DIR]      copy the tests of step N (and of
+                                            the steps before it that still
+                                            apply) into the crate, run them
+    cargo course scratch bench N [DIR]      from step 13: time your code
+                                            against fastua's (release build)
+    cargo course scratch bench net [ADDR] [DIR]
+                                            time a running server through
+                                            the network (default
+                                            127.0.0.1:4840) and compare with
+                                            the previous run: before / after
     cargo course scratch solution N         where the solution of step N is
 
 Run it from anywhere inside the repository. It only touches the files named

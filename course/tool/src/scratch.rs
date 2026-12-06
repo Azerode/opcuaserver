@@ -16,7 +16,16 @@ pub(crate) struct Step {
     pub(crate) solution: String,
     /// The test file, relative to `course/scratch`.
     pub(crate) test: String,
+    /// The steps whose tests `check` runs for this step: by default every
+    /// step up to this one. From step 13 the codec and types of part 1 are
+    /// replaced, so only the network tests of part 1 still apply.
+    pub(crate) runs: Vec<u32>,
+    /// The benchmark of the step (from step 13), relative to `course/scratch`.
+    pub(crate) bench: Option<String>,
 }
+
+/// The last step of part 1 (miniua); later steps build fastua.
+const PART1: u32 = 12;
 
 fn scratch_dir() -> PathBuf {
     root().join("course").join("scratch")
@@ -37,6 +46,11 @@ pub(crate) fn load_steps() -> Vec<Step> {
             statement: s(e, "statement"),
             solution: s(e, "solution"),
             test: s(e, "test"),
+            runs: match e["runs"].as_array() {
+                Some(a) => a.iter().filter_map(|n| n.as_u64()).map(|n| n as u32).collect(),
+                None => (1..=e["step"].as_u64().unwrap_or(0) as u32).collect(),
+            },
+            bench: e["bench"].as_str().map(str::to_string),
         })
         .collect()
 }
@@ -70,12 +84,21 @@ pub(crate) fn cmd_scratch(args: &[&str]) {
         ["new", dir] => cmd_new(&crate_dir(Some(dir))),
         ["check", n] => cmd_check(&steps, get(&steps, n), &crate_dir(None)),
         ["check", n, dir] => cmd_check(&steps, get(&steps, n), &crate_dir(Some(dir))),
+        ["bench", "net"] => cmd_bench_net(None, &crate_dir(None)),
+        ["bench", "net", addr] => cmd_bench_net(Some(addr), &crate_dir(None)),
+        ["bench", "net", addr, dir] => cmd_bench_net(Some(addr), &crate_dir(Some(dir))),
+        ["bench", n] => cmd_bench(&steps, get(&steps, n), &crate_dir(None)),
+        ["bench", n, dir] => cmd_bench(&steps, get(&steps, n), &crate_dir(Some(dir))),
         ["solution", n] => {
             let n = get(&steps, n);
             let s = steps.iter().find(|s| s.step == n).unwrap();
             println!("Step {n}: {}", s.title);
             println!("Explanation and code: course/scratch/{}", s.solution);
-            println!("The whole reference crate: course/scratch/reference (cargo test -p miniua)");
+            if n <= PART1 {
+                println!("The whole reference crate: course/scratch/reference (cargo test -p miniua)");
+            } else {
+                println!("The reference is fastua itself: crates/fastua/src (tests: cargo test -p miniua-fast)");
+            }
         }
         _ => {
             eprintln!("{}", crate::USAGE);
@@ -123,24 +146,78 @@ fastua = {{ path = "{}" }}
     println!("Start with course/scratch/steps/01-binary-encoding.md, then: cargo course scratch check 1");
 }
 
-/// Copies the tests of steps 1 to `n` into the crate and runs them.
-fn cmd_check(steps: &[Step], n: u32, dir: &Path) {
+fn need_crate(dir: &Path) {
     if !dir.join("Cargo.toml").exists() {
         fail(format!("no crate in {} (create it with `cargo course scratch new`)", dir.display()));
     }
+}
+
+fn copy(src: &Path, dst: &Path) {
+    if let Some(parent) = dst.parent() {
+        fs::create_dir_all(parent).unwrap_or_else(|e| fail(format!("{}: {e}", parent.display())));
+    }
+    fs::copy(src, dst).unwrap_or_else(|e| fail(format!("{}: {e}", src.display())));
+}
+
+/// Copies the tests of step `n`, and of the earlier steps it still runs,
+/// into the crate and runs them.
+fn cmd_check(steps: &[Step], n: u32, dir: &Path) {
+    need_crate(dir);
     let tests = dir.join("tests");
-    fs::create_dir_all(&tests).unwrap_or_else(|e| fail(format!("{}: {e}", tests.display())));
     let mut args = vec!["test".to_string(), "--manifest-path".into(), dir.join("Cargo.toml").display().to_string()];
-    for s in steps.iter().filter(|s| s.step <= n) {
-        let src = scratch_dir().join(&s.test);
+    let runs = &steps.iter().find(|s| s.step == n).unwrap().runs;
+    for s in steps.iter().filter(|s| runs.contains(&s.step)) {
         let name = Path::new(&s.test).file_name().unwrap();
-        fs::copy(&src, tests.join(name)).unwrap_or_else(|e| fail(format!("{}: {e}", src.display())));
+        copy(&scratch_dir().join(&s.test), &tests.join(name));
         args.push("--test".into());
         args.push(Path::new(&s.test).file_stem().unwrap().to_string_lossy().into_owned());
     }
     println!("$ cargo {}", args.join(" "));
     let ok = Command::new("cargo").args(&args).status().is_ok_and(|s| s.success());
-    println!("\nStep {n}: {}", if ok { "PASSED (with every step before it)" } else { "not yet" });
+    let with = if runs.len() > 1 { " (with the earlier steps that still apply)" } else { "" };
+    println!("\nStep {n}: {}", if ok { format!("PASSED{with}") } else { "not yet".into() });
+    exit(if ok { 0 } else { 1 });
+}
+
+/// Copies the benchmark of step `n` (and the shared harness) into the
+/// crate's examples and runs it in release mode.
+fn cmd_bench(steps: &[Step], n: u32, dir: &Path) {
+    need_crate(dir);
+    let Some(bench) = &steps.iter().find(|s| s.step == n).unwrap().bench else {
+        fail(format!("step {n} has no benchmark (they start at step 13)"))
+    };
+    let name = Path::new(bench).file_stem().unwrap().to_string_lossy().into_owned();
+    copy(&scratch_dir().join(bench), &dir.join("examples").join(format!("{name}.rs")));
+    copy_harness(dir);
+    run_example(dir, &name, &[]);
+}
+
+/// The network benchmark: a server must already be listening at `addr`.
+/// The results of each run are kept in the crate's target directory, so
+/// the next run prints them next to its own: before / after.
+fn cmd_bench_net(addr: Option<&str>, dir: &Path) {
+    need_crate(dir);
+    copy(&scratch_dir().join("bench").join("net.rs"), &dir.join("examples").join("net.rs"));
+    copy_harness(dir);
+    let history = dir.join("target").join("course-bench").join("net.txt");
+    let history = history.display().to_string();
+    run_example(dir, "net", &[addr.unwrap_or("127.0.0.1:4840"), &history]);
+}
+
+fn copy_harness(dir: &Path) {
+    let src = scratch_dir().join("bench").join("common").join("mod.rs");
+    copy(&src, &dir.join("examples").join("common").join("mod.rs"));
+}
+
+fn run_example(dir: &Path, name: &str, extra: &[&str]) {
+    let manifest = dir.join("Cargo.toml").display().to_string();
+    let mut args = vec!["run", "--release", "--quiet", "--manifest-path", &manifest, "--example", name];
+    if !extra.is_empty() {
+        args.push("--");
+        args.extend(extra);
+    }
+    println!("$ cargo {}", args.join(" "));
+    let ok = Command::new("cargo").args(&args).status().is_ok_and(|s| s.success());
     exit(if ok { 0 } else { 1 });
 }
 
@@ -149,7 +226,8 @@ fn cmd_check(steps: &[Step], n: u32, dir: &Path) {
 /// problem and returns how many there are.
 pub(crate) fn check_steps() -> usize {
     let steps = load_steps();
-    let manifest = fs::read_to_string(scratch_dir().join("reference").join("Cargo.toml")).unwrap_or_default();
+    let part1 = fs::read_to_string(scratch_dir().join("reference").join("Cargo.toml")).unwrap_or_default();
+    let fast = fs::read_to_string(scratch_dir().join("fast").join("Cargo.toml")).unwrap_or_default();
     let mut errors = 0;
     for (i, s) in steps.iter().enumerate() {
         if s.step != i as u32 + 1 {
@@ -162,8 +240,25 @@ pub(crate) fn check_steps() -> usize {
                 errors += 1;
             }
         }
+        // Part 1 is tested against miniua (reference/), parts 2 to 8
+        // against fastua's sources (fast/).
+        let (manifest, crate_name) = if s.step <= PART1 { (&part1, "reference") } else { (&fast, "fast") };
         if !manifest.contains(&format!("path = \"../{}\"", s.test)) {
-            println!("scratch step {}: {} is not a [[test]] of the reference crate", s.step, s.test);
+            println!("scratch step {}: {} is not a [[test]] of {crate_name}/Cargo.toml", s.step, s.test);
+            errors += 1;
+        }
+        if let Some(b) = &s.bench {
+            if !scratch_dir().join(b).exists() {
+                println!("scratch step {}: missing course/scratch/{b}", s.step);
+                errors += 1;
+            }
+            if !fast.contains(&format!("path = \"../{b}\"")) {
+                println!("scratch step {}: {b} is not an [[example]] of fast/Cargo.toml", s.step);
+                errors += 1;
+            }
+        }
+        if !s.runs.contains(&s.step) || s.runs.iter().any(|&r| r == 0 || r > s.step) {
+            println!("scratch step {}: `runs` must hold the step itself and only earlier steps", s.step);
             errors += 1;
         }
     }

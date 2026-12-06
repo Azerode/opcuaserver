@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/fastua", "course/tool", "course/scratch/reference"]
+members = ["crates/fastua", "course/tool", "course/scratch/reference", "course/scratch/fast"]
 
 [workspace.package]
 edition = "2021"

@@ -14,7 +14,9 @@ COPY crates ./crates
 # server): needed for the manifests only.
 COPY course/tool ./course/tool
 COPY course/scratch/reference ./course/scratch/reference
+COPY course/scratch/fast ./course/scratch/fast
 COPY course/scratch/tests ./course/scratch/tests
+COPY course/scratch/bench ./course/scratch/bench
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
     if [ -n "$TARGET_CPU" ]; then export RUSTFLAGS="-C target-cpu=$TARGET_CPU"; fi \

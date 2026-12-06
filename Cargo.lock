@@ -328,6 +328,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "miniua-fast"
+version = "0.1.0"
+dependencies = [
+ "arc-swap",
+ "aws-lc-rs",
+ "fastua",
+ "libc",
+ "rcgen",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2",
+ "time",
+ "windows-service",
+ "windows-sys 0.61.2",
+ "x509-parser",
+]
+
+[[package]]
 name = "nom"
 version = "7.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"

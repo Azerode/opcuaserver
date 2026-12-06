@@ -74,6 +74,16 @@ pub(crate) fn locate(src: &str, name: &str) -> Result<usize, String> {
         return Ok(line_of(src, at));
     }
     let m = mask(src.as_bytes());
+    // A function defined once per operating system (`#[cfg(unix)]` and
+    // `#[cfg(windows)]`) is ambiguous for an exercise, not for a link: the
+    // link goes to the first definition.
+    if parts.is_empty() {
+        for open in ["(", "<"] {
+            if let Some(p) = find(&m, format!("fn {last}{open}").as_bytes(), 0) {
+                return Ok(line_of(src, p));
+            }
+        }
+    }
     let mut best: Option<usize> = None;
     for (indented, i) in item_starts(&m) {
         for kw in ["struct", "enum", "const", "static", "trait", "mod", "type", "union"] {

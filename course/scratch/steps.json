@@ -1,5 +1,5 @@
 {
-  "_comment": "Steps of the build-from-scratch track: `cargo course scratch list|new|check|solution`. Each test file is also a [[test]] of reference/Cargo.toml, so CI runs it against the reference solution.",
+  "_comment": "Steps of the build-from-scratch track: `cargo course scratch list|new|check|bench|solution`. Each test file is also a [[test]] of reference/Cargo.toml (part 1, steps 1-12) or fast/Cargo.toml (parts 2-8, fastua's sources), so CI runs it against the reference solution. `runs`: the steps whose tests `check` runs (default: every step up to this one). `bench`: the benchmark of the step, an [[example]] of fast/Cargo.toml.",
   "steps": [
     {
       "step": 1,
@@ -84,6 +84,116 @@
       "statement": "steps/12-users.md",
       "solution": "solutions/12-users.md",
       "test": "tests/step12.rs"
+    },
+    {
+      "step": 13,
+      "title": "Compact types, status codes and fast clocks",
+      "statement": "steps/13-compact-types.md",
+      "solution": "solutions/13-compact-types.md",
+      "test": "tests/step13.rs",
+      "runs": [
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13
+      ],
+      "bench": "bench/step13.rs"
+    },
+    {
+      "step": 14,
+      "title": "The codec on the hot path",
+      "statement": "steps/14-hot-path-codec.md",
+      "solution": "solutions/14-hot-path-codec.md",
+      "test": "tests/step14.rs",
+      "runs": [
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14
+      ],
+      "bench": "bench/step14.rs"
+    },
+    {
+      "step": 15,
+      "title": "Values without locks: seqlock cells",
+      "statement": "steps/15-seqlock-values.md",
+      "solution": "solutions/15-seqlock-values.md",
+      "test": "tests/step15.rs",
+      "runs": [
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15
+      ],
+      "bench": "bench/step15.rs"
+    },
+    {
+      "step": 16,
+      "title": "Namespace 0 from the compiled NodeSet",
+      "statement": "steps/16-namespace-zero.md",
+      "solution": "solutions/16-namespace-zero.md",
+      "test": "tests/step16.rs",
+      "runs": [
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16
+      ],
+      "bench": "bench/step16.rs"
+    },
+    {
+      "step": 17,
+      "title": "The indexed address space",
+      "statement": "steps/17-indexed-address-space.md",
+      "solution": "solutions/17-indexed-address-space.md",
+      "test": "tests/step17.rs",
+      "runs": [
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17
+      ],
+      "bench": "bench/step17.rs"
     }
   ]
 }
