@@ -24,6 +24,8 @@ confidence-threshold = 0.9
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
+# Path dependencies between the workspace crates (course/scratch) carry no version.
+allow-wildcard-paths = true
 
 [sources]
 unknown-registry = "deny"
