@@ -133,9 +133,16 @@ Before step 13, read its section "Before you start: setting up part 2": commit y
 | 38 | Running as a service | `winservice.rs`, a Dockerfile, a systemd unit: paths, a stable identity and history across restarts, restart policies | 2 (+2 on Windows) | [statement](steps/38-running-as-a-service.md) | [solution](solutions/38-running-as-a-service.md) |
 | 39 | Measuring and proving | `lib.rs`; zero heap allocations on the hot paths, fastua's whole test suite on your crate (`cargo course scratch final`), interop with other stacks, A/B benchmarks, identical machine code, load tests, CI on three systems | 3 + fastua's suite | [statement](steps/39-measuring-and-proving.md) | [solution](solutions/39-measuring-and-proving.md) |
 
+## Part 8 (optional): the test client
+
+| # | Step | You add | Tests | Statement | Solution |
+|---|---|---|---|---|---|
+| 40 | The client: connection, secure channel, session | `client/mod.rs`, `client/secure.rs`, `client/session.rs`: Hello, OpenSecureChannel on every RSA and ECC policy, chunk protection, renewal, pipelining, CreateSession and ActivateSession with user names (EccEncryptedSecret); tested against fastua's server | 5 | [statement](steps/40-client-connection-and-session.md) | [solution](solutions/40-client-connection-and-session.md) |
+| 41 | The client: services and HTTPS | `client/services.rs`, `client/https.rs`: Read, Write, Browse, subscriptions, history, HTTPS with a pinned certificate, JSON; then fastua's whole test suite on a crate that is entirely yours | 4 + fastua's suite | [statement](steps/41-client-services-and-https.md) | [solution](solutions/41-client-services-and-https.md) |
+
 ## Parts 2 to 8: up to fastua
 
-Being written, one part per pull request. You keep the same project; each step replaces a simple layer with fastua's design or adds a feature, and ends with a server that runs and passes its tests. At the last step your project *is* fastua: the same modules, the same public API, and the whole fastua test suite passes on it. Every file of `crates/fastua/src` is built by at least one step. The reference solution of these parts is fastua's own code.
+You keep the same project; each step replaces a simple layer with fastua's design or adds a feature, and ends with a server that runs and passes its tests. At the last step your project *is* fastua: the same modules, the same public API, and the whole fastua test suite passes on it. Every file of `crates/fastua/src` is built by at least one step. The reference solution of these parts is fastua's own code.
 
 Each step of these parts works on the three goals of the course: **the OPC UA protocol** (the part of the specification it implements), **Rust** (the features it needs: lifetimes and borrowed data, justified `unsafe`, atomics and memory ordering, generics and inlining, `cfg` per operating system...) and **network and memory performance**: what costs (copies, allocations, system calls, locks, cache misses), and a measurement **before and after** on your own server with the benchmark harness of step 13, against a target taken from fastua.
 

@@ -311,7 +311,38 @@ pub(crate) fn check_steps() -> usize {
             errors += 1;
         }
     }
+    errors + check_coverage(&steps)
+}
+
+/// Every source file of fastua is built by some step: its statement names
+/// it (`src/<path>`, in a link or in the "You write" line).
+fn check_coverage(steps: &[Step]) -> usize {
+    let statements: String =
+        steps.iter().map(|s| fs::read_to_string(scratch_dir().join(&s.statement)).unwrap_or_default()).collect();
+    let src = root().join("crates").join("fastua").join("src");
+    let mut files = Vec::new();
+    collect_rs(&src, &mut files);
+    let mut errors = 0;
+    for f in files {
+        let rel = f.strip_prefix(&src).unwrap().to_string_lossy().replace('\\', "/");
+        if !statements.contains(&format!("src/{rel}")) {
+            println!("scratch: no step statement names crates/fastua/src/{rel}");
+            errors += 1;
+        }
+    }
     errors
+}
+
+fn collect_rs(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = fs::read_dir(dir) else { return };
+    for e in entries.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            collect_rs(&p, out);
+        } else if p.extension().is_some_and(|x| x == "rs") {
+            out.push(p);
+        }
+    }
 }
 
 #[cfg(test)]
