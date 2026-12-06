@@ -49,7 +49,7 @@ jobs:
         # Change stamps are leaked on purpose (they live as long as the process).
         env:
           MIRIFLAGS: -Zmiri-ignore-leaks
-        run: cargo "+$NIGHTLY" miri test -p fastua --lib --locked -- value:: codec:: history::
+        run: 'cargo "+$NIGHTLY" miri test -p fastua --lib --locked -- value:: codec:: history::'
 
   fuzz:
     # libFuzzer + AddressSanitizer. 2 minutes per target on pushes and pull
