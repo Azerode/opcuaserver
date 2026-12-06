@@ -1,6 +1,6 @@
 # Solution — Step 26, the session services over every policy
 
-[Statement](../steps/26-session-services.md) · Reference code: fastua's [`services/session.rs`](../../../crates/fastua/src/services/session.rs). The quotes leave out the audit events (`audit_create_session`, the `session_event` calls: step 30) and the subscriptions that follow a session (`ctx.conn.drive`, `server.orphan`: part 4).
+[Statement](../steps/26-session-services.md) · Reference code: fastua's [`services/session.rs`](../../../crates/fastua/src/services/session.rs). The quotes leave out the audit events (`audit_create_session`, the `session_event` calls: step 30) and the subscriptions that follow a session (`ctx.conn.drive`, `server.orphan`: step 29).
 
 ## Solution 26.1 — CreateSession
 
@@ -182,7 +182,7 @@ fn bind(ctx: &mut Ctx, s: &Arc<Session>, access: Access, identity: Arc<str>) {
     }
     *s.identity.lock().unwrap_or_else(|e| e.into_inner()) = identity;
     s.activated.store(true, Ordering::Release);
-    // part 4: if the session has subscriptions, ctx.conn.drive(s) moves them to this channel
+    // step 29: if the session has subscriptions, ctx.conn.drive(s) moves them to this channel
 }
 ```
 
@@ -310,7 +310,7 @@ fn decrypt_ecc_secret(ctx: &Ctx, s: &Session, data: &[u8], nonce: &[u8]) -> Resu
 ```rust
 pub(super) fn close_session(ctx: &mut Ctx, h: &RequestHeader, r: &mut Reader, w: &mut Writer) -> SResult {
     let s = session(ctx, h, false)?;
-    let _delete_subscriptions = r.bool().map_err(decode_err)?; // part 4 keeps them for TransferSubscriptions
+    let _delete_subscriptions = r.bool().map_err(decode_err)?; // step 29 keeps them for TransferSubscriptions
     if s.channel_id.load(Ordering::Acquire) != ctx.channel_id {
         return Err(status::BAD_SECURE_CHANNEL_ID_INVALID);
     }

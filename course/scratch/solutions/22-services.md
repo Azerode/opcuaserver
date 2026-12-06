@@ -116,7 +116,7 @@ pub fn dispatch(ctx: &mut Ctx, r: &mut Reader, w: &mut Writer) -> u32 {
         Some(ids::ACTIVATE_SESSION_REQUEST) => session::activate_session(ctx, &header, r, w),
         Some(ids::CLOSE_SESSION_REQUEST) => session::close_session(ctx, &header, r, w),
         Some(ids::PUBLISH_REQUEST) => subscription::publish(ctx, &header, r, w),
-        // ... the other subscription services (part 4), HistoryRead and HistoryUpdate (part 5) ...
+        // ... the other subscription services (steps 28 and 29), HistoryRead and HistoryUpdate (part 5) ...
         _ => Err(status::BAD_SERVICE_UNSUPPORTED),
     };
     if ctx.server.config.session_diagnostics {
