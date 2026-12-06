@@ -452,6 +452,34 @@
         29
       ],
       "bench": "bench/step29.rs"
+    },
+    {
+      "step": 30,
+      "title": "Events",
+      "statement": "steps/30-events.md",
+      "solution": "solutions/30-events.md",
+      "test": "tests/step30.rs",
+      "runs": [
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28,
+        29,
+        30
+      ],
+      "bench": "bench/step30.rs"
     }
   ]
 }
