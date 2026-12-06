@@ -3,7 +3,7 @@
 The [main course](../README.md) works inside the fastua repository: each exercise blanks a function of the real server and you write it again. This course is the other way round. You start from an **empty Cargo project** and build your own server, one feature at a time, in eight parts:
 
 - **Part 1, miniua** (steps 1 to 12): a complete but simple server. After every step you have a server that runs, that a real client can talk to, and that passes the tests of every step so far. Twelve steps later it browses, reads, writes, publishes subscriptions, encrypts with Basic256Sha256 and checks passwords. miniua is small on purpose (about 3 600 lines with comments): one thread per connection, single-chunk messages, one security policy, a fixed demo address space.
-- **Parts 2 to 8, up to fastua** (steps 13 to 41; steps 13 to 33 are written, the rest is coming one part at a time): you keep the same project, replace each simple layer of miniua with the design of fastua (zero-copy decoding, lock-free values, one `recv` per request, chunking, PKI, ECC...), then add everything fastua has and miniua has not (events, history, aggregates, alarms, HTTPS and JSON, operations). At the last step your project is fastua, and fastua's whole test suite passes on it.
+- **Parts 2 to 8, up to fastua** (steps 13 to 41; steps 13 to 35 are written, the rest is coming one part at a time): you keep the same project, replace each simple layer of miniua with the design of fastua (zero-copy decoding, lock-free values, one `recv` per request, chunking, PKI, ECC...), then add everything fastua has and miniua has not (events, history, aggregates, alarms, HTTPS and JSON, operations). At the last step your project is fastua, and fastua's whole test suite passes on it.
 
 Each step of part 1 ends with a section **Toward fastua** that shows what the real server does differently and why; [Toward fastua](toward-fastua.md) maps what the next parts cover.
 
@@ -116,6 +116,13 @@ Before step 13, read its section "Before you start: setting up part 2": commit y
 | 31 | History and persistence | `history.rs`, `persist.rs`: per-variable rings fed by a staging buffer, raw reads, reads at given times, updates and deletes, continuation points, event history, audit events of updates, history files that survive a restart (and a torn record) | 8 | [statement](steps/31-history.md) | [solution](solutions/31-history.md) |
 | 32 | Aggregates | `aggregates.rs`: processing intervals, bounds and interpolation, the 37 aggregate functions and their quality rules, ReadProcessedDetails computed in place, aggregate monitored items | 5 | [statement](steps/32-aggregates.md) | [solution](solutions/32-aggregates.md) |
 | 33 | Alarms and conditions | `alarms.rs`: limit and off-normal alarms evaluated on every write, acknowledge and confirm, branches, shelving, suppression, service, silence and latch, the condition methods through Call, ConditionRefresh, dialogs | 6 | [statement](steps/33-alarms-and-conditions.md) | [solution](solutions/33-alarms-and-conditions.md) |
+
+## Part 6: other transports
+
+| # | Step | You add | Tests | Statement | Solution |
+|---|---|---|---|---|---|
+| 34 | The JSON encoding | `json.rs`: the data type table of namespace 0, a transcoder between the JSON compact encoding and UA Binary for every type and service, namespace URIs, nesting limits | 6 | [statement](steps/34-json-encoding.md) | [solution](solutions/34-json-encoding.md) |
+| 35 | The HTTPS transport | `https.rs`: TLS with rustls, an HTTP/1.1 loop in front of the same services, binary and JSON bodies, virtual secure channels across connections, Publish held as a long poll, TLS client certificates | 5 | [statement](steps/35-https.md) | [solution](solutions/35-https.md) |
 
 ## Parts 2 to 8: up to fastua
 
