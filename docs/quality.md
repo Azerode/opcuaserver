@@ -78,3 +78,36 @@ MIRIFLAGS=-Zmiri-ignore-leaks cargo +nightly miri test -p fastua --lib -- value:
 ### Lints
 
 `cargo clippy --all-targets` runs with `-D warnings` on Linux, macOS and Windows: any clippy warning fails the build.
+
+## Performance regressions
+
+Two jobs compare the performance of a pull request with its base branch, on Linux x86_64 and aarch64.
+
+### `icount`: instruction counts (blocking)
+
+`crates/fastua/examples/icount.rs` runs one hot operation many times; `crates/fastua/tools/icount.py` runs it under callgrind (valgrind) for the base build and for the PR build, on the same runner, and prints the instructions per operation. Valgrind client requests in the example reset the counters after setup and warm-up and stop them after the loop, so only the measured operations are counted, in every thread (the server side of a round trip too). Address space randomisation is turned off for the runs.
+
+| Measure | Operation |
+|---|---|
+| `read-x1`, `read-x100`, `write-x1` | One Read (1 or 100 values) or Write through `services::dispatch`: decode, lookup, seqlock, encode |
+| `subscription-unchanged`, `subscription-changed` | One publish cycle of 1 000 monitored items: sampling pass only, or a notification per item |
+| `event-emit` | 100 server events to EventFieldLists (6 select clauses, a where clause) |
+| `history-write` | One write to a historized variable |
+| `loopback-<policy>-<mode>` | One Read round trip over loopback TCP, client and server, for None, Basic256Sha256, Aes256Sha256RsaPss and the ECC policies |
+
+Unlike time, an instruction count does not depend on the load of the runner: two runs of one build give the same numbers. The job therefore **fails** when a measure executes more than **0.1 %** more instructions than the base (**0.5 %** for the loopback round trips, whose memcpy of whole messages varies by up to 0.25 % with the heap layout). A single added instruction in the Read path shows up (+0.6 % on `read-x1`). A pull request whose extra cost is reviewed and intended gets the `perf-accepted` label, then a re-run of the job: it reports without failing.
+
+On every push to `main` the job compares the new `main` with the previous one: the job summaries and the `icount-<arch>` artifacts (JSON) are the history of the counts.
+
+Instruction counts are not time: fewer instructions can still be slower (cache misses, branch mispredictions, dependency chains). That is why `bench-ab` remains.
+
+```sh
+sudo apt-get install valgrind
+cargo build --release --example icount && cp target/release/examples/icount /tmp/icount-head
+git stash && cargo build --release --example icount && cp target/release/examples/icount /tmp/icount-base && git stash pop
+python3 crates/fastua/tools/icount.py /tmp/icount-base /tmp/icount-head
+```
+
+### `bench-ab`: interleaved timing (report)
+
+`bench-ab` runs the `bench` example of both builds alternately (5 rounds, best of each) and flags the CPU measures that moved by more than 5 %. It also says whether the server binary has the same machine code (`asm_diff.sh`). Runner noise is several percent, so it reports and never fails; see [Performance](performance.md#how-to-measure).

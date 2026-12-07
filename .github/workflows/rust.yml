@@ -225,6 +225,71 @@ jobs:
             python3 crates/fastua/tools/bench_ab.py "$RUNNER_TEMP/base-bin/bench" "$RUNNER_TEMP/head/bench" --rounds 5
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
+  icount:
+    # Performance gate: instructions per hot operation (Read, Write,
+    # subscriptions, events, history, secure channel round trips), counted by
+    # callgrind for the base and this build on the same runner. The counts are
+    # deterministic, so the gate is tight: it fails if a measure executes more
+    # than 0.1 % more instructions (0.5 % for loopback round trips). On main
+    # it compares each push with the previous main: the job summaries and the
+    # icount-* artifacts are the history. A PR labelled `perf-accepted`
+    # reports without failing (a reviewed, intended cost).
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    name: icount-${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: icount-${{ matrix.arch }}
+      - name: Install valgrind
+        run: sudo apt-get update -q && sudo apt-get install -y -q valgrind
+      - name: Build head and base
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          cargo build --release --locked --example icount
+          cp target/release/examples/icount "$RUNNER_TEMP/icount-head"
+          echo "BASE_ICOUNT=-" >> "$GITHUB_ENV"
+          if git cat-file -e "$BASE:crates/fastua/examples/icount.rs" 2>/dev/null; then
+            git worktree add "$RUNNER_TEMP/base" "$BASE"
+            CARGO_TARGET_DIR="$PWD/target" cargo build --release --locked --example icount \
+              --manifest-path "$RUNNER_TEMP/base/Cargo.toml"
+            cp target/release/examples/icount "$RUNNER_TEMP/icount-base"
+            echo "BASE_ICOUNT=$RUNNER_TEMP/icount-base" >> "$GITHUB_ENV"
+          fi
+      - name: Instruction counts, base vs head
+        env:
+          ACCEPTED: ${{ contains(github.event.pull_request.labels.*.name, 'perf-accepted') }}
+        run: |
+          set +e
+          { echo "### Instruction counts, Linux ${{ matrix.arch }}"
+            python3 crates/fastua/tools/icount.py "$BASE_ICOUNT" "$RUNNER_TEMP/icount-head" --json icount.json
+            echo "status=$?" > "$RUNNER_TEMP/icount-status"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          . "$RUNNER_TEMP/icount-status"
+          if [ "$status" = 1 ] && [ "$ACCEPTED" = true ]; then
+            echo "Label perf-accepted: the increase is accepted." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          exit "$status"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: icount-${{ matrix.arch }}
+          path: icount.json
+
   macos:
     # macOS has no CLOCK_*_COARSE, ppoll or SO_BUSY_POLL: this job keeps the
     # non-Linux fallbacks building and tested.
