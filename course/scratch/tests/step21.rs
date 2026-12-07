@@ -471,14 +471,17 @@ fn token_lifetime_and_renewal() {
     raw.send_as(b'F', first, 4, &get_endpoints(4));
     assert_eq!(raw.error(), status::BAD_SECURE_CHANNEL_ID_INVALID, "the old token is retired");
 
-    // A token is valid for 125 % of its lifetime, then refused.
-    let mut raw = Raw::connect_with(&addr, HELLO, 300);
-    std::thread::sleep(Duration::from_millis(250));
+    // A token is valid for 125 % of its lifetime, then refused. Wide margins
+    // (used at half its lifetime, refused after 1.5 x): sleeps overshoot by
+    // 100 ms and more on loaded CI runners.
+    let mut raw = Raw::connect_with(&addr, HELLO, 1_000);
+    assert_eq!(raw.lifetime, 1_000);
+    std::thread::sleep(Duration::from_millis(500));
     raw.send(b'F', 2, &get_endpoints(2));
     assert_endpoints(&mut raw, 2);
-    std::thread::sleep(Duration::from_millis(300));
+    std::thread::sleep(Duration::from_millis(1_000));
     raw.send(b'F', 3, &get_endpoints(3));
-    assert_eq!(raw.error(), status::BAD_SECURE_CHANNEL_ID_INVALID, "expired after 375 ms");
+    assert_eq!(raw.error(), status::BAD_SECURE_CHANNEL_ID_INVALID, "expired after 1 250 ms");
 
     let raw = Raw::connect_with(&addr, HELLO, 10_000_000);
     assert_eq!(raw.lifetime, 600_000, "revised down to the maximum");

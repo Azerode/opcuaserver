@@ -100,12 +100,13 @@ fn session_and_reload_events() {
 
     let other = client(&addr, "worker");
     other.close().unwrap();
-    // A rejected configuration, then a valid one.
+    // A rejected configuration, then a valid one. The second write waits for
+    // the rejection event: where the watcher polls mtimes (macOS, Windows),
+    // a fixed delay can let both writes land in one poll.
     std::fs::write(dir.join("cfg/m.json"), "{ broken").unwrap();
-    std::thread::sleep(Duration::from_millis(300));
+    let mut received = collect(&mut c, 1, 4);
     std::fs::write(dir.join("cfg/m.json"), MACHINE).unwrap();
-
-    let received = collect(&mut c, 1, 5);
+    received.extend(collect(&mut c, 1, 1));
     let events = of(&received, 1);
     let names: Vec<String> = events.iter().map(|e| text(&e[1])).collect();
     assert_eq!(
