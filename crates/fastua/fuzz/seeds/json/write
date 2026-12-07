@@ -1,0 +1,1 @@
+{"TypeId":"i=671","Body":{"RequestHeader":{},"NodesToWrite":[{"NodeId":"nsu=urn:fuzz;i=2","AttributeId":13,"Value":{"Value":{"Type":6,"Body":42}}}]}}
