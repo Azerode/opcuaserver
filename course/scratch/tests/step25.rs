@@ -4,6 +4,17 @@
 //! deprecated AES-CBC policies, ECDSA and Ed25519 certificates, and secure
 //! channels with every suite.
 
+/// The directory of the crate under test: yours when `cargo course` runs
+/// these tests from outside it (`COURSE_CRATE_DIR`), the reference's in CI.
+macro_rules! crate_dir {
+    () => {
+        match option_env!("COURSE_CRATE_DIR") {
+            Some(d) => d,
+            None => env!("CARGO_MANIFEST_DIR"),
+        }
+    };
+}
+
 use aws_lc_rs::{aead, hkdf, signature};
 use fastua::client::Client;
 use miniua::crypto::{Mode, Policy};
@@ -324,7 +335,7 @@ fn one_certificate_per_curve() {
 fn start(name: &str) -> (String, PathBuf) {
     use miniua::server::{Limits, Server, ServerConfig};
     let root = temp(name);
-    let config_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("config");
+    let config_dir = Path::new(crate_dir!()).join("config");
     let info = miniua::address_space::ServerInfo { application_uri: "urn:test:step25".into(), ..Default::default() };
     let store = miniua::reload::Store::open(&config_dir, info).unwrap();
     let pki = Pki::open(&root.join("pki"), "urn:test:step25", "localhost", true).unwrap();

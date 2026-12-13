@@ -4,6 +4,17 @@
 //! encode, acknowledge). An allocator that counts, per thread, the
 //! allocations made by the code under test proves it.
 
+/// The directory of the crate under test: yours when `cargo course` runs
+/// these tests from outside it (`COURSE_CRATE_DIR`), the reference's in CI.
+macro_rules! crate_dir {
+    () => {
+        match option_env!("COURSE_CRATE_DIR") {
+            Some(d) => d,
+            None => env!("CARGO_MANIFEST_DIR"),
+        }
+    };
+}
+
 use miniua::address_space::{NodeKind, ServerInfo, ValueSource};
 use miniua::codec::{Reader, Writer};
 use miniua::reload::Store;
@@ -95,7 +106,7 @@ fn read_and_write_do_not_allocate() {
     let dir = temp_dir("services");
     let config = dir.join("config");
     std::fs::create_dir_all(&config).unwrap();
-    std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("config/demo.json"), config.join("demo.json")).unwrap();
+    std::fs::copy(Path::new(crate_dir!()).join("config/demo.json"), config.join("demo.json")).unwrap();
     let store = Store::open(&config, ServerInfo::default()).unwrap();
     let pki = miniua::pki::Pki::open(&dir.join("pki"), "urn:test:step39", "localhost", true).unwrap();
     let server = Server::new(

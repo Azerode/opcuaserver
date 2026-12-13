@@ -2,6 +2,17 @@
 //! their variables built into the address space, a store that rebuilds the
 //! snapshot and keeps the values.
 
+/// The directory of the crate under test: yours when `cargo course` runs
+/// these tests from outside it (`COURSE_CRATE_DIR`), the reference's in CI.
+macro_rules! crate_dir {
+    () => {
+        match option_env!("COURSE_CRATE_DIR") {
+            Some(d) => d,
+            None => env!("CARGO_MANIFEST_DIR"),
+        }
+    };
+}
+
 use miniua::address_space::*;
 use miniua::config::*;
 use miniua::reload::Store;
@@ -185,7 +196,7 @@ fn load_dir_is_all_or_nothing() {
 /// crate (a copy of `course/scratch/fast/config`).
 #[test]
 fn course_configuration_loads() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("config");
+    let dir = Path::new(crate_dir!()).join("config");
     let all = load_dir(&dir).unwrap();
     assert_eq!(all.len(), 1);
     assert_eq!(all[0].uri, "urn:miniua:demo");

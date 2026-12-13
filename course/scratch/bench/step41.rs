@@ -5,6 +5,17 @@
 //! same for both: a difference is the client's encoding, decoding and
 //! waiting. `cargo course scratch bench 41`.
 
+/// The directory of the crate under test: yours when `cargo course` runs
+/// these tests from outside it (`COURSE_CRATE_DIR`), the reference's in CI.
+macro_rules! crate_dir {
+    () => {
+        match option_env!("COURSE_CRATE_DIR") {
+            Some(d) => d,
+            None => env!("CARGO_MANIFEST_DIR"),
+        }
+    };
+}
+
 mod common;
 
 use common::{best_of, black_box, ns_per_op, report, Row};
@@ -23,7 +34,7 @@ fn start() -> Target {
     let dir = std::env::temp_dir().join(format!("course-bench41-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("config")).unwrap();
-    let demo = Path::new(env!("CARGO_MANIFEST_DIR")).join("config/demo.json");
+    let demo = Path::new(crate_dir!()).join("config/demo.json");
     std::fs::copy(demo, dir.join("config/demo.json")).unwrap();
     let store = fastua::reload::Store::open(&dir.join("config"), fastua::address_space::ServerInfo::default()).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();

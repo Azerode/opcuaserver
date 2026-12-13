@@ -3,6 +3,17 @@
 //! anonymous, user name (clear, RSA-encrypted, EccEncryptedSecret) and
 //! X.509 user tokens, sessions moving between channels, CloseSession.
 
+/// The directory of the crate under test: yours when `cargo course` runs
+/// these tests from outside it (`COURSE_CRATE_DIR`), the reference's in CI.
+macro_rules! crate_dir {
+    () => {
+        match option_env!("COURSE_CRATE_DIR") {
+            Some(d) => d,
+            None => env!("CARGO_MANIFEST_DIR"),
+        }
+    };
+}
+
 use fastua::client::{service_result, skip_response_header, Client};
 use fastua::codec::Reader;
 use fastua::crypto::{Mode, Policy, PrivateKey};
@@ -30,7 +41,7 @@ fn start(name: &str) -> (String, PathBuf) {
     let hash = miniua::users::hash_password("s3cret");
     let text = format!(r#"{{ "users": [ {{ "name": "operator", "password": "{hash}", "write": true }} ] }}"#);
     std::fs::write(&users, text).unwrap();
-    let config_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("config");
+    let config_dir = Path::new(crate_dir!()).join("config");
     let info = miniua::address_space::ServerInfo { application_uri: "urn:test:step26".into(), ..Default::default() };
     let store = miniua::reload::Store::open(&config_dir, info).unwrap();
     let pki = miniua::pki::Pki::open(&dir.join("pki"), "urn:test:step26", "localhost", true).unwrap();
@@ -461,7 +472,7 @@ fn the_server_asks_for_nothing_it_cannot_check() {
     // Anonymous disabled: only users get in.
     use miniua::server::{Server, ServerConfig};
     let dir = temp("no-anonymous");
-    let config_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("config");
+    let config_dir = Path::new(crate_dir!()).join("config");
     let store = miniua::reload::Store::open(&config_dir, Default::default()).unwrap();
     let pki = miniua::pki::Pki::open(&dir.join("pki"), "urn:test:step26", "localhost", true).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();

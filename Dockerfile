@@ -13,6 +13,7 @@ COPY crates ./crates
 # Workspace members of the course (exercise runner, from-scratch reference
 # server): needed for the manifests only.
 COPY course/tool ./course/tool
+COPY course/standalone ./course/standalone
 COPY course/scratch/reference ./course/scratch/reference
 COPY course/scratch/fast ./course/scratch/fast
 COPY course/scratch/tests ./course/scratch/tests

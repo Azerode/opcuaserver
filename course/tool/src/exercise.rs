@@ -1,6 +1,7 @@
 //! Exercises: loading `exercises.json`, blanking and restoring the target
 //! functions, and the list, start, check, solution and reset commands.
 
+use crate::harness::{learner_dir, need_crate, own_test, Harness};
 use crate::scan::{find, find_fn, keyword, line_of, parse_target, rfind, skip_ws};
 use crate::{backup_dir, fail, root, MARK};
 use serde_json::Value;
@@ -15,6 +16,27 @@ pub(crate) struct Exercise {
     pub(crate) solution: String,
     pub(crate) targets: Vec<String>,
     pub(crate) tests: Vec<String>,
+    /// Modules R and 0: the exercise is written in a crate of the
+    /// learner's own (`cargo init --lib`), and `tests` are files of
+    /// `course/standalone/<module>/tests` (or `--own path::to::test`, a
+    /// unit test the learner writes). `None`: a function of fastua.
+    pub(crate) standalone: Option<String>,
+}
+
+/// The modules done in a crate of one's own: the name the tests give that
+/// crate, which is also the default directory name.
+pub(crate) const STANDALONE: [(&str, &str); 2] = [("R", "intro"), ("0", "foundations")];
+
+pub(crate) fn extern_name(module: &str) -> &'static str {
+    STANDALONE
+        .iter()
+        .find(|s| s.0 == module)
+        .map(|s| s.1)
+        .unwrap_or_else(|| fail(format!("no standalone module {module}")))
+}
+
+pub(crate) fn standalone_dir(module: &str) -> std::path::PathBuf {
+    root().join("course").join("standalone").join(module)
 }
 
 pub(crate) fn load() -> Vec<Exercise> {
@@ -36,6 +58,7 @@ pub(crate) fn load() -> Vec<Exercise> {
             solution: s(e, "solution"),
             targets: list(e, "targets"),
             tests: list(e, "tests"),
+            standalone: e["standalone"].as_str().map(str::to_string),
         })
         .collect()
 }
@@ -158,14 +181,30 @@ pub(crate) fn cmd_list(ex: &[Exercise], module: Option<&str>) {
 
 pub(crate) fn cmd_start(ex: &[Exercise], id: &str) {
     let e = get(ex, id);
+    if let Some(m) = &e.standalone {
+        let name = extern_name(m);
+        println!("Exercise {}: {}", e.id, e.title);
+        println!("\nThis exercise is written in a crate of your own, not in the repository:");
+        println!("  mkdir {name} && cd {name} && cargo init --lib");
+        println!("(anywhere; `{name}` next to the repository is the default directory of `check`).");
+        println!("\nStatement: course/{}#exercise-{}", e.module, e.id.replace('.', ""));
+        println!("Check your work with: cargo course check {} [DIR]", e.id);
+        return;
+    }
     println!("Exercise {}: {}", e.id, e.title);
     blank(e, false);
     println!("\nStatement: course/{}#exercise-{}", e.module, e.id.replace('.', ""));
     println!("Check your work with: cargo course check {}", e.id);
 }
 
-pub(crate) fn cmd_check(ex: &[Exercise], id: &str) {
+pub(crate) fn cmd_check(ex: &[Exercise], id: &str, dir: Option<&str>) {
     let e = get(ex, id);
+    if let Some(m) = &e.standalone {
+        return check_standalone(e, m, dir);
+    }
+    if dir.is_some() {
+        fail(format!("{id} is a function of the repository: `cargo course check {id}` takes no directory"));
+    }
     // Every test command runs, even after a failure.
     let results: Vec<bool> = e.tests.iter().map(|t| cargo_test(t)).collect();
     let ok = results.iter().all(|&r| r);
@@ -173,8 +212,47 @@ pub(crate) fn cmd_check(ex: &[Exercise], id: &str) {
     exit(if ok { 0 } else { 1 });
 }
 
+/// Runs the course's tests of a module R or 0 exercise against the
+/// learner's crate, from outside it.
+fn check_standalone(e: &Exercise, module: &str, dir: Option<&str>) {
+    let name = extern_name(module);
+    let learner = learner_dir(dir, name);
+    need_crate(&learner, &format!("for example `{name}` next to the repository"));
+    let tests_dir = standalone_dir(module).join("tests");
+    let files: Vec<&String> = e.tests.iter().filter(|t| !t.starts_with("--own")).collect();
+    let h = Harness {
+        kind: name,
+        learner: learner.clone(),
+        extern_name: name,
+        deps: Vec::new(),
+        tests: files.iter().map(|t| (t.to_string(), tests_dir.join(format!("{t}.rs")))).collect(),
+        examples: Vec::new(),
+    };
+    let mut ok = true;
+    if !files.is_empty() {
+        let mut args = vec!["test".to_string()];
+        for t in &files {
+            args.push("--test".into());
+            args.push(t.to_string());
+        }
+        ok &= h.cargo(&args);
+    }
+    for t in e.tests.iter().filter_map(|t| t.strip_prefix("--own ")) {
+        ok &= own_test(&learner, t.trim());
+    }
+    println!("\nExercise {}: {}", e.id, if ok { "PASSED" } else { "not yet" });
+    exit(if ok { 0 } else { 1 });
+}
+
 pub(crate) fn cmd_solution(ex: &[Exercise], id: &str) {
     let e = get(ex, id);
+    if let Some(m) = &e.standalone {
+        let src = standalone_dir(m).join("reference").join("src");
+        println!("Exercise {}: {}", e.id, e.title);
+        println!("Reference crate: {} (each function is marked // {})", src.display(), e.id);
+        println!("Explanation: course/{}", e.solution);
+        return;
+    }
     for t in &e.targets {
         let (path, qual, name) = parse_target(t);
         let src = head_text(&path);

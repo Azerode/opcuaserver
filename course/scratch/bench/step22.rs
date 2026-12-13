@@ -3,6 +3,17 @@
 //! response into a reused buffer, for your crate (`miniua`) and for fastua,
 //! on the course's demo configuration. `cargo course scratch bench 22`.
 
+/// The directory of the crate under test: yours when `cargo course` runs
+/// these tests from outside it (`COURSE_CRATE_DIR`), the reference's in CI.
+macro_rules! crate_dir {
+    () => {
+        match option_env!("COURSE_CRATE_DIR") {
+            Some(d) => d,
+            None => env!("CARGO_MANIFEST_DIR"),
+        }
+    };
+}
+
 mod common;
 
 use common::{best_of, black_box, ns_per_op, report, Row};
@@ -14,7 +25,7 @@ macro_rules! measure {
         use $ua::server::*;
         use $ua::services::{dispatch, ConnState, Ctx};
         use $ua::types::{ids, DataValue, NodeId, QualifiedName, Variant};
-        let config_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("config");
+        let config_dir = Path::new(crate_dir!()).join("config");
         let server_with = |session_diagnostics: bool| {
             let store = $ua::reload::Store::open(&config_dir, $ua::address_space::ServerInfo::default()).unwrap();
             let pki_dir =

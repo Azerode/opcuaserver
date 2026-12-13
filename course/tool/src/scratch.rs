@@ -1,8 +1,11 @@
 //! The build-from-scratch track (`course/scratch`): you write your own
-//! server, miniua, in a crate of your own, one step at a time. The tests of
-//! each step live in `course/scratch/tests`; `check` copies them into your
-//! crate and runs them.
+//! server, miniua, in a crate of your own that starts as an empty
+//! directory and `cargo init --lib`, one step at a time. The tests of each
+//! step live in `course/scratch/tests` and stay there: `check` runs them
+//! against your crate from outside it, through a harness package
+//! (harness.rs).
 
+use crate::harness::{learner_dir, need_crate as need, toml_path, Harness};
 use crate::{fail, root};
 use serde_json::Value;
 use std::fs;
@@ -55,12 +58,41 @@ pub(crate) fn load_steps() -> Vec<Step> {
         .collect()
 }
 
-/// Where your crate is: the given directory, or `miniua` next to the
+/// Where your crate is: the given directory, else the current directory
+/// when the tool runs outside the repository, else `miniua` next to the
 /// repository.
 fn crate_dir(dir: Option<&str>) -> PathBuf {
-    match dir {
-        Some(d) => PathBuf::from(d),
-        None => root().join("..").join("miniua"),
+    learner_dir(dir, "miniua")
+}
+
+fn need_crate(dir: &Path) {
+    need(dir, "or with `cargo course scratch new`");
+}
+
+/// The harness that tests your crate under the name `miniua`, with the
+/// crates the tests and benchmarks use: fastua (its test client, and the
+/// reference the benchmarks compare with) and the dependencies of
+/// `fast/Cargo.toml`, the reference of parts 2 to 8.
+fn harness(dir: &Path) -> Harness {
+    let fastua = root().join("crates").join("fastua");
+    let mut deps = vec![format!("fastua = {{ path = \"{}\" }}", toml_path(&fastua))];
+    let fast = fs::read_to_string(scratch_dir().join("fast").join("Cargo.toml")).unwrap_or_default();
+    let mut in_deps = false;
+    for line in fast.lines() {
+        let l = line.trim();
+        if l.starts_with('[') {
+            in_deps = l == "[dependencies]";
+        } else if in_deps && !l.is_empty() && !l.starts_with('#') && !l.starts_with("fastua ") {
+            deps.push(l.to_string());
+        }
+    }
+    Harness {
+        kind: "miniua",
+        learner: dir.to_path_buf(),
+        extern_name: "miniua",
+        deps,
+        tests: Vec::new(),
+        examples: Vec::new(),
     }
 }
 
@@ -109,81 +141,46 @@ pub(crate) fn cmd_scratch(args: &[&str]) {
     }
 }
 
-/// Creates an empty library crate named `miniua`, with fastua as a
-/// dev-dependency (the tests use its client).
+/// Creates the crate: `cargo init --lib --name miniua` in `dir`, nothing
+/// else. The course's tests stay outside it (`check`).
 fn cmd_new(dir: &Path) {
     if dir.join("Cargo.toml").exists() {
         fail(format!("{} already has a Cargo.toml", dir.display()));
     }
-    let fastua = root().join("crates").join("fastua");
-    let fastua = fastua.canonicalize().unwrap_or(fastua);
-    let manifest = format!(
-        r#"[package]
-name = "miniua"
-version = "0.1.0"
-edition = "2021"
-
-[dependencies]
-
-# The tests of the course talk to your server with the test client of
-# fastua (and check your encoder against fastua's).
-[dev-dependencies]
-fastua = {{ path = "{}" }}
-
-# A workspace of its own, wherever this directory is.
-[workspace]
-"#,
-        fastua.display().to_string().replace('\\', "/")
-    );
-    let lib = "//! miniua: an OPC UA server, written step by step.\n//! Course: course/scratch/README.md in the fastua repository.\n";
-    for (path, text) in [("Cargo.toml", manifest.as_str()), ("src/lib.rs", lib), (".gitignore", "/target\n")] {
-        let p = dir.join(path);
-        if let Some(parent) = p.parent() {
-            fs::create_dir_all(parent).unwrap_or_else(|e| fail(format!("{}: {e}", parent.display())));
-        }
-        fs::write(&p, text).unwrap_or_else(|e| fail(format!("{}: {e}", p.display())));
-    }
+    fs::create_dir_all(dir).unwrap_or_else(|e| fail(format!("{}: {e}", dir.display())));
     let shown = dir.canonicalize().unwrap_or(dir.to_path_buf());
+    let args = ["init", "--lib", "--name", "miniua", "--edition", "2021"];
+    println!("$ cargo {} {}", args.join(" "), shown.display());
+    if !Command::new("cargo").args(args).arg(&shown).status().is_ok_and(|s| s.success()) {
+        fail("cargo init failed");
+    }
     println!("Created the crate miniua in {}", shown.display());
     println!("Start with course/scratch/steps/01-binary-encoding.md, then: cargo course scratch check 1");
 }
 
-fn need_crate(dir: &Path) {
-    if !dir.join("Cargo.toml").exists() {
-        fail(format!("no crate in {} (create it with `cargo course scratch new`)", dir.display()));
-    }
-}
-
-fn copy(src: &Path, dst: &Path) {
-    if let Some(parent) = dst.parent() {
-        fs::create_dir_all(parent).unwrap_or_else(|e| fail(format!("{}: {e}", parent.display())));
-    }
-    fs::copy(src, dst).unwrap_or_else(|e| fail(format!("{}: {e}", src.display())));
-}
-
-/// Copies the tests of step `n`, and of the earlier steps it still runs,
-/// into the crate and runs them.
+/// Runs the tests of step `n`, and of the earlier steps it still runs,
+/// against the crate. The test files stay in the repository.
 fn cmd_check(steps: &[Step], n: u32, dir: &Path) {
     need_crate(dir);
-    let tests = dir.join("tests");
-    let mut args = vec!["test".to_string(), "--manifest-path".into(), dir.join("Cargo.toml").display().to_string()];
+    let mut h = harness(dir);
+    let mut args = vec!["test".to_string()];
     let runs = &steps.iter().find(|s| s.step == n).unwrap().runs;
     for s in steps.iter().filter(|s| runs.contains(&s.step)) {
-        let name = Path::new(&s.test).file_name().unwrap();
-        copy(&scratch_dir().join(&s.test), &tests.join(name));
+        let name = Path::new(&s.test).file_stem().unwrap().to_string_lossy().into_owned();
+        h.tests.push((name.clone(), scratch_dir().join(&s.test)));
         args.push("--test".into());
-        args.push(Path::new(&s.test).file_stem().unwrap().to_string_lossy().into_owned());
+        args.push(name);
     }
-    println!("$ cargo {}", args.join(" "));
-    let ok = Command::new("cargo").args(&args).status().is_ok_and(|s| s.success());
+    let ok = h.cargo(&args);
     let with = if runs.len() > 1 { " (with the earlier steps that still apply)" } else { "" };
     println!("\nStep {n}: {}", if ok { format!("PASSED{with}") } else { "not yet".into() });
     exit(if ok { 0 } else { 1 });
 }
 
 /// The final check of step 39: fastua's own integration tests
-/// (`crates/fastua/tests/*.rs`), rewritten for your crate, copied to
-/// `tests/fastua_<name>.rs` and run. They use the test client too: your
+/// (`crates/fastua/tests/*.rs`), rewritten for your crate into the
+/// harness (`target/course-harness/miniua/final/fastua_<name>.rs`, outside
+/// your crate) and run. They use the test client too: your
 /// crate needs a `client` module (fastua's, copied at step 39, or yours
 /// after part 8).
 fn cmd_final(dir: &Path) {
@@ -193,20 +190,21 @@ fn cmd_final(dir: &Path) {
     let mut files: Vec<PathBuf> =
         entries.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.extension().is_some_and(|x| x == "rs")).collect();
     files.sort();
-    let mut args = vec!["test".to_string(), "--manifest-path".into(), dir.join("Cargo.toml").display().to_string()];
+    let mut h = harness(dir);
+    let mut args = vec!["test".to_string()];
     for f in &files {
         let text = fs::read_to_string(f).unwrap_or_else(|e| fail(format!("{}: {e}", f.display())));
         let name = format!("fastua_{}", f.file_stem().unwrap().to_string_lossy());
-        let dst = dir.join("tests").join(format!("{name}.rs"));
+        let dst = h.dir().join("final").join(format!("{name}.rs"));
         if let Some(parent) = dst.parent() {
             fs::create_dir_all(parent).unwrap_or_else(|e| fail(format!("{}: {e}", parent.display())));
         }
         fs::write(&dst, for_your_crate(&text)).unwrap_or_else(|e| fail(format!("{}: {e}", dst.display())));
+        h.tests.push((name.clone(), dst));
         args.push("--test".into());
         args.push(name);
     }
-    println!("$ cargo {}", args.join(" "));
-    let ok = Command::new("cargo").args(&args).status().is_ok_and(|s| s.success());
+    let ok = h.cargo(&args);
     let verdict = if ok { "PASSED" } else { "not yet" };
     println!("\nfastua's test suite ({} files) on your crate: {verdict}", files.len());
     exit(if ok { 0 } else { 1 });
@@ -228,17 +226,15 @@ pub(crate) fn for_your_crate(src: &str) -> String {
     out
 }
 
-/// Copies the benchmark of step `n` (and the shared harness) into the
-/// crate's examples and runs it in release mode.
+/// Runs the benchmark of step `n` (an example of the harness, which uses
+/// the shared harness `bench/common`) in release mode.
 fn cmd_bench(steps: &[Step], n: u32, dir: &Path) {
     need_crate(dir);
     let Some(bench) = &steps.iter().find(|s| s.step == n).unwrap().bench else {
         fail(format!("step {n} has no benchmark (they start at step 13)"))
     };
     let name = Path::new(bench).file_stem().unwrap().to_string_lossy().into_owned();
-    copy(&scratch_dir().join(bench), &dir.join("examples").join(format!("{name}.rs")));
-    copy_harness(dir);
-    run_example(dir, &name, &[]);
+    run_example(dir, &name, &scratch_dir().join(bench), &[]);
 }
 
 /// The network benchmark: a server must already be listening at `addr`.
@@ -246,27 +242,22 @@ fn cmd_bench(steps: &[Step], n: u32, dir: &Path) {
 /// the next run prints them next to its own: before / after.
 fn cmd_bench_net(addr: Option<&str>, dir: &Path) {
     need_crate(dir);
-    copy(&scratch_dir().join("bench").join("net.rs"), &dir.join("examples").join("net.rs"));
-    copy_harness(dir);
-    let history = dir.join("target").join("course-bench").join("net.txt");
+    let h = harness(dir);
+    let history = h.target_dir().join("course-bench").join("net.txt");
     let history = history.display().to_string();
-    run_example(dir, "net", &[addr.unwrap_or("127.0.0.1:4840"), &history]);
+    let src = scratch_dir().join("bench").join("net.rs");
+    run_example(dir, "net", &src, &[addr.unwrap_or("127.0.0.1:4840"), &history]);
 }
 
-fn copy_harness(dir: &Path) {
-    let src = scratch_dir().join("bench").join("common").join("mod.rs");
-    copy(&src, &dir.join("examples").join("common").join("mod.rs"));
-}
-
-fn run_example(dir: &Path, name: &str, extra: &[&str]) {
-    let manifest = dir.join("Cargo.toml").display().to_string();
-    let mut args = vec!["run", "--release", "--quiet", "--manifest-path", &manifest, "--example", name];
+fn run_example(dir: &Path, name: &str, src: &Path, extra: &[&str]) {
+    let mut h = harness(dir);
+    h.examples.push((name.to_string(), src.to_path_buf()));
+    let mut args: Vec<String> = ["run", "--release", "--quiet", "--example", name].map(String::from).to_vec();
     if !extra.is_empty() {
-        args.push("--");
-        args.extend(extra);
+        args.push("--".into());
+        args.extend(extra.iter().map(|s| s.to_string()));
     }
-    println!("$ cargo {}", args.join(" "));
-    let ok = Command::new("cargo").args(&args).status().is_ok_and(|s| s.success());
+    let ok = h.cargo(&args);
     exit(if ok { 0 } else { 1 });
 }
 

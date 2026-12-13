@@ -1,6 +1,6 @@
 # Build an OPC UA server from scratch
 
-The [main course](../README.md) works inside the fastua repository: each exercise blanks a function of the real server and you write it again. This course is the other way round. You start from an **empty Cargo project** and build your own server, one feature at a time, in eight parts:
+The [main course](../README.md) works inside the fastua repository: each exercise blanks a function of the real server and you write it again. This course is the other way round. You start from an **empty directory**, run `cargo init`, and build your own server, one feature at a time, in eight parts:
 
 - **Part 1, miniua** (steps 1 to 12): a complete but simple server. After every step you have a server that runs, that a real client can talk to, and that passes the tests of every step so far. Twelve steps later it browses, reads, writes, publishes subscriptions, encrypts with Basic256Sha256 and checks passwords. miniua is small on purpose (about 3 600 lines with comments): one thread per connection, single-chunk messages, one security policy, a fixed demo address space.
 - **Parts 2 to 8, up to fastua** (steps 13 to 41; steps 13 to 35 are written, the rest is coming one part at a time): you keep the same project, replace each simple layer of miniua with the design of fastua (zero-copy decoding, lock-free values, one `recv` per request, chunking, PKI, ECC...), then add everything fastua has and miniua has not (events, history, aggregates, alarms, HTTPS and JSON, operations). At the last step your project is fastua, and fastua's whole test suite passes on it.
@@ -16,20 +16,26 @@ You do not need to know OPC UA: every step explains the part of the specificatio
 
 ## How it works
 
+Your crate is a project of its own, anywhere on your disk, with nothing of the course in it: no test file, no dependency you did not add yourself. The tests of every step stay in this repository ([`tests/`](tests/)), and the course tool runs them against your crate **from outside**, the way any other crate would use it: through its public API.
+
 ```sh
-cargo course scratch new            # creates ../miniua, an empty library crate
-# read steps/01-binary-encoding.md, write the code in ../miniua/src
-cargo course scratch check 1        # runs the tests of step 1
+mkdir miniua && cd miniua && cargo init --lib --edition 2021   # an empty library crate
+# read steps/01-binary-encoding.md, write the code in src/
+cd ../opcuaserver                   # the repository of the course
+cargo course scratch check 1 ../miniua      # runs the tests of step 1 on your crate
 # ... step 2, 3 ...
-cargo course scratch check 5        # runs the tests of steps 1 to 5
-cargo course scratch solution 5     # where the solution of step 5 is
+cargo course scratch check 5 ../miniua      # runs the tests of steps 1 to 5
+cargo course scratch solution 5             # where the solution of step 5 is
 ```
 
-- `new [DIR]` creates the crate `miniua` in `DIR` (default: `miniua` next to this repository, so that your work is a project of its own; `git init` it if you like). It has no dependency yet, and fastua as a dev-dependency: the tests use its client.
-- `check N [DIR]` copies the test files of steps 1 to N from [`tests/`](tests/) into `DIR/tests/` and runs them. They are the same files CI runs against the reference solution. Do not edit the copies: the next `check` overwrites them. Add your own tests in other files.
+To run the tool from your own directory instead, install it once: `cargo install --path course/tool` (from the repository) puts `fastua-course` in your PATH, and it still finds the course's tests in your checkout. Then, in your crate: `fastua-course scratch check 5`.
+
+- **Your crate.** Any library crate works; the tests call it `miniua` whatever its package name. `cargo course scratch new [DIR]` is a shortcut for the `cargo init` line above (default: `miniua` next to this repository). Use edition 2021: from step 13 you copy code from fastua, which is written for it. `git init` your crate if you like: it is yours.
+- **`check N [DIR]`** runs the test files of steps 1 to N against the crate in `DIR`: the given directory; else the current directory when the installed tool runs outside the repository; else `miniua` next to the repository. It writes a small harness package in this repository's `target/course-harness/miniua/` (a `Cargo.toml` that depends on your crate by path and on fastua, whose test client the tests use, and lists the test files where they are), then runs `cargo test` on it. The build goes to your crate's `target/`. Nothing is copied into your crate; add your own tests there as you like.
 - Every step lists the **public items** the tests use (a few per step: the encoder, `Config`, `Server`). Everything else, the module layout, the private functions and types, is yours to choose. The statements suggest the layout of the reference solution, which follows fastua's.
-- The tests of step N also run the tests of the steps before it: a refactoring that breaks an earlier step shows up at once. From step 13, `check` runs the tests of part 2 so far plus the network tests of steps 4 to 12 (part 2 replaces the codec and types those of steps 1 to 3 test).
-- From step 13, `bench N [DIR]` times your code against fastua's on the operations of step N (release build), and `bench net [ADDR] [DIR]` times your running server through the network, keeping each run so that the next one prints before and after.
+- The tests of step N also run the tests of the steps before it: a refactoring that breaks an earlier step shows up at once. From step 13, `check` runs the tests of part 2 so far plus the network tests of steps 4 to 12 (part 2 replaces the codec and types those of steps 1 to 3 test); from step 18 only the tests of part 2 on.
+- From step 13, `bench N [DIR]` times your code against fastua's on the operations of step N (release build, with the `[profile.release]` of your `Cargo.toml`), and `bench net [ADDR] [DIR]` times your running server through the network, keeping each run in your `target/` so that the next one prints before and after.
+- Tests that read files of your crate (the `config/` directory from step 18) find it through the `COURSE_CRATE_DIR` variable the tool sets; tests of your binary (from step 37) run the one the tool builds first, through `COURSE_CRATE_BIN`.
 
 The reference solution of part 1 is the crate [`reference/`](reference/) (package `miniua`, a member of this workspace: `cargo test -p miniua` runs every step against it). From step 13 the reference solution is fastua itself: the package [`fast/`](fast/Cargo.toml) (`miniua-fast`) compiles fastua's sources under your crate's name, so that `cargo test -p miniua-fast` runs the step tests against fastua. Each solution page explains the reference function by function.
 

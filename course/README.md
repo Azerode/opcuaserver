@@ -6,16 +6,16 @@ This course turns the fastua repository into a guided rebuild of an OPC UA serve
 - **Statements and solutions are separate**: each module has a statement page in [`modules/`](modules/) and a solution page in [`solutions/`](solutions/), with the reference code, a detailed explanation, and links to the code.
 - **Everything is checked**: every exercise names the tests that validate it, and CI checks that the exercise list, the targets and the code links stay in line with the code.
 
-**Prefer to start from an empty project?** [Build an OPC UA server from scratch](scratch/README.md) is the other way round: part 1 goes from `cargo new` to miniua, a simple server with subscriptions, Basic256Sha256 and user logins (12 steps); parts 2 to 8 turn the same project into the whole of fastua, step by step. Each step ends with a server that runs and passes its tests (`cargo course scratch`), and links the modules of this course that cover the same code.
+**Prefer to start from an empty project?** [Build an OPC UA server from scratch](scratch/README.md) is the other way round: part 1 goes from an empty directory and `cargo init` to miniua, a simple server with subscriptions, Basic256Sha256 and user logins (12 steps); parts 2 to 8 turn the same project into the whole of fastua, step by step. Each step ends with a server that runs and passes its tests, which the course tool runs against your crate from outside it (`cargo course scratch check`), and links the modules of this course that cover the same code.
 
 ## Before you start
 
 You need:
 
 - a recent stable Rust toolchain and the build dependencies of the [README](../README.md);
-- to know how to program, in any language. If you do not know Rust, start with [module R, Rust for this course](modules/R-rust.md): it teaches the Rust the course uses (ownership, enums, `Result`, traits, iterators, threads) with the repository's own code and eight exercises, so you do not need to read a book first.
+- to know how to program, in any language. If you do not know Rust, start with [module R, Rust for this course](modules/R-rust.md): it teaches the Rust the course uses (ownership, enums, `Result`, traits, iterators, threads) with eleven exercises that you do in a crate of your own (an empty directory and `cargo init`, no dependency on this repository), so you do not need to read a book first.
 
-You do not need to know OPC UA, networking or cryptography. [Module 0, Foundations](modules/00-foundations.md) gives what the other modules take for granted: reading bytes (hexadecimal, little-endian, UTF-8, base64), TCP and threads, the building blocks of cryptography, OPC UA in ten minutes and a map of the code, with five warm-up exercises. Together with the [Glossary and OPC UA primer](../docs/glossary.md), it is enough to start module 1. Each module then links the sections of the specification it covers (the [OPC Foundation reference](https://reference.opcfoundation.org/), version 1.05).
+You do not need to know OPC UA, networking or cryptography. [Module 0, Foundations](modules/00-foundations.md) gives what the other modules take for granted: reading bytes (hexadecimal, little-endian, UTF-8, base64), TCP and threads, the building blocks of cryptography, OPC UA in ten minutes and a map of the code, with five warm-up exercises, also done in a crate of your own. Together with the [Glossary and OPC UA primer](../docs/glossary.md), it is enough to start module 1. Each module then links the sections of the specification it covers (the [OPC Foundation reference](https://reference.opcfoundation.org/), version 1.05).
 
 ## How an exercise works
 
@@ -33,6 +33,15 @@ cargo course reset 9.3      # puts the original code back
 `start` replaces the **body** of each listed function with `todo!()`: signatures, types, constants and the rest of the file stay, so the crate still compiles and you work inside the real code base, with its helpers. It keeps a copy of each file in `target/course-backup`, and `reset` puts it back (or the committed version). `reset` restores whole files, so it also undoes other exercises started in the same files; finish or reset one exercise before starting another in the same file.
 
 `check` runs the tests listed under "Validate" in the statement (on that line, a bare test name such as `codec::tests::data_value_roundtrip` is one more filter for the same `cargo test` command; `check` runs them all for you). While a function is still `todo!()`, the tests that reach it fail; when they all pass, the exercise is done. Then compare with the solution page: the explanation often discusses choices (an ordering, an allocation avoided, an edge case of the specification) that the tests do not force.
+
+**Modules R and 0 are different**: their exercises are not functions of fastua but small pieces of a crate of your own, so that you can learn without the server's code base around you. Make an empty directory anywhere, run `cargo init --lib` in it, and follow the statement, which gives the code around each function to write. The tests stay in this repository ([`standalone/R/tests`](standalone/R/tests), [`standalone/0/tests`](standalone/0/tests)); `check` runs them against your crate from outside it:
+
+```sh
+cargo course check R.3 ../intro          # module R: your crate in ../intro
+cargo course check 0.2 ../foundations    # module 0: your crate in ../foundations
+```
+
+`check` writes a small package in `target/course-harness/` that depends on your crate by path (the tests call it `intro` or `foundations`, whatever its package name) and lists the test files where they are, then runs `cargo test` on it. Nothing is copied into your crate. Without a directory, `check` looks for `intro` or `foundations` next to the repository. To run the tool from your crate's directory instead, install it once with `cargo install --path course/tool`: `fastua-course check R.3` then checks the current directory. `start` and `reset` have nothing to do for these exercises; `solution` points to the reference crates ([`standalone/R/reference`](standalone/R/reference/src/lib.rs), [`standalone/0/reference`](standalone/0/reference/src/lib.rs)), which CI tests with the same files. The [from-scratch track](scratch/README.md) works the same way.
 
 Some exercises are easier with the documentation open: each module links the page of [`docs/`](../docs/README.md) it builds on.
 
@@ -96,6 +105,6 @@ If you are stuck, read only the Approach first and try again before looking at t
 
 ## For maintainers
 
-The exercises are listed in [`exercises.json`](exercises.json): an id, a title, the statement and solution pages, the functions to blank (`path::Type::function`) and the test filters (`--lib module::tests::name` or `--test file name`). Statements and solutions link to functions and types with the item's name as link text and a `#L<line>` anchor on the source file; `cargo course links` rewrites the line numbers after the code moves.
+The exercises are listed in [`exercises.json`](exercises.json): an id, a title, the statement and solution pages, the functions to blank (`path::Type::function`) and the test filters (`--lib module::tests::name` or `--test file name`). The exercises of modules R and 0 have `"standalone": "R"` (or `"0"`), no function to blank, and as tests the files of `standalone/<module>/tests` (`r01`), or `--own path::to::test` for a unit test the learner writes in their crate (R.11). Statements and solutions link to functions and types with the item's name as link text and a `#L<line>` anchor on the source file; `cargo course links` rewrites the line numbers after the code moves.
 
-`cargo course verify` (run by CI) checks that every target function exists, that every test filter names an existing test, that the code links point to the right lines, and that the crate still compiles with every exercise blanked at once. When you rename, move or delete a function or a test, run `links` and `verify`, and update the course where they fail.
+`cargo course verify` (run by CI) checks that every target function exists, that every test filter names an existing test (for modules R and 0: a test file declared as a `[[test]]` of the reference crate), that the code links point to the right lines, and that the crate still compiles with every exercise blanked at once. When you rename, move or delete a function or a test, run `links` and `verify`, and update the course where they fail.

@@ -1,0 +1,256 @@
+//! Tests that stay outside the learner's crate.
+//!
+//! The learner's crate is any directory made with `cargo init --lib`: no
+//! test file, no dev-dependency, nothing of the course in it. To check it,
+//! the tool writes a small package of its own (the harness) in the
+//! repository's `target/course-harness/<kind>`: its manifest depends on the
+//! learner's crate by path, under the name the tests use (`intro`,
+//! `foundations`, `miniua`), and lists the course's test files where they
+//! are, in the repository. `cargo test` on that manifest then compiles the
+//! course's tests against the learner's code, as integration tests see any
+//! crate: through its public API only.
+//!
+//! The build output goes to the learner's own `target/` directory, so the
+//! learner's crate is compiled once for both `cargo build` there and the
+//! course's tests.
+
+use crate::{fail, root};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// A package that tests the learner's crate from outside.
+pub(crate) struct Harness {
+    /// The directory of the harness under `target/course-harness`.
+    pub(crate) kind: &'static str,
+    /// The learner's crate.
+    pub(crate) learner: PathBuf,
+    /// The name the tests give the learner's crate (`use intro::…`).
+    pub(crate) extern_name: &'static str,
+    /// Other dependencies of the tests, as TOML lines.
+    pub(crate) deps: Vec<String>,
+    /// `[[test]]` targets: name and path of the file.
+    pub(crate) tests: Vec<(String, PathBuf)>,
+    /// `[[example]]` targets: name and path of the file.
+    pub(crate) examples: Vec<(String, PathBuf)>,
+}
+
+/// A path as TOML wants it, on every platform.
+pub(crate) fn toml_path(p: &Path) -> String {
+    let p = p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    let s = p.display().to_string().replace('\\', "/");
+    // canonicalize gives `//?/C:/…` on Windows: cargo wants `C:/…`.
+    s.strip_prefix("//?/").map(str::to_string).unwrap_or(s)
+}
+
+/// The directory of the learner's crate: the one given; else the current
+/// directory when the tool runs outside the repository (an installed
+/// `fastua-course`); else `name` next to the repository.
+pub(crate) fn learner_dir(dir: Option<&str>, name: &str) -> PathBuf {
+    if let Some(d) = dir {
+        return PathBuf::from(d);
+    }
+    let here = std::env::current_dir().unwrap_or_default();
+    let repo = root().canonicalize().unwrap_or_else(|_| root());
+    let inside = here.canonicalize().is_ok_and(|h| h.starts_with(&repo));
+    if !inside && here.join("Cargo.toml").exists() {
+        return here;
+    }
+    root().join("..").join(name)
+}
+
+pub(crate) fn need_crate(dir: &Path, hint: &str) {
+    if !dir.join("Cargo.toml").exists() {
+        fail(format!(
+            "no crate in {} (create it with `cargo init --lib` in an empty directory, {hint}, or give its directory)",
+            dir.display()
+        ));
+    }
+}
+
+/// The package name of the crate (`[package] name`).
+pub(crate) fn package_name(dir: &Path) -> String {
+    let p = dir.join("Cargo.toml");
+    let text = fs::read_to_string(&p).unwrap_or_else(|e| fail(format!("{}: {e}", p.display())));
+    let mut in_package = false;
+    for line in text.lines() {
+        let l = line.trim();
+        if l.starts_with('[') {
+            in_package = l == "[package]";
+        } else if in_package {
+            if let Some(v) = l.strip_prefix("name").map(str::trim_start).and_then(|v| v.strip_prefix('=')) {
+                return v.trim().trim_matches('"').to_string();
+            }
+        }
+    }
+    fail(format!("{}: no [package] name", p.display()))
+}
+
+/// The `[profile.*]` sections of the learner's manifest: cargo reads
+/// profiles only from the package it builds, so the harness repeats them
+/// (step 13 sets the release profile).
+pub(crate) fn profiles(dir: &Path) -> String {
+    let text = fs::read_to_string(dir.join("Cargo.toml")).unwrap_or_default();
+    let mut out = String::new();
+    let mut keep = false;
+    for line in text.lines() {
+        let l = line.trim();
+        if l.starts_with('[') {
+            keep = l.starts_with("[profile.");
+        }
+        if keep {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    out
+}
+
+impl Harness {
+    pub(crate) fn dir(&self) -> PathBuf {
+        root().join("target").join("course-harness").join(self.kind)
+    }
+
+    /// The learner's build directory; the repository's for a crate inside
+    /// the repository (the reference solutions, in CI).
+    pub(crate) fn target_dir(&self) -> PathBuf {
+        let repo = root().canonicalize().unwrap_or_else(|_| root());
+        if self.learner.canonicalize().is_ok_and(|l| l.starts_with(&repo)) {
+            return root().join("target");
+        }
+        self.learner.join("target")
+    }
+
+    pub(crate) fn manifest(&self) -> String {
+        let mut m = String::from(
+            "# Generated by the course tool (cargo course): tests the crate below\n\
+             # from outside. Do not edit, it is rewritten on every check.\n\
+             [package]\nname = \"course-harness\"\nversion = \"0.0.0\"\nedition = \"2021\"\npublish = false\n\
+             autobins = false\nautoexamples = false\nautotests = false\nautobenches = false\n\n[dependencies]\n",
+        );
+        let package = package_name(&self.learner);
+        m.push_str(&format!(
+            "{} = {{ path = \"{}\", package = \"{package}\" }}\n",
+            self.extern_name,
+            toml_path(&self.learner)
+        ));
+        for d in &self.deps {
+            m.push_str(d);
+            m.push('\n');
+        }
+        for (name, path) in &self.tests {
+            m.push_str(&format!("\n[[test]]\nname = \"{name}\"\npath = \"{}\"\n", toml_path(path)));
+        }
+        for (name, path) in &self.examples {
+            m.push_str(&format!("\n[[example]]\nname = \"{name}\"\npath = \"{}\"\n", toml_path(path)));
+        }
+        m.push('\n');
+        m.push_str(&profiles(&self.learner));
+        m.push_str("\n# A workspace of its own.\n[workspace]\n");
+        m
+    }
+
+    /// Writes the harness and returns the path of its manifest.
+    pub(crate) fn write(&self) -> String {
+        let dir = self.dir();
+        fs::create_dir_all(&dir).unwrap_or_else(|e| fail(format!("{}: {e}", dir.display())));
+        let p = dir.join("Cargo.toml");
+        let text = self.manifest();
+        if fs::read_to_string(&p).ok().as_deref() != Some(text.as_str()) {
+            fs::write(&p, text).unwrap_or_else(|e| fail(format!("{}: {e}", p.display())));
+        }
+        // Start from the repository's lock file: the tests build against
+        // the versions of the dependencies that CI tested.
+        let lock = dir.join("Cargo.lock");
+        if !lock.exists() {
+            let _ = fs::copy(root().join("Cargo.lock"), &lock);
+        }
+        p.display().to_string()
+    }
+
+    /// A cargo command on the harness, with the learner's directory in
+    /// `COURSE_CRATE_DIR` (tests read the learner's `config/` there).
+    pub(crate) fn cargo(&self, args: &[String]) -> bool {
+        let manifest = self.write();
+        let target = self.target_dir().display().to_string();
+        let mut all: Vec<String> =
+            vec![args[0].clone(), "--manifest-path".into(), manifest, "--target-dir".into(), target];
+        all.extend(args[1..].iter().cloned());
+        println!("$ cargo {}", all.join(" "));
+        Command::new("cargo")
+            .args(&all)
+            .env("COURSE_CRATE_DIR", self.learner.canonicalize().unwrap_or_else(|_| self.learner.clone()))
+            .envs(self.bin_env())
+            .status()
+            .is_ok_and(|s| s.success())
+    }
+
+    /// `COURSE_CRATE_BIN`: the learner's binary, when the crate has one
+    /// (step 37 on). It is built first, in the learner's target directory.
+    fn bin_env(&self) -> Vec<(String, String)> {
+        let manifest_text = fs::read_to_string(self.learner.join("Cargo.toml")).unwrap_or_default();
+        if !self.learner.join("src").join("main.rs").exists() && !manifest_text.contains("[[bin]]") {
+            return Vec::new();
+        }
+        let manifest = self.learner.join("Cargo.toml").display().to_string();
+        let target = self.target_dir().display().to_string();
+        let args = ["build", "--bins", "--message-format=json-render-diagnostics", "--manifest-path", &manifest];
+        println!("$ cargo {} --target-dir {target}", args.join(" "));
+        let out = Command::new("cargo")
+            .args(args)
+            .args(["--target-dir", &target])
+            .stderr(std::process::Stdio::inherit())
+            .output()
+            .unwrap_or_else(|e| fail(format!("cargo: {e}")));
+        // The last executable cargo reports, preferring one named after the
+        // crate the tests use.
+        let mut exes: Vec<(String, String)> = Vec::new();
+        for line in String::from_utf8_lossy(&out.stdout).lines() {
+            let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { continue };
+            if let Some(exe) = v["executable"].as_str() {
+                exes.push((v["target"]["name"].as_str().unwrap_or_default().to_string(), exe.to_string()));
+            }
+        }
+        let pick = exes.iter().find(|e| e.0 == self.extern_name).or(exes.last());
+        match pick {
+            Some((_, exe)) => vec![("COURSE_CRATE_BIN".into(), exe.clone())],
+            None => Vec::new(),
+        }
+    }
+}
+
+/// Runs the unit tests of the learner's own crate whose path is exactly
+/// `name`, and checks that one ran (R.11: a test you write).
+pub(crate) fn own_test(learner: &Path, name: &str) -> bool {
+    let manifest = learner.join("Cargo.toml").display().to_string();
+    let args = ["test", "--manifest-path", &manifest, "--lib", "--", "--exact", name];
+    println!("$ cargo {}", args.join(" "));
+    let out = Command::new("cargo").args(args).output().unwrap_or_else(|e| fail(format!("cargo: {e}")));
+    print!("{}", String::from_utf8_lossy(&out.stdout));
+    eprint!("{}", String::from_utf8_lossy(&out.stderr));
+    let ran = String::from_utf8_lossy(&out.stdout).contains("test result: ok. 1 passed");
+    if out.status.success() && !ran {
+        println!("no test named `{name}` in your crate");
+    }
+    out.status.success() && ran
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_package_name_and_profiles() {
+        let dir = std::env::temp_dir().join(format!("course-harness-test-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("Cargo.toml"),
+            "[package]\nname = \"my-crate\"\nversion = \"0.1.0\"\n\n[dependencies]\nname = \"x\"\n\n\
+             [profile.release]\nlto = \"fat\"\n\n[profile.bench]\ndebug = true\n\n[workspace]\n",
+        )
+        .unwrap();
+        assert_eq!(package_name(&dir), "my-crate");
+        assert_eq!(profiles(&dir), "[profile.release]\nlto = \"fat\"\n\n[profile.bench]\ndebug = true\n\n");
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

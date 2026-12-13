@@ -4,6 +4,17 @@
 //! sampling intervals), the same with 1 000 items on the written variable,
 //! and CreateMonitoredItems for 1 000 items. `cargo course scratch bench 28`.
 
+/// The directory of the crate under test: yours when `cargo course` runs
+/// these tests from outside it (`COURSE_CRATE_DIR`), the reference's in CI.
+macro_rules! crate_dir {
+    () => {
+        match option_env!("COURSE_CRATE_DIR") {
+            Some(d) => d,
+            None => env!("CARGO_MANIFEST_DIR"),
+        }
+    };
+}
+
 mod common;
 
 use common::{best_of, report, Row};
@@ -16,7 +27,7 @@ use std::time::Instant;
 macro_rules! serve {
     ($ua:ident) => {{
         use $ua::server::*;
-        let config_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("config");
+        let config_dir = Path::new(crate_dir!()).join("config");
         let store = $ua::reload::Store::open(&config_dir, $ua::address_space::ServerInfo::default()).unwrap();
         let pki_dir = std::env::temp_dir().join(format!("course-bench28-{}-{}", stringify!($ua), std::process::id()));
         let _ = std::fs::remove_dir_all(&pki_dir);
