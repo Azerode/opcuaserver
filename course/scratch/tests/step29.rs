@@ -4,6 +4,17 @@
 //! channel, Cancel, the Server methods GetMonitoredItems and ResendData,
 //! lifetimes over the network and the subscription diagnostics.
 
+/// The directory of the crate under test: yours when `cargo course` runs
+/// these tests from outside it (`COURSE_CRATE_DIR`), the reference's in CI.
+macro_rules! crate_dir {
+    () => {
+        match option_env!("COURSE_CRATE_DIR") {
+            Some(d) => d,
+            None => env!("CARGO_MANIFEST_DIR"),
+        }
+    };
+}
+
 use fastua::client::{service_result, skip_response_header, Client, MonitorSpec, Publish};
 use fastua::codec::Reader;
 use fastua::crypto::{Mode, Policy};
@@ -19,7 +30,7 @@ fn start(name: &str) -> (String, PathBuf) {
     let dir = std::env::temp_dir().join(format!("miniua-step29-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("config")).unwrap();
-    let demo = Path::new(env!("CARGO_MANIFEST_DIR")).join("config/demo.json");
+    let demo = Path::new(crate_dir!()).join("config/demo.json");
     std::fs::copy(demo, dir.join("config/demo.json")).unwrap();
     // Outside the configuration directory, whose JSON files are namespaces.
     let users = dir.join("users.json");

@@ -1,10 +1,10 @@
 # Solutions — Module 0, foundations
 
-[Statements](../modules/00-foundations.md) · `cargo course solution <id>` prints the reference code.
+[Statements](../modules/00-foundations.md) · The reference solution is the crate [`course/standalone/0/reference`](../standalone/0/reference/src/lib.rs), the crate you build in your own directory; its code is fastua's own (the links after each title point to it, and the text says where fastua has it).
 
 ## Solution 0.1
 
-**Good, Uncertain or Bad: the StatusCode severity** · [`is_good`](../../crates/fastua/src/types.rs#L679)
+**Good, Uncertain or Bad: the StatusCode severity** · [`is_good`](../../course/standalone/0/reference/src/status.rs#L9) (fastua: [`status::is_good`](../../crates/fastua/src/types.rs#L679))
 
 **Approach, step by step:**
 
@@ -22,7 +22,7 @@ How it works:
 - **One mask.** `0xC000_0000` is `1100 0000 …` in binary: it keeps bits 31 and 30, the severity, and clears the 30 others. The result is zero exactly when the severity is `00`, Good. The sub-code and the info bits cannot change the answer, which is why GoodNoData (`0x00A5_0000`) and a Good value with the "calculated" historian bit are both good.
 - **Precedence.** In Rust, `&` binds tighter than `==` (unlike C, where `code & MASK == 0` parses as `code & (MASK == 0)`), so no parentheses are needed. In C this line would be a classic bug.
 - **The other severities.** The repository does not need an `is_bad`: callers compare the masked value with `0x4000_0000` for Uncertain where they need it (see `Condition::evaluate` in `alarms.rs` and `is_uncertain` in `aggregates.rs`), and treat everything else as Bad, which also covers the reserved `11`.
-- **Who uses it.** The history and aggregate code decide with it whether a raw value counts as good data. The test `quality_aggregates` computes the DurationGood, DurationBad and PercentGood aggregates over values with mixed StatusCodes: with `is_good` wrong, the durations are wrong.
+- **Who uses it.** The history and aggregate code decide with it whether a raw value counts as good data. In fastua, the test `quality_aggregates` computes the DurationGood, DurationBad and PercentGood aggregates over values with mixed StatusCodes: with `is_good` wrong, the durations are wrong. The course's test tries every severity, with and without sub-codes and info bits.
 
 **Common mistakes:**
 
@@ -30,7 +30,7 @@ How it works:
 
 ## Solution 0.2
 
-**Reading bytes without trusting them** · [`Reader::take`](../../crates/fastua/src/codec.rs#L111), [`Reader::u8`](../../crates/fastua/src/codec.rs#L131), [`Reader::bool`](../../crates/fastua/src/codec.rs#L148)
+**Reading bytes without trusting them** · [`Reader::take`](../../course/standalone/0/reference/src/codec.rs#L26), [`Reader::u8`](../../course/standalone/0/reference/src/codec.rs#L36), [`Reader::bool`](../../course/standalone/0/reference/src/codec.rs#L46) (fastua: [`codec.rs`](../../crates/fastua/src/codec.rs#L111))
 
 **Approach, step by step:**
 
@@ -67,9 +67,9 @@ How it works:
 - **Check before slicing, without overflow.** The test is `n > self.remaining()`, not `self.pos + n > self.buf.len()`. The second form overflows when a hostile length makes `n` close to `usize::MAX` (a panic in debug builds, a wrap-around in release that lets the check pass and the slice panic). `remaining()` is `buf.len() - pos`, which cannot underflow because `pos` never passes the end. After the check, `self.pos + n <= buf.len()`, so the slice cannot panic either.
 - **The lifetime `'a`.** The return type is `&'a [u8]`: a slice of the original buffer, not of `self`. The caller can keep it after the next call to the reader, so decoding a string or a ByteString copies nothing; the request structures hold slices of the receive buffer. That is why `Reader<'a>` carries a lifetime at all.
 - **No partial advance.** On error, `pos` does not move, which makes the reader easy to reason about.
-- **`u8` on its own path.** `u8` could be `self.take(1).map(|s| s[0])`. The hand-written version does one comparison and one load; it is marked `#[inline(always)]` like `take`, because the NodeId and Variant decoders call it on every request.
+- **`u8` on its own path.** `u8` could be `self.take(1).map(|s| s[0])`. The hand-written version does one comparison and one load; in fastua it is marked `#[inline(always)]` like `take`, because the NodeId and Variant decoders call it on every request.
 - **Booleans.** UA Binary says a Boolean is one byte where 0 is false and any other value is true ([Part 6 §5.2.2](https://reference.opcfoundation.org/Core/Part6/v105/docs/5.2.2)). `v != 0` follows that: a client that sends `0x02` gets `true`, not an error.
-- **The rest.** `read_le!` generates `u16`, `i32`, `f64`… as `take(N)` then `from_le_bytes`. The `try_into().unwrap()` from slice to array cannot fail because `take` returned exactly `N` bytes, and the compiler removes it.
+- **The rest.** `i32` and `u32` (and, in fastua, the `read_le!` macro that generates `u16`, `i32`, `f64`…) are `take(N)` then `from_le_bytes`. The `try_into().unwrap()` from slice to array cannot fail because `take` returned exactly `N` bytes, and the compiler removes it.
 
 **Common mistakes:**
 
@@ -77,7 +77,7 @@ How it works:
 
 ## Solution 0.3
 
-**Writing bytes, strings and null** · [`Writer::u8`](../../crates/fastua/src/codec.rs#L498), [`Writer::bool`](../../crates/fastua/src/codec.rs#L508), [`Writer::bytes`](../../crates/fastua/src/codec.rs#L549), [`Writer::string`](../../crates/fastua/src/codec.rs#L567)
+**Writing bytes, strings and null** · [`Writer::u8`](../../course/standalone/0/reference/src/codec.rs#L88), [`Writer::bool`](../../course/standalone/0/reference/src/codec.rs#L93), [`Writer::bytes`](../../course/standalone/0/reference/src/codec.rs#L98), [`Writer::string`](../../course/standalone/0/reference/src/codec.rs#L109) (fastua: [`codec.rs`](../../crates/fastua/src/codec.rs#L498))
 
 **Approach, step by step:**
 
@@ -112,8 +112,8 @@ pub fn string(&mut self, s: &str) {
 How it works:
 
 - **`bool as u8`** is `0` or `1` by definition in Rust, which is what the specification asks an encoder to write.
-- **Null is a length.** `None` becomes the `Int32` `-1` with no bytes after it; `Some(&[])` becomes length `0`. Keeping the two apart matters: a client may treat a null string and an empty one differently, and `variants_roundtrip` checks that a null string survives a round trip.
-- **Strings are bytes.** A Rust `&str` is already valid UTF-8, so `string` writes `s.as_bytes()` with the **byte** length, not the character count. `Writer::str(Option<&str>)` is the nullable variant; `string` exists because most strings the server writes (URIs, names) are never null.
+- **Null is a length.** `None` becomes the `Int32` `-1` with no bytes after it; `Some(&[])` becomes length `0`. Keeping the two apart matters: a client may treat a null string and an empty one differently, and the test `null_empty_and_full_byte_strings` checks both.
+- **Strings are bytes.** A Rust `&str` is already valid UTF-8, so `string` writes `s.as_bytes()` with the **byte** length, not the character count. fastua's `Writer::str(Option<&str>)` is the nullable variant; `string` exists because most strings the server writes (URIs, names) are never null.
 - **`b.len() as i32`.** The cast would wrap for a slice over 2 GiB. No value the server encodes comes near that size, so the code does not pay for a check here.
 - **Reuse.** `raw` is `extend_from_slice`, one capacity check and one copy. Building `bytes` on `i32` and `raw`, and `string` on `bytes`, keeps a single place that knows the layout.
 
@@ -123,7 +123,7 @@ How it works:
 
 ## Solution 0.4
 
-**A GUID, from text to wire and back** · [`parse_guid`](../../crates/fastua/src/types.rs#L140), [`format_guid`](../../crates/fastua/src/types.rs#L159)
+**A GUID, from text to wire and back** · [`parse_guid`](../../course/standalone/0/reference/src/guid.rs#L4), [`format_guid`](../../course/standalone/0/reference/src/guid.rs#L23) (fastua: [`types.rs`](../../crates/fastua/src/types.rs#L140))
 
 **Approach, step by step:**
 
@@ -165,7 +165,7 @@ How it works:
 - **Hex pairs.** `chunks(2)` gives the 16 pairs of digits; `from_str_radix(s, 16)` accepts upper and lower case. `from_utf8` cannot fail on ASCII, but a non-ASCII byte in the input fails here or in `from_str_radix`, and `?` turns any failure into `None`.
 - **Reordering.** `raw` holds the bytes in text order. `Data1`, `Data2` and `Data3` are integers written most significant digit first in the text, but little-endian on the wire, so their bytes are reversed: `09 08 7e 75` becomes `75 7e 08 09`. `Data4` is a byte array and keeps its order.
 - **Formatting** is the same permutation backwards, one `{:02x}` per byte (two lower-case hex digits, zero-padded). Reading `g[3], g[2], g[1], g[0]` first undoes the reversal of `Data1`.
-- **Why store the wire layout.** The binary codec decodes a GUID with `take(16)` and encodes it with one copy; GUIDs on the wire are far more frequent than GUIDs in text. The test `parse_node_ids` checks that `ns=1;g=09087e75-…` survives parse and display; `builtins_round_trip` checks a GUID through JSON, binary and back.
+- **Why store the wire layout.** The binary codec decodes a GUID with `take(16)` and encodes it with one copy; GUIDs on the wire are far more frequent than GUIDs in text. The course's tests check the example in both directions, a round trip of 51 GUIDs and the malformed forms; in fastua, `parse_node_ids` checks that `ns=1;g=09087e75-…` survives parse and display.
 
 **Common mistakes:**
 
@@ -173,7 +173,7 @@ How it works:
 
 ## Solution 0.5
 
-**Base64 by hand** · [`decode_base64`](../../crates/fastua/src/types.rs#L167), [`encode_base64`](../../crates/fastua/src/json.rs#L1105)
+**Base64 by hand** · [`decode_base64`](../../course/standalone/0/reference/src/base64.rs#L4), [`encode_base64`](../../course/standalone/0/reference/src/base64.rs#L38) (fastua: [`types.rs`](../../crates/fastua/src/types.rs#L167) and [`json.rs`](../../crates/fastua/src/json.rs#L1105))
 
 **Approach, step by step:**
 
@@ -235,10 +235,10 @@ How it works:
 
 - **The 24-bit group.** Both directions gather one group in the low 24 bits of a `u32`. Character `i` of the group (0 to 3) is the 6 bits at shift `18 - 6 * i`: 18, 12, 6, 0. Byte `j` (0 to 2) is the 8 bits at shift `16 - 8 * j`.
 - **Decoding the alphabet.** `val` maps a character to its 6-bit value with ranges instead of a 256-entry table; any other character, including whitespace, makes the whole decode `None` through `?`.
-- **Padding and short groups.** The decoder drops every `=` first, then the last chunk may hold 2, 3 or 4 characters, which carry 1, 2 or 3 bytes (12, 18 or 24 bits, of which 8, 16 or 24 are data). One character alone is 6 bits and cannot make a byte, hence the `n < 2` error. The test `parse_node_ids` decodes `b=AQID` to `[1, 2, 3]`.
-- **Encoding the tail.** For the last chunk of 1 or 2 bytes, the missing bytes count as 0 (`get(..).unwrap_or(&0)`), and only `c.len() + 1` characters are real: 2 for one byte, 3 for two. The rest are `=`, so the output length is always a multiple of 4, as the JSON encoding expects. `builtins_round_trip` checks `AAECAwQ=`, five bytes with one padding character.
+- **Padding and short groups.** The decoder drops every `=` first, then the last chunk may hold 2, 3 or 4 characters, which carry 1, 2 or 3 bytes (12, 18 or 24 bits, of which 8, 16 or 24 are data). One character alone is 6 bits and cannot make a byte, hence the `n < 2` error. The test `refuses_what_is_not_base64` checks it; in fastua, `parse_node_ids` decodes `b=AQID` to `[1, 2, 3]`.
+- **Encoding the tail.** For the last chunk of 1 or 2 bytes, the missing bytes count as 0 (`get(..).unwrap_or(&0)`), and only `c.len() + 1` characters are real: 2 for one byte, 3 for two. The rest are `=`, so the output length is always a multiple of 4, as the JSON encoding expects. The tests check `AAECAwQ=`, five bytes with one padding character, and a round trip of every length from 0 to 255 bytes.
 - **Capacity.** `div_ceil(3) * 4` is the exact output size, so the `String` never reallocates. The decoder's `len * 3 / 4` is an upper bound for the same reason.
-- **Two files.** The decoder lives in `types.rs` because the textual NodeId, the PEM reader of `pki.rs` and the password hashes of `users.rs` need it; the encoder lives in `json.rs`, its only user (ByteStrings, binary ExtensionObject bodies and opaque NodeIds in JSON). The `Display` of a NodeId does not need it: it prints an opaque identifier as its length. The project has no base64 dependency: forty lines did not justify one.
+- **Two files in fastua.** The decoder lives in `types.rs` because the textual NodeId, the PEM reader of `pki.rs` and the password hashes of `users.rs` need it; the encoder lives in `json.rs`, its only user (ByteStrings, binary ExtensionObject bodies and opaque NodeIds in JSON). The `Display` of a NodeId does not need it: it prints an opaque identifier as its length. The project has no base64 dependency: forty lines did not justify one.
 
 **Common mistakes:**
 

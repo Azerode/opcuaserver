@@ -4,6 +4,17 @@
 //! index ranges and timestamps decoded from the wire; Publish and
 //! Republish, with the connection thread driving the engine of step 27.
 
+/// The directory of the crate under test: yours when `cargo course` runs
+/// these tests from outside it (`COURSE_CRATE_DIR`), the reference's in CI.
+macro_rules! crate_dir {
+    () => {
+        match option_env!("COURSE_CRATE_DIR") {
+            Some(d) => d,
+            None => env!("CARGO_MANIFEST_DIR"),
+        }
+    };
+}
+
 use fastua::client::{service_result, skip_response_header, Client, MonitorSpec, Publish};
 use fastua::codec::{Reader, Writer};
 use fastua::crypto::{Mode, Policy};
@@ -16,7 +27,7 @@ fn temp_config(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("miniua-step28-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let demo = Path::new(env!("CARGO_MANIFEST_DIR")).join("config/demo.json");
+    let demo = Path::new(crate_dir!()).join("config/demo.json");
     std::fs::copy(demo, dir.join("demo.json")).unwrap();
     dir
 }

@@ -2,6 +2,17 @@
 //! stores, validity periods, key usage, revocation lists, user
 //! certificates, and a server that only talks to clients it trusts.
 
+/// The directory of the crate under test: yours when `cargo course` runs
+/// these tests from outside it (`COURSE_CRATE_DIR`), the reference's in CI.
+macro_rules! crate_dir {
+    () => {
+        match option_env!("COURSE_CRATE_DIR") {
+            Some(d) => d,
+            None => env!("CARGO_MANIFEST_DIR"),
+        }
+    };
+}
+
 use aws_lc_rs::encoding::AsDer;
 use miniua::pki::{generate_self_signed, hex, inspect, split_chain, Pki, TrustStore};
 use miniua::types::status::*;
@@ -353,7 +364,7 @@ fn users_have_their_own_store() {
 fn the_server_talks_to_trusted_clients_only() {
     use miniua::server::{Server, ServerConfig};
     let root = tmp("server");
-    let config_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("config");
+    let config_dir = Path::new(crate_dir!()).join("config");
     let info = miniua::address_space::ServerInfo { application_uri: "urn:test:step24".into(), ..Default::default() };
     let store = miniua::reload::Store::open(&config_dir, info).unwrap();
     let pki = Pki::open(&root, "urn:test:step24", "localhost", false).unwrap();

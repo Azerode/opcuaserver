@@ -4,6 +4,17 @@
 //! two sessions, the Server method GetMonitoredItems, and ResendData up to
 //! the notification of the 1 000 values. `cargo course scratch bench 29`.
 
+/// The directory of the crate under test: yours when `cargo course` runs
+/// these tests from outside it (`COURSE_CRATE_DIR`), the reference's in CI.
+macro_rules! crate_dir {
+    () => {
+        match option_env!("COURSE_CRATE_DIR") {
+            Some(d) => d,
+            None => env!("CARGO_MANIFEST_DIR"),
+        }
+    };
+}
+
 mod common;
 
 use common::{best_of, ns_per_op, report, Row};
@@ -15,7 +26,7 @@ use std::path::Path;
 macro_rules! serve {
     ($ua:ident) => {{
         use $ua::server::*;
-        let config_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("config");
+        let config_dir = Path::new(crate_dir!()).join("config");
         let store = $ua::reload::Store::open(&config_dir, $ua::address_space::ServerInfo::default()).unwrap();
         let pki_dir = std::env::temp_dir().join(format!("course-bench29-{}-{}", stringify!($ua), std::process::id()));
         let _ = std::fs::remove_dir_all(&pki_dir);

@@ -11,7 +11,15 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
-const BIN: &str = env!("CARGO_BIN_EXE_miniua");
+/// The binary under test: yours when `cargo course` runs these tests from
+/// outside your crate (`COURSE_CRATE_BIN`), the reference's in CI.
+const BIN: &str = match option_env!("COURSE_CRATE_BIN") {
+    Some(b) => b,
+    None => match option_env!("CARGO_BIN_EXE_miniua") {
+        Some(b) => b,
+        None => panic!("no binary to test: run the tests with `cargo course scratch check`"),
+    },
+};
 
 fn temp_dir(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("miniua-step37-{name}-{}", std::process::id()));

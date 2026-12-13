@@ -85,7 +85,14 @@ These are the names of fastua's own [`Reader`](../../../crates/fastua/src/codec.
 
 ### Task 1.1 — Create the crate
 
-Run `cargo course scratch new` from the repository. It creates `../miniua` with a `Cargo.toml` (package `miniua`, fastua as a dev-dependency) and an empty `src/lib.rs`. Declare the module in `src/lib.rs`:
+Start from an empty directory, anywhere (next to the repository is the default the tool looks at):
+
+```sh
+mkdir miniua && cd miniua
+cargo init --lib --edition 2021
+```
+
+That is the whole project: a `Cargo.toml` and a `src/lib.rs`. The tests of the course are not in it; `cargo course scratch check 1 ../miniua`, run from the repository, compiles them against your crate from outside ([How it works](../README.md#how-it-works)). (`cargo course scratch new` runs the same `cargo init` for you.) Replace the content of `src/lib.rs` with the module declaration:
 
 ```rust
 pub mod codec;
@@ -93,7 +100,7 @@ pub mod codec;
 
 and create `src/codec.rs`.
 
-**Why it matters:** the tests import `miniua::codec::...`; the crate name and the module path are part of the contract.
+**Why it matters:** the tests import `miniua::codec::...`: the tool gives your crate the name `miniua` whatever its package name, and the module path is part of the contract.
 
 ### Task 1.2 — The Writer ★☆☆
 

@@ -1,13 +1,13 @@
 # Module 0 — Foundations
 
-This module is for readers who know some programming but have never met OPC UA, have not written a network protocol, or have only heard of the cryptography it uses. It gives the notions that the other modules take for granted, points to the Rust you need, and ends with five warm-up exercises on small functions of the repository. If you already know all of it, skim the [map of the code](#6-a-map-of-the-code) and go to module 1.
+This module is for readers who know some programming but have never met OPC UA, have not written a network protocol, or have only heard of the cryptography it uses. It gives the notions that the other modules take for granted, points to the Rust you need, and ends with five warm-up exercises that you do in a crate of your own, started with `cargo init` in any directory: they need nothing from this repository but its tests. If you already know all of it, skim the [map of the code](#6-a-map-of-the-code) and go to module 1.
 
 | | |
 |---|---|
 | **Specification** | [Part 1](https://reference.opcfoundation.org/Core/Part1/v105/docs/) (overview and concepts), [Part 6 §5.2](https://reference.opcfoundation.org/Core/Part6/v105/docs/5.2) (UA Binary) |
 | **Code** | [`codec.rs`](../../crates/fastua/src/codec.rs), [`types.rs`](../../crates/fastua/src/types.rs), [`json.rs`](../../crates/fastua/src/json.rs) |
 | **Documentation** | [Glossary and OPC UA primer](../../docs/glossary.md), [Architecture](../../docs/architecture.md) |
-| **Exercises** | 0.1 to 0.5 · [solutions](../solutions/00-foundations.md) |
+| **Exercises** | 0.1 to 0.5, in your own crate (`cargo init --lib`) · [solutions](../solutions/00-foundations.md) · [reference crate](../standalone/0/reference/src/lib.rs) |
 | **Prerequisite** | [Module R](R-rust.md), or some Rust |
 
 ## Learning goals
@@ -18,11 +18,11 @@ After this module you can:
 - read a hexadecimal dump and find in it a little-endian integer, a float, a UTF-8 string and a GUID;
 - explain why a TCP protocol needs framing, and what a thread per connection means;
 - tell apart a hash, a MAC, a cipher, a signature and a key exchange, and say what each one protects against;
-- find your way in the source tree, and run an exercise with `cargo course`.
+- find your way in fastua's source tree, and check an exercise of your own crate with `cargo course`.
 
 ## 1. The Rust you need
 
-If you do not know Rust yet, do [module R, Rust for this course](R-rust.md) first: it teaches all of the following with the repository's code. Otherwise, check that you can read and write the following. Each point names the chapter of [The Rust Programming Language](https://doc.rust-lang.org/book/) (the "Rust Book") where it is taught.
+If you do not know Rust yet, do [module R, Rust for this course](R-rust.md) first: it teaches all of the following, in a crate of your own. Otherwise, check that you can read and write the following. Each point names the chapter of [The Rust Programming Language](https://doc.rust-lang.org/book/) (the "Rust Book") where it is taught.
 
 | Notion | Where fastua uses it | Rust Book chapter |
 |---|---|---|
@@ -161,18 +161,25 @@ The whole server is one crate, [`crates/fastua`](../../crates/fastua). The table
 
 `client/` is a minimal client used by the tests and benchmarks; `cli.rs` reads the command line and `main.rs` starts the server. The end-to-end tests in [`crates/fastua/tests`](../../crates/fastua/tests) start a real server and talk to it.
 
-To get started: build with `cargo build --release`, run `cargo test -p fastua` once to see everything pass, then try `cargo course list` and read the [course README](../README.md#how-an-exercise-works).
+To get started with fastua: build with `cargo build --release`, run `cargo test -p fastua` once to see everything pass, then try `cargo course list` and read the [course README](../README.md#how-an-exercise-works). The exercises of this module do not need any of that: they are written in a crate of your own (section 7).
 
 ## 7. Exercises
 
-These warm-ups are small functions that the rest of the server relies on. Blanking them breaks a lot of tests at once, which is normal: only the tests named under "Validate" matter for the exercise.
+These warm-ups are the small functions that a server's encoder relies on. You write them in **a crate of your own**, in any directory, with no dependency and nothing from this repository:
+
+```sh
+mkdir foundations && cd foundations
+cargo init --lib
+```
+
+Each exercise names the file to create in `src/`, gives the code around the functions you write (with `todo!()` where your code goes), and the module to declare in `src/lib.rs` (replace the example function that `cargo init` wrote there). The tests stay in this repository ([`course/standalone/0/tests`](../standalone/0/tests)); from the repository, the course tool runs them against your crate from outside, under the name `foundations`:
 
 ```bash
-cargo course start 0.1
-# … write the code …
-cargo course check 0.1
-cargo course reset 0.1   # put the original back
+cargo course check 0.1 ../foundations    # ../foundations is your crate
+cargo course solution 0.1                # where the reference solution is
 ```
+
+`check` writes a small test package in the repository's `target/course-harness/foundations/` that depends on your crate by path, and runs `cargo test` on it; nothing is copied into your crate. With no directory, it looks for `foundations` next to the repository; installed with `cargo install --path course/tool`, `fastua-course check 0.1` checks the crate of the current directory. Module R, section 1, explains the same mechanism in more detail.
 
 ### Concepts and exercises
 
@@ -195,16 +202,26 @@ Each concept of this module and the exercises where you write its code.
 
 ### Exercise 0.1
 
-**Good, Uncertain or Bad: the StatusCode severity** · ★☆☆ · `types.rs`
+**Good, Uncertain or Bad: the StatusCode severity** · ★☆☆ · `src/status.rs`
 
-Write `status::is_good(code: u32) -> bool`, which says whether a StatusCode has the severity Good (section 2.1). One line is enough. `Uncertain` and `Bad` codes, and codes with the reserved severity `11`, are not good; the sub-code and the low 16 bits must not change the answer (`0x00A5_0000`, GoodNoData, is good).
+Create `src/status.rs` (and `pub mod status;` in `src/lib.rs`):
 
-**Why it matters.** Every value the server returns carries a StatusCode, and many decisions depend only on its severity: an aggregate counts good values, an alarm ignores bad ones, a client knows whether to trust a reading. A wrong test here silently changes all of those.
+```rust
+pub const GOOD: u32 = 0;
+pub const GOOD_NO_DATA: u32 = 0x00A5_0000;
+pub const UNCERTAIN: u32 = 0x4000_0000;
+pub const BAD: u32 = 0x8000_0000;
 
-**Before you start**, read:
+pub fn is_good(code: u32) -> bool {
+    todo!()
+}
+```
 
-- section 2.1 (hexadecimal, masks and shifts) and the StatusCode layout in section 5: the severity is the top two bits, `00` Good, `01` Uncertain, `10` Bad, `11` reserved;
-- the other functions of `mod status` in `types.rs`, which use the same mask.
+Write `is_good(code: u32) -> bool`, which says whether a StatusCode has the severity Good (section 2.1). One line is enough. `Uncertain` and `Bad` codes, and codes with the reserved severity `11`, are not good; the sub-code and the low 16 bits must not change the answer (`0x00A5_0000`, GoodNoData, is good).
+
+**Why it matters.** Every value a server returns carries a StatusCode, and many decisions depend only on its severity: an aggregate counts good values, an alarm ignores bad ones, a client knows whether to trust a reading. A wrong test here silently changes all of those. fastua's version is [`status::is_good`](../../crates/fastua/src/types.rs#L679).
+
+**Before you start**, read section 2.1 (hexadecimal, masks and shifts) and the StatusCode layout in section 5: the severity is the top two bits, `00` Good, `01` Uncertain, `10` Bad, `11` reserved.
 
 **Pitfalls:**
 
@@ -213,64 +230,170 @@ Write `status::is_good(code: u32) -> bool`, which says whether a StatusCode has 
 
 **When you are done.** Check by hand: `is_good(0x00A5_0000)` is true, `is_good(0x4000_0000)` and `is_good(0x8000_0000)` are false.
 
-Validate: `cargo test -p fastua --lib aggregates::tests::quality_aggregates`
+Validate: `cargo course check 0.1 ../foundations` (tests: [`f01.rs`](../standalone/0/tests/f01.rs))
 
 ### Exercise 0.2
 
-**Reading bytes without trusting them** · ★☆☆ · `codec.rs`
+**Reading bytes without trusting them** · ★☆☆ · `src/codec.rs`
 
-A [`Reader`](../../crates/fastua/src/codec.rs#L28) holds a buffer `buf: &'a [u8]` and a position `pos`. Write:
+Create `src/codec.rs` (and `pub mod codec;`). It is the start of a UA Binary reader and writer; 0.2 writes three functions of the reader, 0.3 four of the writer:
 
-- `Reader::take(n)`, which returns the next `n` bytes as a slice **borrowed from the buffer** (`&'a [u8]`, not tied to `&mut self`) and advances `pos`, or `Err(DecodeError)` if fewer than `n` bytes remain. `Reader::remaining()` exists. It must not panic for any `n`, including `usize::MAX`.
+```rust
+/// The message is truncated or malformed.
+#[derive(Debug, PartialEq, Eq)]
+pub struct DecodeError;
+
+pub type DResult<T> = Result<T, DecodeError>;
+
+/// Reads values from a received message, front to back.
+pub struct Reader<'a> {
+    buf: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> Reader<'a> {
+    pub fn new(buf: &'a [u8]) -> Reader<'a> {
+        Reader { buf, pos: 0 }
+    }
+
+    /// How many bytes are left.
+    pub fn remaining(&self) -> usize {
+        self.buf.len() - self.pos
+    }
+
+    // Exercise 0.2.
+    pub fn take(&mut self, n: usize) -> DResult<&'a [u8]> {
+        todo!()
+    }
+
+    // Exercise 0.2.
+    pub fn u8(&mut self) -> DResult<u8> {
+        todo!()
+    }
+
+    // Exercise 0.2.
+    pub fn bool(&mut self) -> DResult<bool> {
+        todo!()
+    }
+
+    /// A little-endian Int32, built on `take`.
+    pub fn i32(&mut self) -> DResult<i32> {
+        Ok(i32::from_le_bytes(self.take(4)?.try_into().unwrap()))
+    }
+
+    /// A little-endian UInt32.
+    pub fn u32(&mut self) -> DResult<u32> {
+        Ok(u32::from_le_bytes(self.take(4)?.try_into().unwrap()))
+    }
+}
+
+/// Appends values to a message being built.
+#[derive(Default)]
+pub struct Writer {
+    buf: Vec<u8>,
+}
+
+impl Writer {
+    pub fn new() -> Writer {
+        Writer::default()
+    }
+
+    /// Bytes as they are.
+    pub fn raw(&mut self, b: &[u8]) {
+        self.buf.extend_from_slice(b);
+    }
+
+    /// A little-endian Int32.
+    pub fn i32(&mut self, v: i32) {
+        self.raw(&v.to_le_bytes());
+    }
+
+    /// What has been written.
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.buf
+    }
+
+    // Exercise 0.3.
+    pub fn u8(&mut self, v: u8) {
+        todo!()
+    }
+
+    // Exercise 0.3.
+    pub fn bool(&mut self, v: bool) {
+        todo!()
+    }
+
+    // Exercise 0.3.
+    pub fn bytes(&mut self, b: Option<&[u8]>) {
+        todo!()
+    }
+
+    // Exercise 0.3.
+    pub fn string(&mut self, s: &str) {
+        todo!()
+    }
+}
+```
+
+A `Reader` holds a buffer `buf: &'a [u8]` and a position `pos`. Write:
+
+- `Reader::take(n)`, which returns the next `n` bytes as a slice **borrowed from the buffer** (`&'a [u8]`, not tied to `&mut self`) and advances `pos`, or `Err(DecodeError)` if fewer than `n` bytes remain. It must not panic for any `n`, including `usize::MAX`, and a failed `take` must not move the position.
 - `Reader::u8()`, which reads one byte.
 - `Reader::bool()`: a Boolean is one byte, where 0 is false and any other value is true.
 
-Then read the `read_le!` macro at the top of the file: every integer and float reader is built on `take`.
+Then read `i32` and `u32`: every integer and float reader is built on `take`. (fastua generates them all with a macro, `read_le!`, in [`codec.rs`](../../crates/fastua/src/codec.rs).)
 
-**Why it matters.** Everything the server reads from the network goes through `take`. If it trusted a length sent by a client, a few bytes could make the server read past its buffer or allocate gigabytes. Writing it correctly once protects every decoder built on top of it.
+**Why it matters.** Everything a server reads from the network goes through `take`. If it trusted a length sent by a client, a few bytes could make the server read past its buffer or allocate gigabytes. Writing it correctly once protects every decoder built on top of it.
 
-**Before you start**, read:
-
-- section 2.2 (integer sizes) and section 1 (`Option`, `Result`, slices);
-- the `Reader` struct and `remaining()` in `codec.rs`, and the `read_le!` macro just below, which shows how `take` is used.
+**Before you start**, read section 2.2 (integer sizes) and the Rust of section 1 (`Option`, `Result`, slices).
 
 **Pitfalls:**
 
 - Computing `self.pos + n` before checking it: with `n = usize::MAX` the addition overflows (a panic in debug builds). Compare `n` with `remaining()` instead.
-- Returning `&self.buf[..]` with the lifetime of `&mut self` instead of `'a`: the slice could then not be kept after the next read; take the slice from `self.buf` (which is `&'a [u8]`), not through `self`.
+- Returning a slice with the lifetime of `&mut self` instead of `'a`: the slice could then not be kept after the next read (the test `the_slice_outlives_the_reader` does). Take the slice from `self.buf` (which is `&'a [u8]`), not through `self`.
 - Treating only `1` as true in `bool`: the specification says any non-zero byte is true.
 
-Validate: `cargo test -p fastua --lib codec::tests::variants_roundtrip` and `codec::tests::hostile_lengths_rejected`
+Validate: `cargo course check 0.2 ../foundations` (tests: [`f02.rs`](../standalone/0/tests/f02.rs))
 
 ### Exercise 0.3
 
-**Writing bytes, strings and null** · ★☆☆ · `codec.rs`
+**Writing bytes, strings and null** · ★☆☆ · `src/codec.rs`
 
-A [`Writer`](../../crates/fastua/src/codec.rs#L462) appends to a `Vec<u8>`. Write:
+The `Writer` of 0.2's `codec.rs` appends to a `Vec<u8>`. Write:
 
 - `Writer::u8(v)` and `Writer::bool(v)` (true is written as `1`);
 - `Writer::bytes(b: Option<&[u8]>)`: a null ByteString (`None`) is the length `-1`; otherwise the `Int32` length, then the bytes. `Writer::i32` and `Writer::raw` exist.
-- `Writer::string(s: &str)`, for a string that is never null.
+- `Writer::string(s: &str)`, for a string that is never null: a String is UTF-8 bytes with the same length prefix.
 
 **Why it matters.** The Writer builds every response. A ByteString or String written with a wrong length makes the client read the rest of the message shifted by a few bytes, and the error appears far from its cause. Null versus empty is a classic interoperability bug: `-1` and `0` mean different things.
 
-**Before you start**, read:
-
-- section 2.4 (strings, byte strings and null);
-- the `Writer` struct, `Writer::i32` and `Writer::raw` in `codec.rs`.
+**Before you start**, read section 2.4 (strings, byte strings and null).
 
 **Pitfalls:**
 
 - Writing an empty ByteString (`Some(&[])`) as `-1`: it must be length `0`; only `None` is `-1`.
 - Writing the length as `usize` (8 bytes): the wire length is an `Int32` (4 bytes).
+- Writing the number of characters instead of the number of bytes: `"héllo"` is 5 characters and 6 bytes; `str::len` gives bytes.
 
-Validate: `cargo test -p fastua --lib codec::tests::variants_roundtrip` and `codec::tests::data_value_roundtrip`
+Validate: `cargo course check 0.3 ../foundations` (tests: [`f03.rs`](../standalone/0/tests/f03.rs))
 
 ### Exercise 0.4
 
-**A GUID, from text to wire and back** · ★★☆ · `types.rs`
+**A GUID, from text to wire and back** · ★★☆ · `src/guid.rs`
 
-Write `parse_guid(text: &str) -> Option<[u8; 16]>` and `format_guid(g: &[u8; 16]) -> String` (section 2.6).
+Create `src/guid.rs` (and `pub mod guid;`):
+
+```rust
+pub fn parse_guid(text: &str) -> Option<[u8; 16]> {
+    todo!()
+}
+
+pub fn format_guid(g: &[u8; 16]) -> String {
+    todo!()
+}
+```
+
+Write the two functions (section 2.6):
 
 - `parse_guid` accepts the 36-character form with dashes (`09087e75-8e5e-499b-954f-f2a9603db28a`), upper or lower case hex, and returns the 16 bytes in **wire order**: the first three groups reversed byte by byte, the last two as written. Return `None` unless the text is 36 characters long and has exactly 32 hex digits once the dashes are removed. Braces (`{…}`) and the form without dashes are not accepted; you do not need to check where the dashes are.
 - `format_guid` does the reverse: lower-case hex in groups of 8-4-4-4-12 separated by dashes.
@@ -287,23 +410,38 @@ Write `parse_guid(text: &str) -> Option<[u8; 16]>` and `format_guid(g: &[u8; 16]
 - Reversing all 16 bytes, or none: only the first 4, the next 2 and the next 2 are reversed.
 - Checking only the digit count: a 40-character string with 8 dashes would pass. Check the total length (36) too.
 - Formatting with `{:x}` instead of `{:02x}`: a byte below 16 would lose its leading zero.
+- Slicing the text by byte positions without checking it is ASCII: `&text[0..2]` panics if it cuts a multi-byte character. Work on `text.bytes()`.
 
 **When you are done.** Test with the example of the statement: its wire bytes start with `75 7e 08 09`.
 
-Validate: `cargo test -p fastua --lib types::tests::parse_node_ids` and `json::tests::builtins_round_trip`
+Validate: `cargo course check 0.4 ../foundations` (tests: [`f04.rs`](../standalone/0/tests/f04.rs))
 
 ### Exercise 0.5
 
-**Base64 by hand** · ★★☆ · `types.rs`, `json.rs`
+**Base64 by hand** · ★★☆ · `src/base64.rs`
 
-Write `decode_base64(text: &str) -> Option<Vec<u8>>` in `types.rs` and `encode_base64(b: &[u8]) -> String` in `json.rs` (section 2.5), with the standard alphabet and `=` padding.
+Create `src/base64.rs` (and `pub mod base64;`):
+
+```rust
+const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+pub fn encode_base64(b: &[u8]) -> String {
+    todo!()
+}
+
+pub fn decode_base64(text: &str) -> Option<Vec<u8>> {
+    todo!()
+}
+```
+
+Write the two functions (section 2.5), with the standard alphabet and `=` padding:
 
 - `encode_base64` must produce the padded form: `[0, 1, 2, 3, 4]` gives `AAECAwQ=`.
-- `decode_base64` returns `None` for a character outside the alphabet, and for an input whose last group has a single character (6 bits cannot make a byte).
+- `decode_base64` accepts the padded and the unpadded forms, and returns `None` for a character outside the alphabet, and for an input whose last group has a single character (6 bits cannot make a byte).
 
 Hints: work on groups of 3 bytes and 4 characters, and gather each group in a `u32` with shifts; `slice::chunks` gives the groups and the shorter last one.
 
-**Why it matters.** ByteStrings travel as base64 in JSON (module 14) and in textual opaque NodeIds (`b=…`), and PEM certificates and password hashes are base64 too. The project has no base64 dependency, so this is the one implementation everything uses.
+**Why it matters.** ByteStrings travel as base64 in JSON (module 14) and in textual opaque NodeIds (`b=…`), and PEM certificates and password hashes are base64 too. fastua has no base64 dependency: its own two functions are what everything uses.
 
 **Before you start**, read:
 
@@ -312,16 +450,16 @@ Hints: work on groups of 3 bytes and 4 characters, and gather each group in a `u
 
 **Pitfalls:**
 
-- Forgetting the padding in `encode_base64`: the JSON tests expect `AAECAwQ=`, not `AAECAwQ`.
+- Forgetting the padding in `encode_base64`: the tests expect `AAECAwQ=`, not `AAECAwQ`.
 - Accepting a last group of one character in `decode_base64`: 6 bits cannot make a byte; return `None`.
 - Pushing three bytes for every group when decoding: a last group of 2 characters gives 1 byte, of 3 characters 2 bytes.
 
-Validate: `cargo test -p fastua --lib types::tests::parse_node_ids` and `json::tests::builtins_round_trip`
+Validate: `cargo course check 0.5 ../foundations` (tests: [`f05.rs`](../standalone/0/tests/f05.rs))
 
 ## Going further
 
 - Decode by hand the bytes `0C 00 00 00 68 C3 A9 6C 6C 6F 20 77 6F 72 6C 64`. How many characters, how many bytes? What would `FF FF FF FF` mean in their place?
 - Why can `Reader::take` return a slice that outlives the `&mut self` borrow? What would the decoder have to do if it returned `&[u8]` tied to `self`?
-- `u8::from_str_radix` accepts a leading `+`. Does `parse_guid` accept a string that is not a GUID because of it? Does it check where the dashes are? Do these leniencies matter for a server?
-- `decode_base64` ignores `=` wherever it appears. Find an input it accepts that RFC 4648 rejects. Is it worth rejecting?
+- `u8::from_str_radix` accepts a leading `+`. Does your `parse_guid` accept a string that is not a GUID because of it? Does it check where the dashes are? Do these leniencies matter for a server?
+- Does your `decode_base64` accept `=` in the middle of the text? Find an input it accepts that RFC 4648 rejects. Is it worth rejecting?
 - A thread per connection costs a stack (a few hundred KB of address space) and a kernel task. At what number of clients would you change the design, and what would you measure first?

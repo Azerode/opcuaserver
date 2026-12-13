@@ -3,6 +3,17 @@
 //! RSA-OAEP with SHA-1 or SHA-256, PKCS#1 v1.5 or PSS signatures, padding
 //! for keys above 2048 bits, and secure channels with each policy.
 
+/// The directory of the crate under test: yours when `cargo course` runs
+/// these tests from outside it (`COURSE_CRATE_DIR`), the reference's in CI.
+macro_rules! crate_dir {
+    () => {
+        match option_env!("COURSE_CRATE_DIR") {
+            Some(d) => d,
+            None => env!("CARGO_MANIFEST_DIR"),
+        }
+    };
+}
+
 use aws_lc_rs::cipher::{EncryptingKey, EncryptionContext, UnboundCipherKey, AES_128, AES_256};
 use aws_lc_rs::encoding::AsDer;
 use aws_lc_rs::iv::FixedLength;
@@ -271,7 +282,7 @@ fn temp(name: &str) -> PathBuf {
 /// the certificate store at `pki_root`; returns its address and certificate.
 fn start(pki_root: &Path, endpoints: Vec<(Policy, Mode)>) -> (String, Vec<u8>) {
     use miniua::server::{Server, ServerConfig};
-    let config_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("config");
+    let config_dir = Path::new(crate_dir!()).join("config");
     let info = miniua::address_space::ServerInfo { application_uri: "urn:test:step23".into(), ..Default::default() };
     let store = miniua::reload::Store::open(&config_dir, info).unwrap();
     let pki = miniua::pki::Pki::open(pki_root, "urn:test:step23", "localhost", true).unwrap();

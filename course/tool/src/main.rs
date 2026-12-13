@@ -15,21 +15,31 @@ use std::path::{Path, PathBuf};
 use std::process::{exit, Command};
 
 mod exercise;
+mod harness;
 mod links;
 mod scan;
 mod scratch;
 
-use exercise::{blank, cmd_check, cmd_list, cmd_reset, cmd_solution, cmd_start, load, read, Exercise};
+use exercise::{
+    blank, cmd_check, cmd_list, cmd_reset, cmd_solution, cmd_start, load, read, standalone_dir, Exercise, STANDALONE,
+};
 use links::cmd_links;
 use scan::{find_fn, parse_target};
 use scratch::{check_steps, cmd_scratch};
+use std::fs;
 
 pub(crate) const USAGE: &str = "\
 Exercise runner of the fastua course.
 
     cargo course list [MODULE]    exercises (all, or of one module)
     cargo course start ID         blank the functions of exercise ID
-    cargo course check ID         run the tests of exercise ID
+                                  (modules R and 0: you write them in a
+                                  crate of your own, nothing is blanked)
+    cargo course check ID [DIR]   run the tests of exercise ID (modules R
+                                  and 0: against your crate in DIR,
+                                  default ../intro or ../foundations, or
+                                  the current directory when the tool is
+                                  installed and run outside the repository)
     cargo course solution ID      print the reference code of exercise ID
     cargo course reset [ID]       put back the code as it was before `start`
                                   (of ID, or all)
@@ -124,6 +134,53 @@ fn check_exercises(ex: &[Exercise]) -> usize {
                 errors += 1;
             }
         }
+        if let Some(m) = &e.standalone {
+            errors += check_standalone(e, m);
+        } else if e.targets.is_empty() {
+            println!("{}: no target", e.id);
+            errors += 1;
+        }
+    }
+    errors
+}
+
+/// A module R or 0 exercise: no target in fastua, and each test file is in
+/// `course/standalone/<module>/tests` and a `[[test]]` of the reference
+/// crate (which CI tests); each `--own` test exists in the reference.
+fn check_standalone(e: &Exercise, module: &str) -> usize {
+    let dir = standalone_dir(module);
+    let manifest = fs::read_to_string(dir.join("reference").join("Cargo.toml")).unwrap_or_default();
+    let mut errors = 0;
+    if !e.targets.is_empty() {
+        println!("{}: a standalone exercise has no target in the repository", e.id);
+        errors += 1;
+    }
+    if !STANDALONE.iter().any(|s| s.0 == module) || e.id.split('.').next() != Some(module) {
+        println!("{}: unknown standalone module {module}", e.id);
+        errors += 1;
+    }
+    if e.tests.is_empty() {
+        println!("{}: no test", e.id);
+        errors += 1;
+    }
+    for t in &e.tests {
+        if let Some(own) = t.strip_prefix("--own ") {
+            let (file, name) = own.trim().rsplit_once("::tests::").unwrap_or(("", ""));
+            let src = dir.join("reference").join("src").join(format!("{}.rs", file.replace("::", "/")));
+            if !fs::read_to_string(&src).is_ok_and(|s| s.contains(&format!("fn {name}()"))) {
+                println!("{}: `{t}`: no test {name} in {}", e.id, src.display());
+                errors += 1;
+            }
+            continue;
+        }
+        if !dir.join("tests").join(format!("{t}.rs")).exists() {
+            println!("{}: missing course/standalone/{module}/tests/{t}.rs", e.id);
+            errors += 1;
+        }
+        if !manifest.contains(&format!("path = \"../tests/{t}.rs\"")) {
+            println!("{}: {t}.rs is not a [[test]] of course/standalone/{module}/reference/Cargo.toml", e.id);
+            errors += 1;
+        }
     }
     errors
 }
@@ -140,7 +197,7 @@ fn check_tests_exist(ex: &[Exercise]) -> usize {
     let names: Vec<&str> =
         listed.lines().filter(|l| l.ends_with(": test")).map(|l| l.rsplit_once(": ").map_or(l, |x| x.0)).collect();
     let mut errors = 0;
-    for e in ex {
+    for e in ex.iter().filter(|e| e.standalone.is_none()) {
         for t in &e.tests {
             let tok: Vec<&str> = t.split_whitespace().collect();
             let filter = if tok.first() == Some(&"--test") { tok.get(2) } else { tok.get(1) };
@@ -179,7 +236,8 @@ fn main() {
         ["list"] => cmd_list(&ex, None),
         ["list", m] => cmd_list(&ex, Some(m)),
         ["start", id] => cmd_start(&ex, id),
-        ["check", id] => cmd_check(&ex, id),
+        ["check", id] => cmd_check(&ex, id, None),
+        ["check", id, dir] => cmd_check(&ex, id, Some(dir)),
         ["solution", id] => cmd_solution(&ex, id),
         ["reset"] => cmd_reset(&ex, None),
         ["reset", id] => cmd_reset(&ex, Some(id)),

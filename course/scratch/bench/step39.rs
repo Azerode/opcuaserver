@@ -5,6 +5,17 @@
 //! last line times what a heap allocation costs, the cost the hot paths
 //! avoid. `cargo course scratch bench 39`.
 
+/// The directory of the crate under test: yours when `cargo course` runs
+/// these tests from outside it (`COURSE_CRATE_DIR`), the reference's in CI.
+macro_rules! crate_dir {
+    () => {
+        match option_env!("COURSE_CRATE_DIR") {
+            Some(d) => d,
+            None => env!("CARGO_MANIFEST_DIR"),
+        }
+    };
+}
+
 mod common;
 
 use common::{best_of, black_box, ns_per_op, report, Row};
@@ -59,7 +70,7 @@ macro_rules! measure {
         // Read and Write through the dispatcher, on the demo configuration.
         let config = dir.join("config");
         std::fs::create_dir_all(&config).unwrap();
-        let demo = Path::new(env!("CARGO_MANIFEST_DIR")).join("config/demo.json");
+        let demo = Path::new(crate_dir!()).join("config/demo.json");
         std::fs::copy(demo, config.join("demo.json")).unwrap();
         let store = Store::open(&config, ServerInfo::default()).unwrap();
         let pki = $ua::pki::Pki::open(&dir.join("pki"), "urn:bench", "localhost", true).unwrap();

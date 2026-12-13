@@ -5,6 +5,17 @@
 //! reloads. No network: the tests drive `SessionSubs` with a fake clock and
 //! decode the Publish responses it writes.
 
+/// The directory of the crate under test: yours when `cargo course` runs
+/// these tests from outside it (`COURSE_CRATE_DIR`), the reference's in CI.
+macro_rules! crate_dir {
+    () => {
+        match option_env!("COURSE_CRATE_DIR") {
+            Some(d) => d,
+            None => env!("CARGO_MANIFEST_DIR"),
+        }
+    };
+}
+
 use fastua::client::{parse_publish, Publish};
 use fastua::types as ft;
 use miniua::address_space::{AddressSpace, NodeKind, ServerInfo, ValueSource};
@@ -34,7 +45,7 @@ fn config(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("miniua-step27-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let demo = Path::new(env!("CARGO_MANIFEST_DIR")).join("config/demo.json");
+    let demo = Path::new(crate_dir!()).join("config/demo.json");
     std::fs::copy(demo, dir.join("demo.json")).unwrap();
     dir
 }

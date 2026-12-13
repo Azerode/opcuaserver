@@ -94,9 +94,9 @@ pip install asyncua cryptography
 python3 crates/fastua/tests/interop/asyncua_interop.py ../miniua/target/release/miniua crates/fastua/tests/interop/config
 ```
 
-**How it works:** `final` reads `crates/fastua/tests/*.rs`, replaces each `fastua::` that starts a path (not `my_fastua::`, not the `urn:fastua:test-client` string or the `fastua.der` file name, which are names the server and the client choose at run time) and writes `tests/fastua_<name>.rs`. Integration tests are separate crates linked against yours: they compile only if every item they name is public with the same signature, which is why the earlier steps asked you to keep fastua's API. The interop scripts start the binary they are given with step 37's options, in a temporary directory: they test your program, as an operator runs it.
+**How it works:** `final` reads `crates/fastua/tests/*.rs`, replaces each `fastua::` that starts a path (not `my_fastua::`, not the `urn:fastua:test-client` string or the `fastua.der` file name, which are names the server and the client choose at run time) and writes `final/fastua_<name>.rs` into the harness package, outside your crate. Integration tests are separate crates linked against yours: they compile only if every item they name is public with the same signature, which is why the earlier steps asked you to keep fastua's API. The interop scripts start the binary they are given with step 37's options, in a temporary directory: they test your program, as an operator runs it.
 
-**Common mistakes:** editing the copied `tests/fastua_*.rs` to make them pass (the next `final` overwrites them: fix the server); running the interop script with a debug binary (the RSA key generation of the first start takes seconds in debug and a client may time out).
+**Common mistakes:** editing the rewritten `fastua_*.rs` files to make them pass (the next `final` writes them again: fix the server); running the interop script with a debug binary (the RSA key generation of the first start takes seconds in debug and a client may time out).
 
 ## Solution 39.4 — A CI for your crate
 
@@ -112,19 +112,29 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      # The course, for its tests and its tool: they stay outside your crate.
+      - uses: actions/checkout@v4
+        with:
+          repository: Azerode/opcuaserver
+          path: course-repo
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
+      - name: The course's tests, then fastua's suite, on this crate
+        shell: bash
+        run: |
+          cargo run --quiet --manifest-path course-repo/Cargo.toml -p fastua-course -- scratch check 39 "$PWD"
+          cargo run --quiet --manifest-path course-repo/Cargo.toml -p fastua-course -- scratch final "$PWD"
       - name: Scoreboard
         if: runner.os == 'Linux'
         shell: bash
         run: |
-          cargo run --release --example step39 2>/dev/null | tee bench.txt
+          cargo run --quiet --manifest-path course-repo/Cargo.toml -p fastua-course -- scratch bench 39 "$PWD" 2>/dev/null | tee bench.txt
           { echo '```text'; cat bench.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 ```
 
-(The benchmark example needs fastua next to your crate, as a dev-dependency: check out the fastua repository in a second `actions/checkout` step with `path:` and point the dependency there.) fastua's [workflow](../../../.github/workflows/rust.yml) has the same shape with more steps: interop clients, open62541 built from a pinned commit, load tests, artifacts, and the `bench-ab` job.
+(`cargo test` runs the tests you wrote in your crate; the course tool runs the course's, from the second checkout: your crate needs no dependency on fastua.) fastua's [workflow](../../../.github/workflows/rust.yml) has the same shape with more steps: interop clients, open62541 built from a pinned commit, load tests, artifacts, and the `bench-ab` job.
 
 **How it works:** `fail-fast: false` keeps the other systems running when one fails: a Windows-only failure is visible next to green Linux and macOS jobs, instead of cancelling them. `rust-cache` keeps the `target` directory between runs, which turns a 5-minute build into one of a few dozen seconds. The job summary is the place for numbers: it is on the run's page, and the next reader does not need to open logs.
 

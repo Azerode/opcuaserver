@@ -25,6 +25,15 @@ jobs:
       - run: cargo clippy --all-targets --locked
       - name: Course exercises, tests and code links
         run: cargo course verify
+      - name: Modules R and 0 in a crate of one's own (cargo init + reference code, tests from outside)
+        shell: bash
+        run: |
+          for m in R 0; do
+            d="$RUNNER_TEMP/learner-$m"
+            mkdir -p "$d" && (cd "$d" && cargo init --lib --quiet --name learner)
+            cp course/standalone/$m/reference/src/*.rs "$d/src/"
+            for id in $(cargo course list $m | awk '{print $1}'); do cargo course check "$id" "$d"; done
+          done
       - name: Namespace 0 and data type tables match the official nodeset
         run: |
           tag=$(sed -n 's/^NODESET_TAG = "\(.*\)"/\1/p' crates/fastua/tools/gen_ns0.py)
@@ -87,6 +96,8 @@ jobs:
           key: ${{ matrix.arch }}
       - name: Test
         run: cargo test --locked
+      - name: Course, part 1 through the course tool (tests run from outside the crate)
+        run: cargo course scratch check 12 course/scratch/reference
       - name: Course, step 39 (fastua's test suite through the course tool)
         run: cargo course scratch final course/scratch/fast
       - name: Build release
@@ -347,6 +358,14 @@ jobs:
       - run: cargo clippy --all-targets --locked
       - name: Test
         run: cargo test --locked --no-fail-fast
+      - name: Course tool, tests run from outside a crate of one's own (Windows paths)
+        shell: bash
+        run: |
+          d="$RUNNER_TEMP/learner-R"
+          mkdir -p "$d" && (cd "$d" && cargo init --lib --quiet --name learner)
+          cp course/standalone/R/reference/src/*.rs "$d/src/"
+          cargo course check R.8 "$d"
+          cargo course check R.11 "$d"
       - name: Build release
         run: cargo build --release --locked
       - name: Benchmark

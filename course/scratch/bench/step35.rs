@@ -4,6 +4,17 @@
 //! of a new HTTPS connection (TCP, TLS handshake, first GetEndpoints).
 //! `cargo course scratch bench 35`.
 
+/// The directory of the crate under test: yours when `cargo course` runs
+/// these tests from outside it (`COURSE_CRATE_DIR`), the reference's in CI.
+macro_rules! crate_dir {
+    () => {
+        match option_env!("COURSE_CRATE_DIR") {
+            Some(d) => d,
+            None => env!("CARGO_MANIFEST_DIR"),
+        }
+    };
+}
+
 mod common;
 
 use common::{best_of, ns_per_op, report, Row};
@@ -17,7 +28,7 @@ const SETPOINT: &str = "Demo.Setpoint";
 macro_rules! serve {
     ($ua:ident) => {{
         use $ua::server::*;
-        let config_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("config");
+        let config_dir = Path::new(crate_dir!()).join("config");
         let store = $ua::reload::Store::open(&config_dir, $ua::address_space::ServerInfo::default()).unwrap();
         let dir = std::env::temp_dir().join(format!("course-bench35-{}-{}", stringify!($ua), std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);

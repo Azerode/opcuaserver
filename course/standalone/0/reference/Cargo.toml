@@ -1,0 +1,33 @@
+[package]
+name = "course-foundations"
+version = "0.1.0"
+description = "Reference solution of module 0 of the fastua course (a crate of its own, no dependency)"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+# The learner's crate is any crate made with `cargo init --lib`; the course
+# tool links it under the name `foundations`, so this one has that library
+# name.
+[lib]
+name = "foundations"
+doctest = false
+
+# The tests live next to the statements, outside the learner's crate:
+# `cargo course check 0.N DIR` runs the same files against it.
+[[test]]
+name = "f01"
+path = "../tests/f01.rs"
+[[test]]
+name = "f02"
+path = "../tests/f02.rs"
+[[test]]
+name = "f03"
+path = "../tests/f03.rs"
+[[test]]
+name = "f04"
+path = "../tests/f04.rs"
+[[test]]
+name = "f05"
+path = "../tests/f05.rs"

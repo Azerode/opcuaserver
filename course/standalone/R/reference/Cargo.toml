@@ -1,0 +1,47 @@
+[package]
+name = "course-rust-intro"
+version = "0.1.0"
+description = "Reference solution of module R of the fastua course (a crate of its own, no dependency)"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+# The learner's crate is any crate made with `cargo init --lib`; the course
+# tool links it under the name `intro`, so this one has that library name.
+[lib]
+name = "intro"
+doctest = false
+
+# The tests live next to the statements, outside the learner's crate:
+# `cargo course check R.N DIR` runs the same files against it.
+[[test]]
+name = "r01"
+path = "../tests/r01.rs"
+[[test]]
+name = "r02"
+path = "../tests/r02.rs"
+[[test]]
+name = "r03"
+path = "../tests/r03.rs"
+[[test]]
+name = "r04"
+path = "../tests/r04.rs"
+[[test]]
+name = "r05"
+path = "../tests/r05.rs"
+[[test]]
+name = "r06"
+path = "../tests/r06.rs"
+[[test]]
+name = "r07"
+path = "../tests/r07.rs"
+[[test]]
+name = "r08"
+path = "../tests/r08.rs"
+[[test]]
+name = "r09"
+path = "../tests/r09.rs"
+[[test]]
+name = "r10"
+path = "../tests/r10.rs"

@@ -4,6 +4,17 @@
 //! configuration store, and event items created, modified, disabled and
 //! refused through the MonitoredItem services.
 
+/// The directory of the crate under test: yours when `cargo course` runs
+/// these tests from outside it (`COURSE_CRATE_DIR`), the reference's in CI.
+macro_rules! crate_dir {
+    () => {
+        match option_env!("COURSE_CRATE_DIR") {
+            Some(d) => d,
+            None => env!("CARGO_MANIFEST_DIR"),
+        }
+    };
+}
+
 use fastua::client::{service_result, skip_response_header, Client, FilterOperand, MonitorSpec};
 use fastua::codec::Reader;
 use fastua::types::*;
@@ -312,7 +323,7 @@ fn start(name: &str) -> (String, Arc<miniua::reload::Store>, PathBuf) {
     let dir = std::env::temp_dir().join(format!("miniua-step30-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("config")).unwrap();
-    let demo = Path::new(env!("CARGO_MANIFEST_DIR")).join("config/demo.json");
+    let demo = Path::new(crate_dir!()).join("config/demo.json");
     std::fs::copy(demo, dir.join("config/demo.json")).unwrap();
     let store = miniua::reload::Store::open(&dir.join("config"), Default::default()).unwrap();
     let pki = miniua::pki::Pki::open(&dir.join("pki"), "urn:test:step30", "localhost", true).unwrap();
