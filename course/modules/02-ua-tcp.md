@@ -64,7 +64,7 @@ then: SequenceNumber (UInt32) | RequestId (UInt32) | body … | [padding] | [sig
 
 ### 2.1 One thread, three buffers
 
-[`Server::serve`](../../crates/fastua/src/server.rs#L763) accepts connections and starts one thread per connection (`TCP_NODELAY` set). The thread runs [`run`](../../crates/fastua/src/channel.rs#L180), which builds a `Connection` and calls `serve`:
+[`Server::serve`](../../crates/fastua/src/server.rs#L763) accepts connections and starts one thread per connection (`TCP_NODELAY` set). The thread runs [`run`](../../crates/fastua/src/channel.rs#L181), which builds a `Connection` and calls `serve`:
 
 ```
 serve:  read_chunk ── must be HEL/F ──> hello ──> loop {
@@ -123,7 +123,7 @@ No intermediate response struct, no copy of the body in the single-chunk case, o
 `Connection::issue_token` (called by `open_channel_inner`) handles `Issue` (new `Channel`, token 1) and `Renew` (current token and keys move to `prev_token_id` / `prev_keys`, new token id, new keys). Two rules follow from the specification:
 
 - **receiving**: a chunk may use the current or the previous token. As soon as the client uses the new one, the previous one is retired (`accept`).
-- **sending**: the server keeps securing its responses with the **previous** token until the client has used the new one ([`Channel::sending`](../../crates/fastua/src/channel.rs#L97)): a client that has not processed the renew response yet could not read them otherwise.
+- **sending**: the server keeps securing its responses with the **previous** token until the client has used the new one ([`Channel::sending`](../../crates/fastua/src/channel.rs#L98)): a client that has not processed the renew response yet could not read them otherwise.
 
 The requested lifetime is clamped between `Limits::min_token_lifetime_ms` (10 s) and `max_token_lifetime_ms` (1 h).
 

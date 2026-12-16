@@ -68,7 +68,7 @@ How it works:
 
 ## Solution 15.2
 
-**Spin permits** · [`Server::acquire_spin`](../../crates/fastua/src/server.rs#L411), [`Server::spin_oversubscribed`](../../crates/fastua/src/server.rs#L426), [`Connection::may_spin`](../../crates/fastua/src/channel.rs#L244), [`Connection::stop_spinning`](../../crates/fastua/src/channel.rs#L256)
+**Spin permits** · [`Server::acquire_spin`](../../crates/fastua/src/server.rs#L411), [`Server::spin_oversubscribed`](../../crates/fastua/src/server.rs#L426), [`Connection::may_spin`](../../crates/fastua/src/channel.rs#L245), [`Connection::stop_spinning`](../../crates/fastua/src/channel.rs#L257)
 
 **Approach, step by step:**
 
@@ -127,7 +127,7 @@ How it works:
 
 ## Solution 15.3
 
-**Receiving while running timers** · [`Connection::recv_plain`](../../crates/fastua/src/channel.rs#L264), [`Connection::recv_with_timers`](../../crates/fastua/src/channel.rs#L283), [`Connection::recompute_deadline`](../../crates/fastua/src/channel.rs#L327)
+**Receiving while running timers** · [`Connection::recv_plain`](../../crates/fastua/src/channel.rs#L265), [`Connection::recv_with_timers`](../../crates/fastua/src/channel.rs#L284), [`Connection::recompute_deadline`](../../crates/fastua/src/channel.rs#L328)
 
 **Approach, step by step:**
 

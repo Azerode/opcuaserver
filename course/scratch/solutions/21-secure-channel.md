@@ -10,7 +10,7 @@
 2. Build the `Connection` with every buffer sized once, from the limits.
 3. `serve`: the Hello, then the loop. `hello`: read, check, negotiate, answer.
 
-[`Fatal`](../../../crates/fastua/src/channel.rs#L154) · [`run`](../../../crates/fastua/src/channel.rs#L180) · [`serve`](../../../crates/fastua/src/channel.rs#L419) · [`hello`](../../../crates/fastua/src/channel.rs#L442) · [`send_error`](../../../crates/fastua/src/channel.rs#L483)
+[`Fatal`](../../../crates/fastua/src/channel.rs#L155) · [`run`](../../../crates/fastua/src/channel.rs#L181) · [`serve`](../../../crates/fastua/src/channel.rs#L420) · [`hello`](../../../crates/fastua/src/channel.rs#L443) · [`send_error`](../../../crates/fastua/src/channel.rs#L484)
 
 ```rust
 #[derive(Debug)]
@@ -164,7 +164,7 @@ fn send_error(&mut self, code: u32, reason: &str) -> io::Result<()> {
 
 ## Solution 21.2 — Sequence numbers
 
-[`check_sequence`](../../../crates/fastua/src/channel.rs#L495) · [`next_sequence`](../../../crates/fastua/src/channel.rs#L509)
+[`check_sequence`](../../../crates/fastua/src/channel.rs#L496) · [`next_sequence`](../../../crates/fastua/src/channel.rs#L510)
 
 ```rust
 fn check_sequence(&mut self, seq: u32) -> Result<(), Fatal> {
@@ -197,7 +197,7 @@ fn next_sequence(&mut self) -> u32 {
 
 **Approach, step by step:** each numbered step of the statement is one method, so `open_channel_inner` reads like the specification.
 
-[`open_channel`](../../../crates/fastua/src/channel.rs#L518) · [`open_channel_inner`](../../../crates/fastua/src/channel.rs#L622) · [`unprotect_open`](../../../crates/fastua/src/channel.rs#L646) · [`decode_open_request`](../../../crates/fastua/src/channel.rs#L679) · [`check_security_mode`](../../../crates/fastua/src/channel.rs#L704) · [`issue_token`](../../../crates/fastua/src/channel.rs#L762) · [`send_open_response`](../../../crates/fastua/src/channel.rs#L811)
+[`open_channel`](../../../crates/fastua/src/channel.rs#L519) · [`open_channel_inner`](../../../crates/fastua/src/channel.rs#L623) · [`unprotect_open`](../../../crates/fastua/src/channel.rs#L647) · [`decode_open_request`](../../../crates/fastua/src/channel.rs#L680) · [`check_security_mode`](../../../crates/fastua/src/channel.rs#L705) · [`issue_token`](../../../crates/fastua/src/channel.rs#L763) · [`send_open_response`](../../../crates/fastua/src/channel.rs#L812)
 
 ```rust
 fn open_channel(&mut self, chunk: u8) -> Result<(), Fatal> {
@@ -306,7 +306,7 @@ fn issue_token(
                 id: self.server.next_channel_id(),
                 token_id: 1,
                 prev_token_id: None,
-                token_created: Instant::now(),
+                token_created: crate::server::coarse_ms(),
                 lifetime_ms: lifetime,
                 security,
                 keys,
@@ -320,7 +320,7 @@ fn issue_token(
             ch.keys = keys;
             ch.ikm = ikm;
             ch.token_id = ch.token_id.wrapping_add(1).max(1);
-            ch.token_created = Instant::now();
+            ch.token_created = crate::server::coarse_ms();
             ch.lifetime_ms = lifetime;
             ch
         }
@@ -345,7 +345,7 @@ fn issue_token(
 
 ## Solution 21.4 — Checking a MSG chunk
 
-[`unprotect`](../../../crates/fastua/src/channel.rs#L855) · [`accept`](../../../crates/fastua/src/channel.rs#L943) · [`strip_padding`](../../../crates/fastua/src/channel.rs#L1175)
+[`unprotect`](../../../crates/fastua/src/channel.rs#L856) · [`accept`](../../../crates/fastua/src/channel.rs#L946) · [`strip_padding`](../../../crates/fastua/src/channel.rs#L1178)
 
 ```rust
 fn unprotect(&mut self) -> Result<(u32, usize, usize), Fatal> {
@@ -368,7 +368,9 @@ fn unprotect(&mut self) -> Result<(u32, usize, usize), Fatal> {
         return Err(Fatal::Protocol(status::BAD_SECURE_CHANNEL_ID_INVALID, "unknown security token"));
     };
     // Part 4 §5.5.2: the token stays valid for 125% of its lifetime.
-    if !use_prev && ch.token_created.elapsed().as_millis() as u64 > ch.lifetime_ms as u64 * 5 / 4 {
+    // Coarse clock (1-4 ms ticks, ~16 ms on Windows): an expired token is
+    // refused at most one tick late.
+    if !use_prev && crate::server::coarse_ms().wrapping_sub(ch.token_created) > ch.lifetime_ms as u64 * 5 / 4 {
         return Err(Fatal::Protocol(status::BAD_SECURE_CHANNEL_ID_INVALID, "security token expired"));
     }
 
@@ -445,7 +447,7 @@ pub(crate) fn strip_padding(data: &[u8], extra: bool) -> Option<usize> {
 
 ## Solution 21.5 — Reassembly and dispatch
 
-[`message`](../../../crates/fastua/src/channel.rs#L959) · [`handle_request`](../../../crates/fastua/src/channel.rs#L1005)
+[`message`](../../../crates/fastua/src/channel.rs#L962) · [`handle_request`](../../../crates/fastua/src/channel.rs#L1008)
 
 ```rust
 fn message(&mut self, chunk: u8) -> Result<(), Fatal> {
@@ -537,7 +539,7 @@ fn handle_request(&mut self, request_id: u32, body: &[u8]) -> Result<(), Fatal> 
 
 ## Solution 21.6 — Sending in place
 
-[`send_response`](../../../crates/fastua/src/channel.rs#L1035) · [`too_big`](../../../crates/fastua/src/channel.rs#L1080) · [`finish_chunk`](../../../crates/fastua/src/channel.rs#L1107) · [`Channel::sending`](../../../crates/fastua/src/channel.rs#L97)
+[`send_response`](../../../crates/fastua/src/channel.rs#L1038) · [`too_big`](../../../crates/fastua/src/channel.rs#L1083) · [`finish_chunk`](../../../crates/fastua/src/channel.rs#L1110) · [`Channel::sending`](../../../crates/fastua/src/channel.rs#L98)
 
 ```rust
 fn send_response(&mut self, request_id: u32, tx: &mut Vec<u8>, handle: u32) -> Result<(), Fatal> {

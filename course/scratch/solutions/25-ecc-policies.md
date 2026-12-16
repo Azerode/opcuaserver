@@ -315,7 +315,7 @@ pub fn certificate_for(&self, policy: crate::crypto::Policy) -> &[u8] {
 
 ## Solution 25.6 — The channel
 
-[`Connection::unprotect_ecc`](../../../crates/fastua/src/channel.rs#L582) · [`Connection::derive_keys`](../../../crates/fastua/src/channel.rs#L720) · [`sign_open_ecc`](../../../crates/fastua/src/channel.rs#L1234) · [`Connection::unprotect`](../../../crates/fastua/src/channel.rs#L855) · [`Connection::finish_chunk`](../../../crates/fastua/src/channel.rs#L1107)
+[`Connection::unprotect_ecc`](../../../crates/fastua/src/channel.rs#L583) · [`Connection::derive_keys`](../../../crates/fastua/src/channel.rs#L721) · [`sign_open_ecc`](../../../crates/fastua/src/channel.rs#L1237) · [`Connection::unprotect`](../../../crates/fastua/src/channel.rs#L856) · [`Connection::finish_chunk`](../../../crates/fastua/src/channel.rs#L1110)
 
 **Approach, step by step:** follow one OpenSecureChannel through the code (check, derive, answer), then one MSG in each direction.
 

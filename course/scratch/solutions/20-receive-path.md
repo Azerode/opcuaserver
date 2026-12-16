@@ -108,7 +108,7 @@ pub fn set_timer_slack(_ns: u64) {
 
 ## Solution 20.3 — Receive into a buffer
 
-[`Connection::fill`](../../../crates/fastua/src/channel.rs#L225) · [`Connection::read_chunk`](../../../crates/fastua/src/channel.rs#L392)
+[`Connection::fill`](../../../crates/fastua/src/channel.rs#L226) · [`Connection::read_chunk`](../../../crates/fastua/src/channel.rs#L393)
 
 ```rust
 fn fill(&mut self) -> Result<(), Fatal> {
@@ -166,7 +166,7 @@ fn read_chunk(&mut self, limit: u32) -> Result<([u8; 3], u8), Fatal> {
 
 ## Solution 20.4 — Busy polling with permits
 
-[`Server::acquire_spin`](../../../crates/fastua/src/server.rs#L411) · [`Server::spin_oversubscribed`](../../../crates/fastua/src/server.rs#L426) · [`Connection::may_spin`](../../../crates/fastua/src/channel.rs#L244) · [`Connection::recv_plain`](../../../crates/fastua/src/channel.rs#L264) · [`Server::spawn_connection`](../../../crates/fastua/src/server.rs#L786)
+[`Server::acquire_spin`](../../../crates/fastua/src/server.rs#L411) · [`Server::spin_oversubscribed`](../../../crates/fastua/src/server.rs#L426) · [`Connection::may_spin`](../../../crates/fastua/src/channel.rs#L245) · [`Connection::recv_plain`](../../../crates/fastua/src/channel.rs#L265) · [`Server::spawn_connection`](../../../crates/fastua/src/server.rs#L786)
 
 ```rust
 #[inline]
@@ -266,7 +266,7 @@ The Windows version is the same loop around `GetSystemTimes` (quoted in the stat
 
 ## Solution 20.6 — Wait for data or the next timer
 
-[`Connection::recv_with_timers`](../../../crates/fastua/src/channel.rs#L283) · [`mono_ns`](../../../crates/fastua/src/subscription/mod.rs#L55)
+[`Connection::recv_with_timers`](../../../crates/fastua/src/channel.rs#L284) · [`mono_ns`](../../../crates/fastua/src/subscription/mod.rs#L55)
 
 ```rust
 fn recv_with_timers(&mut self) -> Result<usize, Fatal> {
