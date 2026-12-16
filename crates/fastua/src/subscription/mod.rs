@@ -939,6 +939,10 @@ impl Subscription {
 
     /// Encodes the next NotificationMessage at the end of `w`, stopping
     /// once `w` reaches `limit` bytes. Returns (notifications, more queued).
+    /// Never inlined: the plain build keeps it out of line already, and a
+    /// PGO build inlining it into `write_next` runs ~1.5 % more instructions
+    /// per notification (register pressure).
+    #[inline(never)]
     fn build_message(&mut self, now_ticks: i64, limit: usize, w: &mut Writer) -> (u32, bool) {
         w.u32(self.seq);
         w.i64(now_ticks);

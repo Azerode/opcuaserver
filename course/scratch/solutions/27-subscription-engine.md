@@ -498,7 +498,7 @@ fn sample_slot(&mut self, slot: u32, space: Option<&AddressSpace>) {
 
 ## Solution 27.6 — The publishing timer and the message
 
-[`Subscription::publish_timer`](../../../crates/fastua/src/subscription/mod.rs#L912) · [`Subscription::build_message`](../../../crates/fastua/src/subscription/mod.rs#L942) · [`Subscription::write_notification_message`](../../../crates/fastua/src/subscription/mod.rs#L1017) · [`Subscription::write_keep_alive`](../../../crates/fastua/src/subscription/mod.rs#L1049) · [`Subscription::keep`](../../../crates/fastua/src/subscription/mod.rs#L1063) · [`Subscription::acknowledge`](../../../crates/fastua/src/subscription/mod.rs#L1077) · [`Subscription::republish`](../../../crates/fastua/src/subscription/mod.rs#L1089)
+[`Subscription::publish_timer`](../../../crates/fastua/src/subscription/mod.rs#L912) · [`Subscription::build_message`](../../../crates/fastua/src/subscription/mod.rs#L946) · [`Subscription::write_notification_message`](../../../crates/fastua/src/subscription/mod.rs#L1021) · [`Subscription::write_keep_alive`](../../../crates/fastua/src/subscription/mod.rs#L1053) · [`Subscription::keep`](../../../crates/fastua/src/subscription/mod.rs#L1067) · [`Subscription::acknowledge`](../../../crates/fastua/src/subscription/mod.rs#L1081) · [`Subscription::republish`](../../../crates/fastua/src/subscription/mod.rs#L1093)
 
 **Approach, step by step:**
 
@@ -537,6 +537,7 @@ fn publish_timer(&mut self, now: u64, has_requests: bool) -> bool {
 ```
 
 ```rust
+#[inline(never)]
 fn build_message(&mut self, now_ticks: i64, limit: usize, w: &mut Writer) -> (u32, bool) {
     w.u32(self.seq);
     w.i64(now_ticks);

@@ -4,7 +4,7 @@
 
 ## Solution 29.1 — TransferSubscriptions
 
-[`transfer_subscriptions`](../../../crates/fastua/src/services/subscription.rs#L131) · [`take_from_other_session`](../../../crates/fastua/src/services/subscription.rs#L256) · [`write_transferred`](../../../crates/fastua/src/services/subscription.rs#L277) · [`Subscription::resend_initial_values`](../../../crates/fastua/src/subscription/mod.rs#L1094) · [`Subscription::reset_timers`](../../../crates/fastua/src/subscription/mod.rs#L1108)
+[`transfer_subscriptions`](../../../crates/fastua/src/services/subscription.rs#L131) · [`take_from_other_session`](../../../crates/fastua/src/services/subscription.rs#L256) · [`write_transferred`](../../../crates/fastua/src/services/subscription.rs#L277) · [`Subscription::resend_initial_values`](../../../crates/fastua/src/subscription/mod.rs#L1098) · [`Subscription::reset_timers`](../../../crates/fastua/src/subscription/mod.rs#L1112)
 
 **Approach, step by step:**
 

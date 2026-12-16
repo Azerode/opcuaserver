@@ -392,7 +392,7 @@ How it works:
 
 ## Solution 9.7
 
-**Answering a Publish request** · [`SessionSubs::write_next`](../../crates/fastua/src/subscription/publish.rs#L193), [`SessionSubs::drop_requests_of_other_channels`](../../crates/fastua/src/subscription/publish.rs#L249), [`SessionSubs::highest_priority_pending`](../../crates/fastua/src/subscription/publish.rs#L258), [`write_status_change`](../../crates/fastua/src/subscription/publish.rs#L294), [`Subscription::write_notification_message`](../../crates/fastua/src/subscription/mod.rs#L1017), [`Subscription::write_keep_alive`](../../crates/fastua/src/subscription/mod.rs#L1049)
+**Answering a Publish request** · [`SessionSubs::write_next`](../../crates/fastua/src/subscription/publish.rs#L193), [`SessionSubs::drop_requests_of_other_channels`](../../crates/fastua/src/subscription/publish.rs#L249), [`SessionSubs::highest_priority_pending`](../../crates/fastua/src/subscription/publish.rs#L258), [`write_status_change`](../../crates/fastua/src/subscription/publish.rs#L294), [`Subscription::write_notification_message`](../../crates/fastua/src/subscription/mod.rs#L1021), [`Subscription::write_keep_alive`](../../crates/fastua/src/subscription/mod.rs#L1053)
 
 **Approach, step by step:**
 
@@ -548,7 +548,7 @@ How it works:
 
 ## Solution 9.8
 
-**Acknowledge and Republish** · [`Subscription::keep`](../../crates/fastua/src/subscription/mod.rs#L1063), [`Subscription::acknowledge`](../../crates/fastua/src/subscription/mod.rs#L1077), [`Subscription::republish`](../../crates/fastua/src/subscription/mod.rs#L1089)
+**Acknowledge and Republish** · [`Subscription::keep`](../../crates/fastua/src/subscription/mod.rs#L1067), [`Subscription::acknowledge`](../../crates/fastua/src/subscription/mod.rs#L1081), [`Subscription::republish`](../../crates/fastua/src/subscription/mod.rs#L1093)
 
 **Approach, step by step:**
 
@@ -661,7 +661,7 @@ How it works:
 
 ## Solution 9.10
 
-**Encoding a NotificationMessage** · [`Subscription::build_message`](../../crates/fastua/src/subscription/mod.rs#L942)
+**Encoding a NotificationMessage** · [`Subscription::build_message`](../../crates/fastua/src/subscription/mod.rs#L946)
 
 **Approach, step by step:**
 
@@ -671,6 +671,7 @@ How it works:
 4. Patch the part count if it is not 1; return the count and `has_notifications()`.
 
 ```rust
+#[inline(never)]
 fn build_message(&mut self, now_ticks: i64, limit: usize, w: &mut Writer) -> (u32, bool) {
     w.u32(self.seq);
     w.i64(now_ticks);
@@ -723,6 +724,8 @@ fn build_message(&mut self, now_ticks: i64, limit: usize, w: &mut Writer) -> (u3
     (n, self.has_notifications())
 }
 ```
+
+`#[inline(never)]`: the profile-guided (PGO) release build would otherwise inline it into `write_next`, which then runs about 1.5 % more instructions per notification; the plain build keeps it out of line anyway, so its machine code does not change.
 
 How it works:
 
