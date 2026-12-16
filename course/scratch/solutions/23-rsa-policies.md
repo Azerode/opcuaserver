@@ -326,7 +326,7 @@ impl PrivateKey {
 
 ## Solution 23.5 — Padding for every key size
 
-[`padding`](../../../crates/fastua/src/crypto.rs#L553) · [`Connection::unprotect_asymmetric`](../../../crates/fastua/src/channel.rs#L530) · [`sign_and_encrypt_open_rsa`](../../../crates/fastua/src/channel.rs#L1267)
+[`padding`](../../../crates/fastua/src/crypto.rs#L553) · [`Connection::unprotect_asymmetric`](../../../crates/fastua/src/channel.rs#L531) · [`sign_and_encrypt_open_rsa`](../../../crates/fastua/src/channel.rs#L1270)
 
 ```rust
 pub fn padding(plain_len: usize, signature_len: usize, block: usize, extra: bool) -> (usize, usize) {

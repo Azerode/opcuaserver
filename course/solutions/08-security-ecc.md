@@ -184,7 +184,7 @@ How it works:
 
 ## Solution 8.5
 
-**Checking an ECC OpenSecureChannel** · [`Connection::unprotect_ecc`](../../crates/fastua/src/channel.rs#L582)
+**Checking an ECC OpenSecureChannel** · [`Connection::unprotect_ecc`](../../crates/fastua/src/channel.rs#L583)
 
 **Approach, step by step:**
 
@@ -368,7 +368,7 @@ How it works:
 
 ## Solution 8.8
 
-**Opening and renewing a secure channel** · [`Connection::open_channel_inner`](../../crates/fastua/src/channel.rs#L622), [`Connection::unprotect_open`](../../crates/fastua/src/channel.rs#L646), [`Connection::derive_keys`](../../crates/fastua/src/channel.rs#L720), [`Connection::issue_token`](../../crates/fastua/src/channel.rs#L762), [`Connection::send_open_response`](../../crates/fastua/src/channel.rs#L811), [`sign_open_ecc`](../../crates/fastua/src/channel.rs#L1234), [`sign_and_encrypt_open_rsa`](../../crates/fastua/src/channel.rs#L1267)
+**Opening and renewing a secure channel** · [`Connection::open_channel_inner`](../../crates/fastua/src/channel.rs#L623), [`Connection::unprotect_open`](../../crates/fastua/src/channel.rs#L647), [`Connection::derive_keys`](../../crates/fastua/src/channel.rs#L721), [`Connection::issue_token`](../../crates/fastua/src/channel.rs#L763), [`Connection::send_open_response`](../../crates/fastua/src/channel.rs#L812), [`sign_open_ecc`](../../crates/fastua/src/channel.rs#L1237), [`sign_and_encrypt_open_rsa`](../../crates/fastua/src/channel.rs#L1270)
 
 **Approach, step by step:**
 
@@ -545,7 +545,7 @@ impl Connection<'_> {
                     id: self.server.next_channel_id(),
                     token_id: 1,
                     prev_token_id: None,
-                    token_created: Instant::now(),
+                    token_created: crate::server::coarse_ms(),
                     lifetime_ms: lifetime,
                     security,
                     keys,
@@ -559,7 +559,7 @@ impl Connection<'_> {
                 ch.keys = keys;
                 ch.ikm = ikm;
                 ch.token_id = ch.token_id.wrapping_add(1).max(1);
-                ch.token_created = Instant::now();
+                ch.token_created = crate::server::coarse_ms();
                 ch.lifetime_ms = lifetime;
                 ch
             }
@@ -741,7 +741,7 @@ How it works:
 
 ## Solution 8.9
 
-**Checking and decrypting a MSG chunk** · [`Connection::unprotect`](../../crates/fastua/src/channel.rs#L855)
+**Checking and decrypting a MSG chunk** · [`Connection::unprotect`](../../crates/fastua/src/channel.rs#L856)
 
 **Approach, step by step:**
 
@@ -772,7 +772,9 @@ fn unprotect(&mut self) -> Result<(u32, usize, usize), Fatal> {
         return Err(Fatal::Protocol(status::BAD_SECURE_CHANNEL_ID_INVALID, "unknown security token"));
     };
     // Part 4 §5.5.2: the token stays valid for 125% of its lifetime.
-    if !use_prev && ch.token_created.elapsed().as_millis() as u64 > ch.lifetime_ms as u64 * 5 / 4 {
+    // Coarse clock (1-4 ms ticks, ~16 ms on Windows): an expired token is
+    // refused at most one tick late.
+    if !use_prev && crate::server::coarse_ms().wrapping_sub(ch.token_created) > ch.lifetime_ms as u64 * 5 / 4 {
         return Err(Fatal::Protocol(status::BAD_SECURE_CHANNEL_ID_INVALID, "security token expired"));
     }
 

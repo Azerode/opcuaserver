@@ -83,7 +83,7 @@ A password cannot be RSA-encrypted any more. The client asks for an ephemeral se
 
 ### 2.4 Channel keys and renewal
 
-[`EccKeys::derive`](../../crates/fastua/src/ecc.rs#L373) XORs the new secret into the channel's IKM (kept in `Channel::ikm`, zero for a new channel), then derives `local` (label `opcua-server`, server nonce first) and `remote` (label `opcua-client`, client nonce first). [`LegacyKeys::derive`](../../crates/fastua/src/ecc.rs#L500) does the same for the deprecated policies, from the secret itself (no chaining), and gets only the signing key in Sign mode. Both are called from [`Connection::open_channel_inner`](../../crates/fastua/src/channel.rs#L622).
+[`EccKeys::derive`](../../crates/fastua/src/ecc.rs#L373) XORs the new secret into the channel's IKM (kept in `Channel::ikm`, zero for a new channel), then derives `local` (label `opcua-server`, server nonce first) and `remote` (label `opcua-client`, client nonce first). [`LegacyKeys::derive`](../../crates/fastua/src/ecc.rs#L500) does the same for the deprecated policies, from the secret itself (no chaining), and gets only the signing key in Sign mode. Both are called from [`Connection::open_channel_inner`](../../crates/fastua/src/channel.rs#L623).
 
 ### 2.5 Sealing and opening
 
@@ -91,7 +91,7 @@ A password cannot be RSA-encrypted any more. The client asks for an ephemeral se
 
 ### 2.6 Checking the OpenSecureChannel
 
-[`Connection::unprotect_ecc`](../../crates/fastua/src/channel.rs#L582) mirrors `unprotect_asymmetric` (exercise 7.6): certificate present and valid, its key on the suite's curve, the thumbprint of the server's certificate **for that curve** (fastua has one ECC certificate per curve, [`Pki::ecc_own`](../../crates/fastua/src/pki.rs#L377)), the same certificate on renewal, then the signature over the message header and everything before the signature. It also returns the signature: for the first exchange of an AEAD policy, the server's response signature covers it, and becomes the ChannelThumbprint.
+[`Connection::unprotect_ecc`](../../crates/fastua/src/channel.rs#L583) mirrors `unprotect_asymmetric` (exercise 7.6): certificate present and valid, its key on the suite's curve, the thumbprint of the server's certificate **for that curve** (fastua has one ECC certificate per curve, [`Pki::ecc_own`](../../crates/fastua/src/pki.rs#L377)), the same certificate on renewal, then the signature over the message header and everything before the signature. It also returns the signature: for the first exchange of an AEAD policy, the server's response signature covers it, and becomes the ChannelThumbprint.
 
 ### 2.7 Session signatures and secrets
 
@@ -306,7 +306,7 @@ Write `Connection::unprotect() -> Result<(u32, usize, usize), Fatal>`, which che
 **Steps:**
 
 1. Less than 16 bytes: `BAD_DECODING_ERROR`. No channel, or another channel id: `BAD_SECURE_CHANNEL_ID_INVALID`.
-2. **Token.** The current token, or the previous one (`prev_token_id`) during a renewal (`use_prev`); any other: `BAD_SECURE_CHANNEL_ID_INVALID`. The current token expires at 125 % of its lifetime (`token_created.elapsed()` against `lifetime_ms * 5 / 4`).
+2. **Token.** The current token, or the previous one (`prev_token_id`) during a renewal (`use_prev`); any other: `BAD_SECURE_CHANNEL_ID_INVALID`. The current token expires at 125 % of its lifetime (`coarse_ms() - token_created` against `lifetime_ms * 5 / 4`: a coarse clock, since this runs on every message).
 3. **Mode None:** nothing to check; `accept` with the whole chunk.
 4. **Keys.** Take `prev_keys` or `keys` according to `use_prev`, and match on the `Keys` variant:
    - `Keys::Rsa(k)`: with `k.remote` (the client's keys), decrypt `rx[8..]` in place in SignAndEncrypt, then the last `SYM_SIGNATURE_LEN` bytes are the HMAC: check that at least the two headers and a signature are there, and verify it over the message header and `rx[..end]` with `verify_parts`. In SignAndEncrypt, remove the padding with `strip_padding(&rx[8..end], false)` (exercise 2.6). Any failure is `checks_failed`.

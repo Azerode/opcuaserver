@@ -348,7 +348,7 @@ pub(super) fn set_monitoring_mode(ctx: &mut Ctx, h: &RequestHeader, r: &mut Read
 
 ## Solution 28.5 — The connection drives the engine
 
-[`ConnState::drive`](../../../crates/fastua/src/services/mod.rs#L59) · [`Connection::recompute_deadline`](../../../crates/fastua/src/channel.rs#L327) · [`Connection::run_timers`](../../../crates/fastua/src/channel.rs#L338) · [`Connection::sent_intact`](../../../crates/fastua/src/channel.rs#L1087) · [`Connection::handle_request`](../../../crates/fastua/src/channel.rs#L1005)
+[`ConnState::drive`](../../../crates/fastua/src/services/mod.rs#L59) · [`Connection::recompute_deadline`](../../../crates/fastua/src/channel.rs#L328) · [`Connection::run_timers`](../../../crates/fastua/src/channel.rs#L339) · [`Connection::sent_intact`](../../../crates/fastua/src/channel.rs#L1090) · [`Connection::handle_request`](../../../crates/fastua/src/channel.rs#L1008)
 
 **Approach, step by step:**
 

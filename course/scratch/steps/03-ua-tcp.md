@@ -152,7 +152,7 @@ Start the server (`cargo run` in your crate) and connect any OPC UA client to `o
 
 ## 4. Toward fastua
 
-fastua's connection thread is in [`channel.rs`](../../../crates/fastua/src/channel.rs): [`Connection::hello`](../../../crates/fastua/src/channel.rs#L442) is the same handshake. The differences:
+fastua's connection thread is in [`channel.rs`](../../../crates/fastua/src/channel.rs): [`Connection::hello`](../../../crates/fastua/src/channel.rs#L443) is the same handshake. The differences:
 
 - it reads with **one `recv` per request** into a buffer allocated once, and parses the header in place, instead of two `read_exact` and a `Vec` per message;
 - it supports **chunked** messages both ways (a large Read response is cut into chunks of the client's buffer size), with limits on the message size and the number of chunks;

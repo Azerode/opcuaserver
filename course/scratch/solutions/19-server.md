@@ -125,7 +125,7 @@ fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
 
 ## Solution 19.3 — Policies, modes and the channel's security
 
-[`Policy`](../../../crates/fastua/src/crypto.rs#L35) · [`Policy::security_level`](../../../crates/fastua/src/crypto.rs#L116) · [`Security`](../../../crates/fastua/src/channel.rs#L34)
+[`Policy`](../../../crates/fastua/src/crypto.rs#L35) · [`Policy::security_level`](../../../crates/fastua/src/crypto.rs#L116) · [`Security`](../../../crates/fastua/src/channel.rs#L33)
 
 ```rust
 pub fn security_level(self, mode: Mode) -> u8 {

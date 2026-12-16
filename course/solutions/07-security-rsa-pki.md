@@ -264,7 +264,7 @@ How it works:
 
 ## Solution 7.6
 
-**Checking an OpenSecureChannel** · [`Connection::unprotect_asymmetric`](../../crates/fastua/src/channel.rs#L530)
+**Checking an OpenSecureChannel** · [`Connection::unprotect_asymmetric`](../../crates/fastua/src/channel.rs#L531)
 
 **Approach, step by step:**
 

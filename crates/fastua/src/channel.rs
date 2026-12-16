@@ -19,7 +19,6 @@ use crate::types::{ids, now_ticks, status, NodeId};
 use std::io::{self, Read, Write};
 use std::net::TcpStream;
 use std::sync::Arc;
-use std::time::Instant;
 
 const PROTOCOL_VERSION: u32 = 0;
 /// Smallest buffer size allowed by Part 6 §7.1.2.3.
@@ -82,7 +81,9 @@ struct Channel {
     id: u32,
     token_id: u32,
     prev_token_id: Option<u32>,
-    token_created: Instant,
+    /// When the token was issued: `coarse_ms()` (a coarse clock read, no
+    /// hardware counter, since it is checked on every message).
+    token_created: u64,
     lifetime_ms: u32,
     security: Security,
     keys: Option<Keys>,
@@ -781,7 +782,7 @@ impl<'a> Connection<'a> {
                     id: self.server.next_channel_id(),
                     token_id: 1,
                     prev_token_id: None,
-                    token_created: Instant::now(),
+                    token_created: crate::server::coarse_ms(),
                     lifetime_ms: lifetime,
                     security,
                     keys,
@@ -795,7 +796,7 @@ impl<'a> Connection<'a> {
                 ch.keys = keys;
                 ch.ikm = ikm;
                 ch.token_id = ch.token_id.wrapping_add(1).max(1);
-                ch.token_created = Instant::now();
+                ch.token_created = crate::server::coarse_ms();
                 ch.lifetime_ms = lifetime;
                 ch
             }
@@ -872,7 +873,9 @@ impl<'a> Connection<'a> {
             return Err(Fatal::Protocol(status::BAD_SECURE_CHANNEL_ID_INVALID, "unknown security token"));
         };
         // Part 4 §5.5.2: the token stays valid for 125% of its lifetime.
-        if !use_prev && ch.token_created.elapsed().as_millis() as u64 > ch.lifetime_ms as u64 * 5 / 4 {
+        // Coarse clock (1-4 ms ticks, ~16 ms on Windows): an expired token is
+        // refused at most one tick late.
+        if !use_prev && crate::server::coarse_ms().wrapping_sub(ch.token_created) > ch.lifetime_ms as u64 * 5 / 4 {
             return Err(Fatal::Protocol(status::BAD_SECURE_CHANNEL_ID_INVALID, "security token expired"));
         }
 

@@ -164,4 +164,4 @@ fn handshake(&mut self) -> Result<(), Fatal> {
 
 ## In fastua
 
-[`Server::serve`](../../../crates/fastua/src/server.rs#L763) accepts and spawns like yours; [`Connection::serve`](../../../crates/fastua/src/channel.rs#L419) and [`Connection::hello`](../../../crates/fastua/src/channel.rs#L442) are the same handshake, and [`Connection::read_chunk`](../../../crates/fastua/src/channel.rs#L392) the same checks on a buffer read once. [Module 2](../../modules/02-ua-tcp.md) of the main course.
+[`Server::serve`](../../../crates/fastua/src/server.rs#L763) accepts and spawns like yours; [`Connection::serve`](../../../crates/fastua/src/channel.rs#L420) and [`Connection::hello`](../../../crates/fastua/src/channel.rs#L443) are the same handshake, and [`Connection::read_chunk`](../../../crates/fastua/src/channel.rs#L393) the same checks on a buffer read once. [Module 2](../../modules/02-ua-tcp.md) of the main course.

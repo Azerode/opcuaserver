@@ -813,7 +813,7 @@ fn runnable_threads(file: &std::fs::File, buf: &mut [u8; 128]) -> Option<usize> 
 /// the TSC, ~6x cheaper than `Instant::now()` (on Linux; see below for others).
 #[cfg(unix)]
 #[inline]
-fn coarse_ms() -> u64 {
+pub(crate) fn coarse_ms() -> u64 {
     // The cheapest monotonic clock of each system: Linux's COARSE clock and
     // macOS's APPROX one skip the hardware counter; other Unix fall back to
     // CLOCK_MONOTONIC.
@@ -833,7 +833,7 @@ fn coarse_ms() -> u64 {
 /// counter read.
 #[cfg(windows)]
 #[inline]
-fn coarse_ms() -> u64 {
+pub(crate) fn coarse_ms() -> u64 {
     // SAFETY: no arguments.
     unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount64() }
 }
