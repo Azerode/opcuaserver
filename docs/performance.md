@@ -174,6 +174,10 @@ With the sampler, busy polling no longer costs throughput when every core is tak
 
 Release profile with full LTO (`lto = "fat"`), one codegen unit, `panic = "abort"`, stripped symbols ([`Cargo.toml`](../Cargo.toml)). `RUSTFLAGS="-C target-cpu=native"` tunes for the target CPU.
 
+**Profile-guided optimisation (PGO).** The Linux binaries of the CI (artifacts `fastua-linux-*`) and the Docker image are built twice: [`tools/pgo.sh`](../crates/fastua/tools/pgo.sh) runs an instrumented build of the benchmark, then the release build uses that profile to lay out and inline the hot paths. The profile covers the round trips (bench), the in-process hot operations (`icount` measures, ten times their usual count, so subscriptions weigh as much as the round trips) and, on x86, the software SHA-256 that CPUs without SHA-NI use (run under valgrind, which hides SHA-NI). Without that last pass the PGO build made the RSA policies ~20 % slower on those CPUs. The CI job `pgo-*` compares the plain and the PGO build on each pull request (bench A/B and instruction counts).
+
+Instruction counts, plain → PGO, x86_64 (dev VM): Read x1 644 → 538 (−16 %), Write −8 %, subscription changed −8 %, historized write −22 %, loopback None round trip −23 %, ECC round trips −8 to −13 %, RSA round trips −2 to −3 %.
+
 ## Rejected experiments
 
 Attempts that did not improve the measurements are not kept, but their result is recorded here so they are not redone.
@@ -183,6 +187,8 @@ Attempts that did not improve the measurements are not kept, but their result is
 | io_uring with SQPOLL (shared submission thread) | p50 aarch64 9.8 µs against 8.7 µs with plain busy polling; x86_64 9.4 against 7.6 µs; slower without busy polling too | Not kept. With the kernel TCP stack, plain sockets + `--busy-poll` is the portable optimum. Only retry with a new angle (many connections per thread). |
 | io_uring against blocking, without SQPOLL | Equal at 1 client, blocking better at a few clients, io_uring +10 to 20 % only at 64+ clients on x86 | Blocking kept. |
 | Async runtime (Tokio) | Latency cost of a task scheduler | Ruled out at design time. |
+| `-C target-cpu=x86-64-v3` (AVX2) for the release build | AES-CBC encryption −9 %, but Read x1 +5 % and ECC Sign +6 % (bench A/B, dev VM, 2026-12-16) | Not kept as a default; `TARGET_CPU` stays an opt-in. |
+| PGO trained on the bench only | Read −13 to −18 %, but on x86 RSA Sign +10 %, events +7 %, subscription changed +1.5 % (software SHA-256 never trained, `build_message` inlined into `write_next`, subscriptions lukewarm in the profile) | Training completed (see Build) and `build_message` kept out of line. |
 | Restructured read loop (fewer instructions) | +10 ns per value despite fewer instructions measured by callgrind | Not kept: measure wall time, interleaved A/B, not instructions. |
 | Kernel bypass (AF_XDP, DPDK + user-space TCP) | Estimated at 2 to 4 µs round trip on a real NIC, but a large effort | Not done. |
 

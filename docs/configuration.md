@@ -27,6 +27,14 @@ For a binary tuned to the CPU that runs it:
 RUSTFLAGS="-C target-cpu=native" cargo build --release
 ```
 
+The CI binaries and the Docker image are built with profile-guided optimisation (PGO), which needs the `llvm-tools` component (and valgrind on x86, see [performance](performance.md#build)):
+
+```bash
+rustup component add llvm-tools
+profile=$(crates/fastua/tools/pgo.sh /tmp/fastua-pgo | tail -n 1)   # instrumented build + training, ~3 min
+RUSTFLAGS="-Cprofile-use=$profile" cargo build --release
+```
+
 ## Namespace files
 
 Every `*.json` file in the directory, searched recursively, describes **one namespace**:
@@ -214,6 +222,7 @@ Clients connect to `opc.tcp://localhost:4840`. The image is a multi-stage build:
 - The advertised endpoint must be the address clients use, not the container's hostname. Set `FASTUA_HOST` (and `FASTUA_PORT` for another host port), for example `FASTUA_HOST=192.168.1.20 docker compose up -d`.
 - Other options go in the `command:` list of `docker-compose.yml`, which replaces the image's default arguments.
 - `docker build --build-arg TARGET_CPU=native -t fastua .` builds a binary tuned to the build machine's CPU, to run on that machine only.
+- The image's binary is built with PGO (an instrumented build runs the benchmark first, about 4 minutes more); `--build-arg PGO=0` builds it in one plain pass.
 
 Without Compose:
 

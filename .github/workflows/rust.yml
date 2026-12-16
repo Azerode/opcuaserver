@@ -91,6 +91,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.arch }}
@@ -107,13 +109,21 @@ jobs:
           cargo run --release --locked --example bench 2>/dev/null | tee bench.txt
           { echo "### Benchmark, Linux ${{ matrix.arch }} (${{ matrix.runner }})"; echo '```text'
             grep -v '^\[' bench.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: PGO release binary (the one tested below and uploaded)
+        run: |
+          # x86: valgrind lets the training run the software SHA-256 (tools/pgo.sh).
+          if [ "${{ matrix.arch }}" = x86_64 ]; then sudo apt-get update -q && sudo apt-get install -y -q valgrind; fi
+          profile=$(crates/fastua/tools/pgo.sh "$RUNNER_TEMP/pgo" | tail -n 1)
+          CARGO_TARGET_DIR="$RUNNER_TEMP/pgo/use" RUSTFLAGS="$RUSTFLAGS -Cprofile-use=$profile" \
+            cargo build --release --locked --bin fastua
+          mkdir -p dist && cp "$RUNNER_TEMP/pgo/use/release/fastua" dist/fastua
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - name: Interoperability (asyncua)
         run: |
           pip install asyncua cryptography
-          python3 crates/fastua/tests/interop/asyncua_interop.py target/release/fastua config/machines
+          python3 crates/fastua/tests/interop/asyncua_interop.py dist/fastua config/machines
       - name: Cache open62541
         id: o6
         uses: actions/cache@v4
@@ -134,12 +144,12 @@ jobs:
         run: |
           cc -O2 crates/fastua/tests/interop/open62541_ecc.c -I$HOME/open62541/include \
             -L$HOME/open62541/lib -lopen62541 -lssl -lcrypto -lpthread -lm -o open62541_ecc
-          crates/fastua/tests/interop/open62541_ecc.sh target/release/fastua config/machines ./open62541_ecc
+          crates/fastua/tests/interop/open62541_ecc.sh dist/fastua config/machines ./open62541_ecc
       - name: Interoperability (open62541, RSA policies and services)
         run: |
           cc -O2 -Wall -Werror crates/fastua/tests/interop/open62541_services.c -I$HOME/open62541/include \
             -L$HOME/open62541/lib -lopen62541 -lssl -lcrypto -lpthread -lm -o open62541_services
-          crates/fastua/tests/interop/serve.sh target/release/fastua ./open62541_services
+          crates/fastua/tests/interop/serve.sh dist/fastua ./open62541_services
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -148,7 +158,7 @@ jobs:
       - name: Interoperability (node-opcua)
         run: |
           npm ci --prefix crates/fastua/tests/interop/node-opcua --no-audit --no-fund
-          crates/fastua/tests/interop/serve.sh target/release/fastua \
+          crates/fastua/tests/interop/serve.sh dist/fastua \
             node crates/fastua/tests/interop/node-opcua/interop.mjs
       - uses: actions/setup-dotnet@v4
         with:
@@ -159,34 +169,34 @@ jobs:
           DOTNET_NOLOGO: "1"
         run: |
           dotnet build -c Release -o dotnet-interop crates/fastua/tests/interop/dotnet/Interop.csproj
-          crates/fastua/tests/interop/serve.sh target/release/fastua dotnet dotnet-interop/fastua-interop-dotnet.dll
+          crates/fastua/tests/interop/serve.sh dist/fastua dotnet dotnet-interop/fastua-interop-dotnet.dll
       - name: Comparative benchmark (fastua vs open62541 server)
         run: |
           cc -O2 crates/fastua/tests/compare/open62541_server.c -I$HOME/open62541/include \
             -L$HOME/open62541/lib -lopen62541 -lssl -lcrypto -lpthread -lm -o open62541_server
           cargo build --release --locked --example compare
-          crates/fastua/tests/compare/run.sh target/release/fastua target/release/examples/compare \
+          crates/fastua/tests/compare/run.sh dist/fastua target/release/examples/compare \
             ./open62541_server compare-out
           { echo "### fastua vs open62541 (${{ matrix.arch }})"; cat compare-out/report.md; } >> "$GITHUB_STEP_SUMMARY"
       - name: Load tests (network benchmark client, soak under resource limits)
         run: |
           cargo build --release --locked --example netbench --example soak
           # netbench against a local server (on two machines: docs/load-testing.md).
-          WORK=$(mktemp -d) crates/fastua/tests/load/server.sh target/release/fastua blocking 24690 &
+          WORK=$(mktemp -d) crates/fastua/tests/load/server.sh dist/fastua blocking 24690 &
           srv=$!
           for _ in $(seq 100); do (exec 3<>/dev/tcp/127.0.0.1/24690) 2>/dev/null && break; sleep 0.1; done
           target/release/examples/netbench run 127.0.0.1:24690 --samples 2000 --duration 1 --clients 1,4,16
           kill "$srv"; wait "$srv" || true
           # Short soak per scenario; the latency checks are off on shared runners.
           DURATION=30s WARMUP=10s SOAK_ARGS="--max-p99-ratio 1000 --min-throughput-ratio 0" \
-            crates/fastua/tests/load/constrained.sh target/release/fastua target/release/examples/soak load-out \
+            crates/fastua/tests/load/constrained.sh dist/fastua target/release/examples/soak load-out \
             || status=$?
           { echo "### Soak under resource limits, Linux ${{ matrix.arch }}"; cat load-out/report.md; } >> "$GITHUB_STEP_SUMMARY"
           exit ${status:-0}
       - uses: actions/upload-artifact@v4
         with:
           name: fastua-linux-${{ matrix.arch }}
-          path: target/release/fastua
+          path: dist/fastua
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:

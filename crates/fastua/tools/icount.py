@@ -16,6 +16,10 @@ instructions than base: THRESHOLD percent (default 0.1) for the in-process
 measures, LOOPBACK_THRESHOLD (default 0.5) for the round trips over loopback,
 whose counts include memcpy of whole messages and move by up to 0.25 % with
 the heap layout (certificate sizes, allocations elsewhere in the binary).
+Those round trips are also not fully deterministic: on aarch64 the same
+binary gives one of two counts from one run to the next (RSA policies: 9,157
+or 9,208 instructions, +0.56 %). Each loopback measure therefore runs
+LOOPBACK_RUNS times per binary, alternately, and keeps the lowest count.
 """
 
 import argparse
@@ -56,6 +60,7 @@ def main():
     parser.add_argument("head")
     parser.add_argument("--threshold", type=float, default=0.1, help="percent, in-process measures (default 0.1)")
     parser.add_argument("--loopback-threshold", type=float, default=0.5, help="percent, loopback-* (default 0.5)")
+    parser.add_argument("--loopback-runs", type=int, default=3, help="runs per loopback-* measure, lowest kept (default 3)")
     parser.add_argument("--json", help="write the counts to this file")
     args = parser.parse_args()
 
@@ -68,8 +73,14 @@ def main():
         rows = []
         for name, n in head_list:
             print(f"{name}...", file=sys.stderr)
-            head = count(args.head, workdir, name, n)
-            base = count(args.base, workdir, name, n) if name in base_list else None
+            runs = args.loopback_runs if name.startswith("loopback-") else 1
+            head = base = None
+            for _ in range(runs):
+                h = count(args.head, workdir, name, n)
+                head = h if head is None else min(head, h)
+                if name in base_list:
+                    b = count(args.base, workdir, name, n)
+                    base = b if base is None else min(base, b)
             rows.append((name, base, head))
 
     print(
