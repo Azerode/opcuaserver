@@ -301,6 +301,53 @@ jobs:
           name: icount-${{ matrix.arch }}
           path: icount.json
 
+  pgo:
+    # Trial of profile-guided optimisation (tools/pgo.sh): the same sources
+    # built normally and with a profile of the instrumented bench, compared
+    # on the same runner (interleaved bench A/B and instruction counts).
+    # Report only: release artifacts and the Docker image are not built with
+    # PGO.
+    if: github.event_name == 'pull_request'
+    name: pgo-${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: pgo-${{ matrix.arch }}
+      - name: Install valgrind
+        run: sudo apt-get update -q && sudo apt-get install -y -q valgrind
+      - name: Build without and with PGO
+        run: |
+          cargo build --release --locked --example bench --example icount
+          mkdir "$RUNNER_TEMP/plain"
+          cp target/release/examples/bench target/release/examples/icount "$RUNNER_TEMP/plain/"
+          profile=$(crates/fastua/tools/pgo.sh "$RUNNER_TEMP/pgo" | tail -n 1)
+          CARGO_TARGET_DIR="$RUNNER_TEMP/pgo/use" RUSTFLAGS="$RUSTFLAGS -Cprofile-use=$profile" \
+            cargo build --release --locked --example bench --example icount
+      - name: Without PGO vs with PGO
+        run: |
+          set +e
+          { echo "### PGO trial, Linux ${{ matrix.arch }}: plain build (base) vs PGO build (head)"
+            python3 crates/fastua/tools/bench_ab.py "$RUNNER_TEMP/plain/bench" \
+              "$RUNNER_TEMP/pgo/use/release/examples/bench" --rounds 5
+            echo
+            python3 crates/fastua/tools/icount.py "$RUNNER_TEMP/plain/icount" \
+              "$RUNNER_TEMP/pgo/use/release/examples/icount"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          exit 0
+
   macos:
     # macOS has no CLOCK_*_COARSE, ppoll or SO_BUSY_POLL: this job keeps the
     # non-Linux fallbacks building and tested.
