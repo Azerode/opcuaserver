@@ -18,8 +18,12 @@ whose counts include memcpy of whole messages and move by up to 0.25 % with
 the heap layout (certificate sizes, allocations elsewhere in the binary).
 Those round trips are also not fully deterministic: on aarch64 the same
 binary gives one of two counts from one run to the next (RSA policies: 9,157
-or 9,208 instructions, +0.56 %). Each loopback measure therefore runs
-LOOPBACK_RUNS times per binary, alternately, and keeps the lowest count.
+or 9,208 instructions, and up to 3 % apart on Basic256Sha256 Sign). Each
+loopback measure therefore runs LOOPBACK_RUNS times per binary, alternately:
+the table shows the lowest count of each, and the gate fails only when head's
+lowest count is above base's highest one by more than the threshold (the two
+sets of runs do not overlap). Where the counts are deterministic (x86_64)
+lowest = highest and the gate is as tight as before.
 """
 
 import argparse
@@ -74,14 +78,12 @@ def main():
         for name, n in head_list:
             print(f"{name}...", file=sys.stderr)
             runs = args.loopback_runs if name.startswith("loopback-") else 1
-            head = base = None
+            heads, bases = [], []
             for _ in range(runs):
-                h = count(args.head, workdir, name, n)
-                head = h if head is None else min(head, h)
+                heads.append(count(args.head, workdir, name, n))
                 if name in base_list:
-                    b = count(args.base, workdir, name, n)
-                    base = b if base is None else min(base, b)
-            rows.append((name, base, head))
+                    bases.append(count(args.base, workdir, name, n))
+            rows.append((name, min(bases) if bases else None, min(heads), max(bases) if bases else None))
 
     print(
         "Instructions per operation, counted by callgrind. Positive change = head executes more. "
@@ -91,14 +93,16 @@ def main():
     print("| Measure | Base | Head | Change |")
     print("|---|---:|---:|---:|")
     worse = []
-    for name, base, head in rows:
+    for name, base, head, base_max in rows:
         if base is None:
             print(f"| {name} | | {head:,.1f} | new |")
             continue
         change = (head - base) / base * 100 if base else 0.0
+        # Against base's highest run: runs that overlap are noise, not a change.
+        worst = (head - base_max) / base_max * 100 if base_max else 0.0
         limit = args.loopback_threshold if name.startswith("loopback-") else args.threshold
         flag = ""
-        if change > limit:
+        if worst > limit:
             flag = " ❌"
             worse.append(name)
         elif change < -limit:
@@ -111,7 +115,7 @@ def main():
         print("No measure above the gate.")
     if args.json:
         with open(args.json, "w") as f:
-            json.dump({name: {"base": base, "head": head} for name, base, head in rows}, f, indent=1)
+            json.dump({name: {"base": base, "head": head} for name, base, head, _ in rows}, f, indent=1)
     sys.exit(1 if worse else 0)
 
 
