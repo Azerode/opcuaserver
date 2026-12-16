@@ -353,7 +353,7 @@ fn like(s: &[char], p: &[char]) -> bool {
 
 ## Solution 30.4 — Event items
 
-[`EventItem::poll`](../../../crates/fastua/src/events.rs#L1154) · [`EventItem::push`](../../../crates/fastua/src/events.rs#L1183) · [`EventItem::overflow`](../../../crates/fastua/src/events.rs#L1209) · [`Subscription::create_event_item`](../../../crates/fastua/src/subscription/mod.rs#L278) · [`Subscription::write_events`](../../../crates/fastua/src/subscription/mod.rs#L997) · [`accept_event_filter`](../../../crates/fastua/src/services/subscription.rs#L488)
+[`EventItem::poll`](../../../crates/fastua/src/events.rs#L1154) · [`EventItem::push`](../../../crates/fastua/src/events.rs#L1183) · [`EventItem::overflow`](../../../crates/fastua/src/events.rs#L1209) · [`Subscription::create_event_item`](../../../crates/fastua/src/subscription/mod.rs#L278) · [`Subscription::write_events`](../../../crates/fastua/src/subscription/mod.rs#L1001) · [`accept_event_filter`](../../../crates/fastua/src/services/subscription.rs#L488)
 
 ```rust
 pub fn poll(&mut self) -> bool {
